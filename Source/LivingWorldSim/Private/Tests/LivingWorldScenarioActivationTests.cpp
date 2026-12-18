@@ -104,7 +104,11 @@ namespace LivingWorldScenarioActivationTests
 	}
 }
 
-using namespace LivingWorldScenarioActivationTests;
+// Test bodies live inside the helper namespace (rather than a file-scope
+// using-directive) so unity builds cannot mix up same-named helpers from
+// other test files.
+namespace LivingWorldScenarioActivationTests
+{
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldScenarioActivationParityTest,
 	"LivingWorldSim.Scenario.Activation.MatchesLegacyLoadAndReplacesCleanly", ScenarioActivationTestFlags)
@@ -470,4 +474,7 @@ bool FLivingWorldScenarioAssetActivationTest::RunTest(const FString& Parameters)
 	}));
 	return true;
 }
+
+} // namespace LivingWorldScenarioActivationTests
+
 #endif

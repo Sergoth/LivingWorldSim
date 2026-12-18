@@ -650,12 +650,12 @@ bool FLivingWorldPlannerValuesMultiDayCompletionTest::RunTest(
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FLivingWorldPlannerIgnoresCompletionBeyondHorizonTest,
-	"LivingWorldSim.Planning.Horizon.Characterization.IgnoresCompletionBeyondHorizon",
+	FLivingWorldPlannerValuesCompletionBeyondDecisionHorizonTest,
+	"LivingWorldSim.Planning.Horizon.ValuesCompletionBeyondDecisionHorizon",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
 )
 
-bool FLivingWorldPlannerIgnoresCompletionBeyondHorizonTest::RunTest(
+bool FLivingWorldPlannerValuesCompletionBeyondDecisionHorizonTest::RunTest(
 	const FString& Parameters
 )
 {
@@ -676,9 +676,9 @@ bool FLivingWorldPlannerIgnoresCompletionBeyondHorizonTest::RunTest(
 		));
 
 	TestEqual(
-		*FString::Printf(TEXT("A benefit beyond the horizon does not improve the plan: %s"), *Fixture.DescribePlan(Plan)),
+		*FString::Printf(TEXT("A multi-day action that completes after the last decision day is still valued by its completion: %s"), *Fixture.DescribePlan(Plan)),
 		Plan.Actions.Num(),
-		0
+		1
 	);
 	return true;
 }
@@ -718,12 +718,12 @@ bool FLivingWorldPlannerCandidateBudgetIncludesRootTest::RunTest(
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FLivingWorldPlannerCannotBuildDelayedEnablingChainTest,
-	"LivingWorldSim.Planning.Horizon.KnownIssue.CannotBuildDelayedEnablingChain",
+	FLivingWorldPlannerBuildsDelayedEnablingChainTest,
+	"LivingWorldSim.Planning.Horizon.BuildsDelayedEnablingChain",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
 )
 
-bool FLivingWorldPlannerCannotBuildDelayedEnablingChainTest::RunTest(
+bool FLivingWorldPlannerBuildsDelayedEnablingChainTest::RunTest(
 	const FString& Parameters
 )
 {
@@ -751,10 +751,93 @@ bool FLivingWorldPlannerCannotBuildDelayedEnablingChainTest::RunTest(
 
 	const FFactionActionPlan Plan = Fixture.GeneratePlan(Faction);
 
-	TestEqual(
-		TEXT("Current search applies every branch action before advancing forecast time, so the delayed enabling chain is not constructed"),
-		Plan.Actions.Num(),
-		0
+	TestTrue(
+		*FString::Printf(TEXT("The planner starts a one-day enabling action today so it can use the result tomorrow: %s"), *Fixture.DescribePlan(Plan)),
+		Plan.Actions.Num() >= 1
+	);
+
+	if (Plan.Actions.Num() >= 1)
+	{
+		TestEqual(
+			TEXT("Today's first action is the enabling action"),
+			Plan.Actions[0].ActionId,
+			FName(TEXT("EarnCurrency"))
+		);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldPlannerDoesNotReverseUnitConversionsTest,
+	"LivingWorldSim.Planning.Horizon.DoesNotReverseUnitConversions",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldPlannerDoesNotReverseUnitConversionsTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UUnitDefinition* UnitA = Fixture.AddUnit(TEXT("UnitA"), nullptr, 0.0f);
+	UUnitDefinition* UnitB = Fixture.AddUnit(TEXT("UnitB"), nullptr, 0.0f);
+
+	// Each conversion pays out on its own, so a planner that only adds up
+	// outputs would convert A to B and straight back again to collect both.
+	UActionDefinition* AToB =
+		Fixture.AddAction(TEXT("ConvertAToB"), Motivation.Goal, 0);
+	UActionDefinition* BToA =
+		Fixture.AddAction(TEXT("ConvertBToA"), Motivation.Goal, 1);
+	Fixture.AddOutput(AToB, Motivation.Target, 3.0f);
+	Fixture.AddOutput(BToA, Motivation.Target, 3.0f);
+
+	FUnitConversionAmount Forward;
+	Forward.FromUnit = UnitA;
+	Forward.ToUnit = UnitB;
+	Forward.Count = 1.0f;
+	AToB->UnitConversions.Add(Forward);
+
+	FUnitConversionAmount Backward;
+	Backward.FromUnit = UnitB;
+	Backward.ToUnit = UnitA;
+	Backward.Count = 1.0f;
+	BToA->UnitConversions.Add(Backward);
+
+	Fixture.CommitDefinitions(3, 256, 4, 4);
+
+	TestTrue(
+		TEXT("The fixture can seed one unit through the public scenario API"),
+		Fixture.SeedUnitsThroughScenario(TEXT("TestFaction"), UnitA, 1.0f)
+	);
+
+	FFactionInstanceState Faction = MakeMotivatedFaction(
+		Fixture,
+		Motivation,
+		AToB
+	);
+	Fixture.AddActionState(Faction, Motivation.Goal, BToA);
+
+	const FFactionActionPlan Plan = Fixture.GeneratePlan(Faction);
+
+	bool bHasForward = false;
+	bool bHasBackward = false;
+
+	for (const FPlannedFactionAction& Action : Plan.Actions)
+	{
+		bHasForward |= Action.ActionId == FName(TEXT("ConvertAToB"));
+		bHasBackward |= Action.ActionId == FName(TEXT("ConvertBToA"));
+	}
+
+	TestTrue(
+		*FString::Printf(TEXT("The available conversion is still used: %s"), *Fixture.DescribePlan(Plan)),
+		bHasForward
+	);
+	TestFalse(
+		*FString::Printf(TEXT("A plan never converts units and then converts them straight back: %s"), *Fixture.DescribePlan(Plan)),
+		bHasForward && bHasBackward
 	);
 	return true;
 }

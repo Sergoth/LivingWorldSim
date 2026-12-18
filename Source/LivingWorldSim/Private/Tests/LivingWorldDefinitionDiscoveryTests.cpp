@@ -105,7 +105,11 @@ namespace LivingWorldDefinitionDiscoveryTests
 	}
 }
 
-using namespace LivingWorldDefinitionDiscoveryTests;
+// Test bodies live inside the helper namespace (rather than a file-scope
+// using-directive) so unity builds cannot mix up same-named helpers from
+// other test files.
+namespace LivingWorldDefinitionDiscoveryTests
+{
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoveryConfigurationTest,
@@ -458,5 +462,7 @@ bool FLivingWorldDiscoveryBundleConstantTest::RunTest(const FString& Parameters)
 #endif
 	return true;
 }
+
+} // namespace LivingWorldDefinitionDiscoveryTests
 
 #endif

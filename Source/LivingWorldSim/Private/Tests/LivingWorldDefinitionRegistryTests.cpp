@@ -285,7 +285,11 @@ namespace LivingWorldDefinitionRegistryTests
 	>);
 }
 
-using namespace LivingWorldDefinitionRegistryTests;
+// Test bodies live inside the helper namespace (rather than a file-scope
+// using-directive) so unity builds cannot mix up same-named helpers from
+// other test files.
+namespace LivingWorldDefinitionRegistryTests
+{
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryDefaultStateTest,
@@ -1746,5 +1750,7 @@ bool FLivingWorldRegistryBundleMetadataContractTest::RunTest(
 		FName(TEXT("Definitions")));
 	return true;
 }
+
+} // namespace LivingWorldDefinitionRegistryTests
 
 #endif

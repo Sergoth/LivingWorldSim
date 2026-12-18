@@ -275,7 +275,11 @@ namespace LivingWorldDefinitionLoaderTests
 	}
 }
 
-using namespace LivingWorldDefinitionLoaderTests;
+// Test bodies live inside the helper namespace (rather than a file-scope
+// using-directive) so unity builds cannot mix up same-named helpers from
+// other test files.
+namespace LivingWorldDefinitionLoaderTests
+{
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldLoaderFiveRegionBaselineTest,
 	"LivingWorldSim.Definitions.Loader.FiveRegionMatchesPhase3BBaseline", DefinitionLoaderTestFlags)
@@ -436,5 +440,7 @@ bool FLivingWorldLoaderPreflightTest::RunTest(const FString& Parameters)
 	}
 	return true;
 }
+
+} // namespace LivingWorldDefinitionLoaderTests
 
 #endif

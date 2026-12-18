@@ -1,9 +1,207 @@
 #include "Simulation/HorizonPlanner.h"
 
+namespace LivingWorldHorizonPlanner
+{
+	using FConversionKey = TPair<FName, FName>;
+
+	/**
+	 * One partial schedule in the search. Every node is also a complete
+	 * candidate plan: whatever has not been scheduled is assumed not to happen.
+	 */
+	struct FSearchNode
+	{
+		/** Planning state at the current point of DayIndex (actions so far applied). */
+		FFactionPlanningState State;
+
+		/** Day the next action would be started on (0 = today). */
+		int32 DayIndex = 0;
+
+		/** Actions already started on DayIndex. */
+		int32 ActionsOnDay = 0;
+
+		/** Total actions in the schedule. */
+		int32 TotalActions = 0;
+
+		/** Utility recorded at the start of each day already advanced past. */
+		TArray<float> CompletedDayUtilities;
+
+		/** Unit conversions (From -> To) performed by the schedule or by actions already in progress. */
+		TArray<FConversionKey> Conversions;
+
+		/** Action scores in the projected end-of-window state, used to keep later-needed actions alive. */
+		TMap<FName, float> ProjectedActionScores;
+
+		int32 ParentIndex = INDEX_NONE;
+
+		/** Action started to reach this node, or NAME_None when the node advanced a day. */
+		FName ActionId = NAME_None;
+
+		/** Day the ActionId was started on. */
+		int32 ActionDayIndex = INDEX_NONE;
+
+		float Score = -FLT_MAX;
+	};
+
+	static FString DescribeResources(const FFactionPlanningState& State)
+	{
+		TArray<FString> Parts;
+
+		for (const FResourceState& Resource : State.Resources)
+		{
+			Parts.Add(FString::Printf(
+				TEXT("%s: %.1f"),
+				*Resource.ResourceId.ToString(),
+				Resource.CurrentAmount
+			));
+		}
+
+		Parts.Sort();
+		return Parts.IsEmpty() ? FString(TEXT("none")) : FString::Join(Parts, TEXT(", "));
+	}
+
+	static FString DescribeUnits(const FFactionPlanningState& State)
+	{
+		TMap<FName, float> UnitCountsByType;
+
+		for (const FWorldUnitGroupState& Group : State.UnitGroups)
+		{
+			UnitCountsByType.FindOrAdd(Group.UnitTypeId) += Group.Count;
+		}
+
+		TArray<FString> Parts;
+
+		for (const TPair<FName, float>& Entry : UnitCountsByType)
+		{
+			if (Entry.Value > KINDA_SMALL_NUMBER)
+			{
+				Parts.Add(FString::Printf(
+					TEXT("%s: %.1f"),
+					*Entry.Key.ToString(),
+					Entry.Value
+				));
+			}
+		}
+
+		Parts.Sort();
+		return Parts.IsEmpty() ? FString(TEXT("none")) : FString::Join(Parts, TEXT(", "));
+	}
+
+	/**
+	 * Identity of a search node. Two schedules that reach the same state on the
+	 * same day (for example the same actions started in a different order)
+	 * have the same future, so only the first one found is expanded.
+	 */
+	static FString MakeSignature(const FSearchNode& Node)
+	{
+		TArray<FString> Parts;
+
+		for (const FResourceState& Resource : Node.State.Resources)
+		{
+			Parts.Add(FString::Printf(
+				TEXT("R|%s|%.3f"),
+				*Resource.ResourceId.ToString(),
+				Resource.CurrentAmount
+			));
+		}
+
+		for (const FResourceState& Reserved : Node.State.ReservedResources)
+		{
+			Parts.Add(FString::Printf(
+				TEXT("X|%s|%.3f"),
+				*Reserved.ResourceId.ToString(),
+				Reserved.CurrentAmount
+			));
+		}
+
+		for (const FWorldUnitGroupState& Group : Node.State.UnitGroups)
+		{
+			if (Group.Count > KINDA_SMALL_NUMBER)
+			{
+				Parts.Add(FString::Printf(
+					TEXT("U|%s|%s|%.3f"),
+					*Group.UnitTypeId.ToString(),
+					*Group.CurrentSiteId.ToString(),
+					Group.Count
+				));
+			}
+		}
+
+		for (const FActiveFactionAction& Active : Node.State.ActiveActions)
+		{
+			FString ActivePart = FString::Printf(
+				TEXT("A|%s|%d"),
+				*Active.ActionId.ToString(),
+				Active.RemainingDays
+			);
+
+			for (const FAssignedUnitAmount& Assigned : Active.AssignedUnits)
+			{
+				ActivePart += FString::Printf(
+					TEXT("|%s>%s:%.3f"),
+					*Assigned.UnitTypeId.ToString(),
+					*Assigned.ConversionTargetUnitTypeId.ToString(),
+					Assigned.Count
+				);
+			}
+
+			Parts.Add(ActivePart);
+		}
+
+		for (const FConversionKey& Conversion : Node.Conversions)
+		{
+			Parts.Add(FString::Printf(
+				TEXT("C|%s>%s"),
+				*Conversion.Key.ToString(),
+				*Conversion.Value.ToString()
+			));
+		}
+
+		Parts.Sort();
+
+		return FString::Printf(
+			TEXT("D%d|N%d|%s"),
+			Node.DayIndex,
+			Node.ActionsOnDay,
+			*FString::Join(Parts, TEXT(";"))
+		);
+	}
+
+	static void GetActionConversions(
+		const UActionDefinition* ActionDef,
+		TArray<FConversionKey>& OutConversions
+	)
+	{
+		if (!ActionDef)
+		{
+			return;
+		}
+
+		for (const FUnitConversionAmount& Conversion : ActionDef->UnitConversions)
+		{
+			if (!Conversion.FromUnit || !Conversion.ToUnit || Conversion.Count <= 0.f)
+			{
+				continue;
+			}
+
+			const FConversionKey Key(
+				Conversion.FromUnit->UnitTypeId,
+				Conversion.ToUnit->UnitTypeId
+			);
+
+			if (Key.Key != Key.Value)
+			{
+				OutConversions.AddUnique(Key);
+			}
+		}
+	}
+}
+
 FFactionActionPlan FHorizonPlanner::GeneratePlan(
 	const FHorizonPlannerInput& Input
 ) const
 {
+	using namespace LivingWorldHorizonPlanner;
+
 	if (!Input.Faction)
 	{
 		return FFactionActionPlan();
@@ -11,150 +209,168 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 
 	const FFactionInstanceState& Faction = *Input.Faction;
 	const FPlanningModel Model(Input.PlanningData);
-	FFactionPlanningState InitialPlanningState = Model.CreateState(Faction);
-	Model.EvaluateInputs(InitialPlanningState);
+	const bool bLogDetails = Input.PlanningData.bLogPlanningDetails;
 
-	const float InitialUtility = Model.EvaluateUtility(InitialPlanningState);
-	const int32 SafeHorizonTicks =
-		FMath::Max(1, Input.Settings.HorizonTicks);
+	const int32 DecisionDays = FMath::Max(1, Input.Settings.HorizonTicks);
 	const int32 MaxCandidatePlans =
 		FMath::Max(1, Input.Settings.MaxCandidatePlans);
 	const int32 MaxBranchingActions =
 		FMath::Max(1, Input.Settings.MaxBranchingActions);
-	const int32 MaxActionsPerPlan =
+	const int32 MaxActionsPerDay =
 		FMath::Max(1, Input.Settings.MaxActionsPerPlan);
 
-	FFactionActionPlan BestPlan;
-	float BestPlanScore = -FLT_MAX;
-	int32 CandidatePlansEvaluated = 0;
+	// Every candidate plan is scored over the same window. The window covers the
+	// decision days and, optionally, long enough for an action started on the
+	// last decision day to complete, so a multi-day action is judged by what it
+	// delivers rather than by the day the horizon happens to end on.
+	int32 EvaluationTicks = DecisionDays;
 
-	auto GetActionScore =
-		[](const FFactionPlanningState& PlanningState, const FName& ActionId)
+	if (Input.Settings.bExtendEvaluationToActionCompletion)
+	{
+		int32 LongestDuration = 0;
+
+		for (const UActionDefinition* ActionDef : Input.PlanningData.ActionDefinitions)
 		{
-			for (const FFactionActionState& ActionState : PlanningState.Actions)
+			if (ActionDef)
 			{
-				if (ActionState.ActionId == ActionId)
+				LongestDuration = FMath::Max(LongestDuration, ActionDef->DurationDays);
+			}
+		}
+
+		EvaluationTicks = FMath::Max(
+			EvaluationTicks,
+			DecisionDays - 1 + LongestDuration
+		);
+	}
+
+	TArray<FSearchNode> Nodes;
+	Nodes.Reserve(MaxCandidatePlans);
+
+	{
+		FSearchNode Root;
+		Root.State = Model.CreateState(Faction);
+		Model.EvaluateInputs(Root.State);
+
+		if (Input.Settings.bPreventConversionReversal)
+		{
+			// Conversions already in progress count as part of the plan: undoing
+			// them is as self-defeating as undoing one planned today.
+			for (const FActiveFactionAction& Active : Root.State.ActiveActions)
+			{
+				for (const FAssignedUnitAmount& Assigned : Active.AssignedUnits)
 				{
-					return ActionState.Score;
+					if (
+						Assigned.bConvertOnCompletion &&
+						Assigned.ConversionTargetUnitTypeId != NAME_None &&
+						Assigned.ConversionTargetUnitTypeId != Assigned.UnitTypeId
+					)
+					{
+						Root.Conversions.AddUnique(FConversionKey(
+							Assigned.UnitTypeId,
+							Assigned.ConversionTargetUnitTypeId
+						));
+					}
 				}
 			}
+		}
 
-			return 0.f;
+		Nodes.Add(MoveTemp(Root));
+	}
+
+	const float InitialUtility = Model.EvaluateUtility(Nodes[0].State);
+
+	// Scores a node as the plan "this schedule, then nothing else". Because that
+	// plan is always executable, the score is an achievable value for the node.
+	auto ScoreNode =
+		[&Model, InitialUtility, EvaluationTicks](FSearchNode& Node)
+		{
+			TArray<float> Utilities = Node.CompletedDayUtilities;
+			FFactionPlanningState ForecastState = Node.State;
+
+			while (Utilities.Num() < EvaluationTicks)
+			{
+				Model.AdvanceForecastOneTick(ForecastState);
+				Utilities.Add(Model.EvaluateUtility(ForecastState));
+			}
+
+			float UtilityTotal = 0.f;
+
+			for (const float Utility : Utilities)
+			{
+				UtilityTotal += Utility;
+			}
+
+			const float FinalUtility = Utilities.Num() > 0
+				? Utilities.Last()
+				: Model.EvaluateUtility(Node.State);
+			const float AverageUtility = Utilities.Num() > 0
+				? UtilityTotal / Utilities.Num()
+				: FinalUtility;
+
+			Node.ProjectedActionScores.Reset();
+
+			for (const FFactionActionState& ActionState : ForecastState.Actions)
+			{
+				Node.ProjectedActionScores.Add(ActionState.ActionId, ActionState.Score);
+			}
+
+			Node.Score = (FinalUtility - InitialUtility) +
+				((AverageUtility - InitialUtility) * 0.25f);
 		};
 
-	auto GetResourceAmount =
-		[](const FFactionPlanningState& PlanningState, const FName& ResourceId)
+	auto LogRejection =
+		[bLogDetails](const FName& ActionId, const FString& Reason)
 		{
-			for (const FResourceState& Resource : PlanningState.Resources)
+			if (bLogDetails)
 			{
-				if (Resource.ResourceId == ResourceId)
-				{
-					return Resource.CurrentAmount;
-				}
-			}
-
-			return 0.f;
-		};
-
-	auto GetUnitSummary =
-		[](const FFactionPlanningState& PlanningState)
-		{
-			TMap<FName, float> UnitCountsByType;
-
-			for (const FWorldUnitGroupState& Group : PlanningState.UnitGroups)
-			{
-				UnitCountsByType.FindOrAdd(Group.UnitTypeId) += Group.Count;
-			}
-
-			TArray<FName> UnitTypes;
-			UnitCountsByType.GetKeys(UnitTypes);
-			UnitTypes.Sort(
-				[](const FName& Left, const FName& Right)
-				{
-					return Left.ToString() < Right.ToString();
-				}
-			);
-
-			FString UnitSummary;
-
-			for (const FName& UnitType : UnitTypes)
-			{
-				const float* Count = UnitCountsByType.Find(UnitType);
-
-				if (!Count)
-				{
-					continue;
-				}
-
-				if (!UnitSummary.IsEmpty())
-				{
-					UnitSummary += TEXT(", ");
-				}
-
-				UnitSummary += FString::Printf(
-					TEXT("%s: %.1f"),
-					*UnitType.ToString(),
-					*Count
+				UE_LOG(
+					LogTemp,
+					Warning,
+					TEXT("Rejected horizon candidate | %s | Reason: %s"),
+					*ActionId.ToString(),
+					*Reason
 				);
 			}
-
-			return UnitSummary.IsEmpty()
-				? FString(TEXT("none"))
-				: UnitSummary;
 		};
 
+	// Motivation at planning time. An action the faction wanted when planning
+	// started stays a candidate on every day of the horizon; otherwise doing it
+	// today would make it ineligible tomorrow and the search would prefer
+	// smaller actions today just to keep the larger one available later.
+	TMap<FName, float> PlanningStartActionScores;
+
+	for (const FFactionActionState& ActionState : Nodes[0].State.Actions)
+	{
+		PlanningStartActionScores.Add(ActionState.ActionId, ActionState.Score);
+	}
+
 	auto CollectCandidateActions =
-		[
-			&Model,
-			&GetActionScore,
-			&Input,
-			MaxBranchingActions,
-			SafeHorizonTicks
-		](const FFactionPlanningState& PlanningState)
+		[&Model, &Input, &LogRejection, &PlanningStartActionScores, MaxBranchingActions](
+			const FSearchNode& Node
+		)
 		{
+			const FFactionPlanningState& PlanningState = Node.State;
 			TArray<const UActionDefinition*> CandidateActions;
-
-			// Score candidates against both the present and the state the faction reaches by
-			// the end of the horizon if it does nothing more. Otherwise an action that only
-			// matters later (gathering food that is about to run out) is pruned because the
-			// need it serves looks satisfied today.
-			FFactionPlanningState ProjectedState = PlanningState;
-
-			for (int32 TickIndex = 0; TickIndex < SafeHorizonTicks; ++TickIndex)
-			{
-				Model.AdvanceForecastOneTick(ProjectedState);
-			}
-
 			TMap<FName, float> CandidateScores;
 
 			for (const FFactionActionState& ActionState : PlanningState.Actions)
 			{
-				CandidateScores.Add(
-					ActionState.ActionId,
-					FMath::Max(
-						ActionState.Score,
-						GetActionScore(ProjectedState, ActionState.ActionId)
-					)
+				// Score candidates against both the present and the end of the
+				// evaluation window. Otherwise an action that only matters later
+				// (replenishing something about to run out) is pruned because the
+				// need it serves looks satisfied today.
+				const float CandidateScore = FMath::Max3(
+					ActionState.Score,
+					Node.ProjectedActionScores.FindRef(ActionState.ActionId),
+					PlanningStartActionScores.FindRef(ActionState.ActionId)
 				);
-			}
-
-			for (const FFactionActionState& ActionState : PlanningState.Actions)
-			{
-				const float CandidateScore = CandidateScores.FindRef(ActionState.ActionId);
 
 				if (CandidateScore <= 0.f)
 				{
-					if (Input.PlanningData.bLogPlanningDetails)
-					{
-						UE_LOG(
-							LogTemp,
-							Warning,
-							TEXT("Rejected horizon candidate | %s | Reason: non-positive action score %.1f"),
-							*ActionState.ActionId.ToString(),
-							CandidateScore
-						);
-					}
-
+					LogRejection(
+						ActionState.ActionId,
+						FString::Printf(TEXT("non-positive action score %.1f"), CandidateScore)
+					);
 					continue;
 				}
 
@@ -163,103 +379,78 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 
 				if (!ActionDef)
 				{
-					if (Input.PlanningData.bLogPlanningDetails)
+					LogRejection(ActionState.ActionId, TEXT("missing action definition"));
+					continue;
+				}
+
+				if (CandidateScore < ActionDef->MinimumPlanScore)
+				{
+					LogRejection(
+						ActionDef->ActionId,
+						FString::Printf(
+							TEXT("action score %.1f below minimum %.1f"),
+							CandidateScore,
+							ActionDef->MinimumPlanScore
+						)
+					);
+					continue;
+				}
+
+				if (Input.Settings.bPreventConversionReversal)
+				{
+					TArray<FConversionKey> ActionConversions;
+					GetActionConversions(ActionDef, ActionConversions);
+					bool bReverses = false;
+
+					for (const FConversionKey& Conversion : ActionConversions)
 					{
-						UE_LOG(
-							LogTemp,
-							Warning,
-							TEXT("Rejected horizon candidate | %s | Reason: missing action definition"),
-							*ActionState.ActionId.ToString()
-						);
+						if (Node.Conversions.Contains(
+							FConversionKey(Conversion.Value, Conversion.Key)
+						))
+						{
+							bReverses = true;
+							break;
+						}
 					}
 
-					continue;
+					if (bReverses)
+					{
+						LogRejection(
+							ActionDef->ActionId,
+							TEXT("reverses a unit conversion already planned or in progress")
+						);
+						continue;
+					}
 				}
 
 				if (!Model.MeetsUnitRequirements(PlanningState, ActionDef))
 				{
-					if (Input.PlanningData.bLogPlanningDetails)
-					{
-						UE_LOG(
-							LogTemp,
-							Warning,
-							TEXT("Rejected horizon candidate | %s | Reason: missing required unit tags"),
-							*ActionDef->ActionId.ToString()
-						);
-					}
-
+					LogRejection(ActionDef->ActionId, TEXT("missing required unit tags"));
 					continue;
 				}
 
 				if (!Model.CanApplyUnitConversions(PlanningState, ActionDef))
 				{
-					if (Input.PlanningData.bLogPlanningDetails)
-					{
-						UE_LOG(
-							LogTemp,
-							Warning,
-							TEXT("Rejected horizon candidate | %s | Reason: insufficient source units for conversion"),
-							*ActionDef->ActionId.ToString()
-						);
-					}
-
+					LogRejection(ActionDef->ActionId, TEXT("insufficient source units for conversion"));
 					continue;
 				}
 
 				FFactionPlanningState AssignmentTestState = PlanningState;
 				TArray<FAssignedUnitAmount> AssignedUnits;
 
-				if (!Model.AssignUnits(
-					AssignmentTestState,
-					ActionDef,
-					AssignedUnits
-				))
+				if (!Model.AssignUnits(AssignmentTestState, ActionDef, AssignedUnits))
 				{
-					if (Input.PlanningData.bLogPlanningDetails)
-					{
-						UE_LOG(
-							LogTemp,
-							Warning,
-							TEXT("Rejected horizon candidate | %s | Reason: insufficient assignable unit stat contribution"),
-							*ActionDef->ActionId.ToString()
-						);
-					}
-
-					continue;
-				}
-
-				if (CandidateScore < ActionDef->MinimumPlanScore)
-				{
-					if (Input.PlanningData.bLogPlanningDetails)
-					{
-						UE_LOG(
-							LogTemp,
-							Warning,
-							TEXT("Rejected horizon candidate | %s | Reason: action score %.1f below minimum %.1f"),
-							*ActionDef->ActionId.ToString(),
-							CandidateScore,
-							ActionDef->MinimumPlanScore
-						);
-					}
-
+					LogRejection(ActionDef->ActionId, TEXT("insufficient assignable unit stat contribution"));
 					continue;
 				}
 
 				if (!Model.CanAffordAction(ActionDef, PlanningState.Resources))
 				{
-					if (Input.PlanningData.bLogPlanningDetails)
-					{
-						UE_LOG(
-							LogTemp,
-							Warning,
-							TEXT("Rejected horizon candidate | %s | Reason: unaffordable resource cost or reservation"),
-							*ActionDef->ActionId.ToString()
-						);
-					}
-
+					LogRejection(ActionDef->ActionId, TEXT("unaffordable resource cost or reservation"));
 					continue;
 				}
 
+				CandidateScores.Add(ActionDef->ActionId, CandidateScore);
 				CandidateActions.Add(ActionDef);
 			}
 
@@ -289,64 +480,74 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			return CandidateActions;
 		};
 
-	auto ScorePlan =
-		[&Model, InitialUtility, SafeHorizonTicks](
-			FFactionPlanningState PlanningState
-		)
-		{
-			float UtilityTotal = 0.f;
+	// Best-first search over day-by-day schedules. A node is expanded by either
+	// starting one more action on its day or closing the day and advancing the
+	// forecast to the next one. Higher scores are expanded first; equal scores
+	// are expanded in discovery order so the search stays deterministic.
+	TSet<FString> SeenSignatures;
+	TArray<int32> OpenSet;
 
-			for (int32 TickIndex = 0; TickIndex < SafeHorizonTicks; ++TickIndex)
+	auto OpenPredicate =
+		[&Nodes](const int32 Left, const int32 Right)
+		{
+			if (!FMath::IsNearlyEqual(Nodes[Left].Score, Nodes[Right].Score, 1.e-4f))
 			{
-				Model.AdvanceForecastOneTick(PlanningState);
-				UtilityTotal += Model.EvaluateUtility(PlanningState);
+				return Nodes[Left].Score > Nodes[Right].Score;
 			}
 
-			const float FinalUtility = Model.EvaluateUtility(PlanningState);
-			const float AverageUtility = UtilityTotal / SafeHorizonTicks;
-
-			return (FinalUtility - InitialUtility) +
-				((AverageUtility - InitialUtility) * 0.25f);
+			return Left < Right;
 		};
 
-	TFunction<void(
-		const FFactionPlanningState&,
-		const FFactionActionPlan&,
-		int32
-	)> ExplorePlan;
+	int32 CandidatePlansEvaluated = 0;
+	int32 BestNodeIndex = 0;
 
-	ExplorePlan =
-		[&](
-			const FFactionPlanningState& PlanningState,
-			const FFactionActionPlan& CurrentPlan,
-			int32 Depth
-		)
+	auto AddNode =
+		[&](FSearchNode&& Node)
 		{
-			if (CandidatePlansEvaluated >= MaxCandidatePlans)
+			bool bAlreadySeen = false;
+			SeenSignatures.Add(MakeSignature(Node), &bAlreadySeen);
+
+			if (bAlreadySeen)
 			{
 				return;
 			}
 
+			ScoreNode(Node);
 			++CandidatePlansEvaluated;
-			const float CandidatePlanScore = ScorePlan(PlanningState);
 
-			if (CandidatePlanScore > BestPlanScore)
+			const int32 NodeIndex = Nodes.Add(MoveTemp(Node));
+			const FSearchNode& Added = Nodes[NodeIndex];
+			const FSearchNode& Best = Nodes[BestNodeIndex];
+
+			// Prefer strictly better plans; among equal plans keep the one found
+			// first, which is the one with fewer and earlier actions.
+			if (Added.Score > Best.Score + 1.e-4f)
 			{
-				BestPlanScore = CandidatePlanScore;
-				BestPlan = CurrentPlan;
-				BestPlan.PlanScore = CandidatePlanScore;
+				BestNodeIndex = NodeIndex;
 			}
 
-			if (Depth >= MaxActionsPerPlan)
-			{
-				return;
-			}
+			OpenSet.HeapPush(NodeIndex, OpenPredicate);
+		};
 
-			FFactionPlanningState EvaluatedPlanningState = PlanningState;
-			Model.EvaluateInputs(EvaluatedPlanningState);
+	SeenSignatures.Add(MakeSignature(Nodes[0]));
+	ScoreNode(Nodes[0]);
+	++CandidatePlansEvaluated;
+	OpenSet.HeapPush(0, OpenPredicate);
 
+	while (OpenSet.Num() > 0 && CandidatePlansEvaluated < MaxCandidatePlans)
+	{
+		int32 NodeIndex = INDEX_NONE;
+		OpenSet.HeapPop(NodeIndex, OpenPredicate);
+
+		if (Nodes[NodeIndex].DayIndex >= DecisionDays)
+		{
+			continue;
+		}
+
+		if (Nodes[NodeIndex].ActionsOnDay < MaxActionsPerDay)
+		{
 			const TArray<const UActionDefinition*> CandidateActions =
-				CollectCandidateActions(EvaluatedPlanningState);
+				CollectCandidateActions(Nodes[NodeIndex]);
 
 			for (const UActionDefinition* ActionDef : CandidateActions)
 			{
@@ -355,75 +556,123 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 					break;
 				}
 
-				FFactionPlanningState NextPlanningState =
-					EvaluatedPlanningState;
-				Model.ApplyAction(NextPlanningState, ActionDef);
-				Model.EvaluateInputs(NextPlanningState);
+				const FSearchNode& Parent = Nodes[NodeIndex];
+				FSearchNode Child;
+				Child.State = Parent.State;
+				Child.DayIndex = Parent.DayIndex;
+				Child.ActionsOnDay = Parent.ActionsOnDay + 1;
+				Child.TotalActions = Parent.TotalActions + 1;
+				Child.CompletedDayUtilities = Parent.CompletedDayUtilities;
+				Child.Conversions = Parent.Conversions;
+				Child.ParentIndex = NodeIndex;
+				Child.ActionId = ActionDef->ActionId;
+				Child.ActionDayIndex = Parent.DayIndex;
 
-				const float NextPlanScore = ScorePlan(NextPlanningState);
+				Model.ApplyAction(Child.State, ActionDef);
+				Model.EvaluateInputs(Child.State);
 
-				if (Input.PlanningData.bLogPlanningDetails)
+				if (Input.Settings.bPreventConversionReversal)
 				{
-					UE_LOG(
-						LogTemp,
-						Warning,
-						TEXT("Horizon branch action | %s | Depth: %d | PlanDelta: %.3f | Score: %.1f -> %.1f | Food: %.1f -> %.1f | LaborCapacity: %.1f -> %.1f | MilitaryStrength: %.1f -> %.1f | Units: [%s] -> [%s]"),
-						*ActionDef->ActionId.ToString(),
-						Depth + 1,
-						NextPlanScore - CandidatePlanScore,
-						CandidatePlanScore,
-						NextPlanScore,
-						GetResourceAmount(
-							EvaluatedPlanningState,
-							TEXT("Food")
-						),
-						GetResourceAmount(NextPlanningState, TEXT("Food")),
-						GetResourceAmount(
-							EvaluatedPlanningState,
-							TEXT("LaborCapacity")
-						),
-						GetResourceAmount(
-							NextPlanningState,
-							TEXT("LaborCapacity")
-						),
-						GetResourceAmount(
-							EvaluatedPlanningState,
-							TEXT("MilitaryStrength")
-						),
-						GetResourceAmount(
-							NextPlanningState,
-							TEXT("MilitaryStrength")
-						),
-						*GetUnitSummary(EvaluatedPlanningState),
-						*GetUnitSummary(NextPlanningState)
-					);
+					TArray<FConversionKey> ActionConversions;
+					GetActionConversions(ActionDef, ActionConversions);
+
+					for (const FConversionKey& Conversion : ActionConversions)
+					{
+						Child.Conversions.AddUnique(Conversion);
+					}
 				}
 
-				FFactionActionPlan NextPlan = CurrentPlan;
-				FPlannedFactionAction PlannedAction;
-				PlannedAction.ActionId = ActionDef->ActionId;
-				PlannedAction.Score =
-					NextPlanScore - CandidatePlanScore;
-				NextPlan.Actions.Add(PlannedAction);
-				NextPlan.PlanScore = NextPlanScore;
-
-				ExplorePlan(NextPlanningState, NextPlan, Depth + 1);
+				AddNode(MoveTemp(Child));
 			}
-		};
+		}
 
-	FFactionActionPlan EmptyPlan;
-	ExplorePlan(InitialPlanningState, EmptyPlan, 0);
+		// Close the day. The last decision day is never closed explicitly: the
+		// scoring forecast already covers everything after it.
+		if (
+			Nodes[NodeIndex].DayIndex + 1 < DecisionDays &&
+			CandidatePlansEvaluated < MaxCandidatePlans
+		)
+		{
+			const FSearchNode& Parent = Nodes[NodeIndex];
+			FSearchNode Child;
+			Child.State = Parent.State;
+			Child.DayIndex = Parent.DayIndex + 1;
+			Child.ActionsOnDay = 0;
+			Child.TotalActions = Parent.TotalActions;
+			Child.CompletedDayUtilities = Parent.CompletedDayUtilities;
+			Child.Conversions = Parent.Conversions;
+			Child.ParentIndex = NodeIndex;
+
+			Model.AdvanceForecastOneTick(Child.State);
+			Child.CompletedDayUtilities.Add(Model.EvaluateUtility(Child.State));
+
+			AddNode(MoveTemp(Child));
+		}
+	}
+
+	// Reconstruct the best schedule. Only today's actions are returned; later
+	// days are the planner's current intent and are re-decided tomorrow.
+	TArray<int32> Path;
+
+	for (int32 Index = BestNodeIndex; Index != INDEX_NONE; Index = Nodes[Index].ParentIndex)
+	{
+		Path.Insert(Index, 0);
+	}
+
+	FFactionActionPlan BestPlan;
+	BestPlan.PlanScore = Nodes[BestNodeIndex].Score;
+	TArray<TArray<FName>> ScheduledByDay;
+	ScheduledByDay.SetNum(DecisionDays);
+
+	for (int32 PathIndex = 1; PathIndex < Path.Num(); ++PathIndex)
+	{
+		const FSearchNode& Node = Nodes[Path[PathIndex]];
+		const FSearchNode& Parent = Nodes[Path[PathIndex - 1]];
+
+		if (Node.ActionId == NAME_None)
+		{
+			continue;
+		}
+
+		ScheduledByDay[Node.ActionDayIndex].Add(Node.ActionId);
+
+		if (bLogDetails)
+		{
+			UE_LOG(
+				LogTemp,
+				Warning,
+				TEXT("Horizon schedule step | Day +%d | %s | PlanDelta: %.3f | Resources: [%s] -> [%s] | Units: [%s] -> [%s]"),
+				Node.ActionDayIndex,
+				*Node.ActionId.ToString(),
+				Node.Score - Parent.Score,
+				*DescribeResources(Parent.State),
+				*DescribeResources(Node.State),
+				*DescribeUnits(Parent.State),
+				*DescribeUnits(Node.State)
+			);
+		}
+
+		if (Node.ActionDayIndex == 0)
+		{
+			FPlannedFactionAction PlannedAction;
+			PlannedAction.ActionId = Node.ActionId;
+			PlannedAction.Score = Node.Score - Parent.Score;
+			BestPlan.Actions.Add(PlannedAction);
+		}
+	}
 
 	if (Input.Settings.bLogPlanningSummary)
 	{
 		UE_LOG(
 			LogTemp,
 			Warning,
-			TEXT("%s generated horizon plan with %d current-day actions. Plan Score: %.1f | Candidates Evaluated: %d"),
+			TEXT("%s generated horizon plan with %d current-day actions. Plan Score: %.1f | Candidates Evaluated: %d | Decision Days: %d | Evaluation Days: %d"),
 			*Faction.FactionName,
 			BestPlan.Actions.Num(),
 			BestPlan.PlanScore,
-			CandidatePlansEvaluated
+			CandidatePlansEvaluated,
+			DecisionDays,
+			EvaluationTicks
 		);
 
 		for (const FPlannedFactionAction& PlannedAction : BestPlan.Actions)
@@ -434,6 +683,29 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 				TEXT("    Horizon Planned Action: %s | Plan Delta: %.1f"),
 				*PlannedAction.ActionId.ToString(),
 				PlannedAction.Score
+			);
+		}
+
+		for (int32 DayIndex = 1; DayIndex < ScheduledByDay.Num(); ++DayIndex)
+		{
+			if (ScheduledByDay[DayIndex].IsEmpty())
+			{
+				continue;
+			}
+
+			TArray<FString> ActionNames;
+
+			for (const FName& ActionId : ScheduledByDay[DayIndex])
+			{
+				ActionNames.Add(ActionId.ToString());
+			}
+
+			UE_LOG(
+				LogTemp,
+				Warning,
+				TEXT("    Horizon Intent Day +%d: %s"),
+				DayIndex,
+				*FString::Join(ActionNames, TEXT(", "))
 			);
 		}
 	}

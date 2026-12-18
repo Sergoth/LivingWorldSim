@@ -129,7 +129,11 @@ namespace LivingWorldContentSetGraphTests
 	}
 }
 
-using namespace LivingWorldContentSetGraphTests;
+// Test bodies live inside the helper namespace (rather than a file-scope
+// using-directive) so unity builds cannot mix up same-named helpers from
+// other test files.
+namespace LivingWorldContentSetGraphTests
+{
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldContentSetGraphUnionTest,
 	"LivingWorldSim.Definitions.ContentSetGraph.ProjectDefaultsAndScenarioRootsUnion", ContentSetGraphTestFlags)
@@ -412,5 +416,7 @@ bool FLivingWorldContentSetGraphMakeNodeTest::RunTest(const FString& Parameters)
 	}
 	return true;
 }
+
+} // namespace LivingWorldContentSetGraphTests
 
 #endif

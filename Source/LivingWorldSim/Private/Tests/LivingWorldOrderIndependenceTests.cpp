@@ -63,7 +63,11 @@ namespace LivingWorldOrderIndependenceTests
 	}
 }
 
-using namespace LivingWorldOrderIndependenceTests;
+// Test bodies live inside the helper namespace (rather than a file-scope
+// using-directive) so unity builds cannot mix up same-named helpers from
+// other test files.
+namespace LivingWorldOrderIndependenceTests
+{
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldRegistrationOrderIndependenceTest,
 	"LivingWorldSim.Definitions.Order.SimulationIsIndependentOfRegistrationOrder",
@@ -115,5 +119,7 @@ bool FLivingWorldRegistrationOrderIndependenceTest::RunTest(const FString& Param
 	TestTrue(TEXT("Factions exist after the run"), Baseline.Subsystem->GetSimulationState().Factions.Num() > 0);
 	return true;
 }
+
+} // namespace LivingWorldOrderIndependenceTests
 
 #endif

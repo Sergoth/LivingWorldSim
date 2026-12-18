@@ -291,7 +291,7 @@ private:
 
 	UPROPERTY(EditAnywhere, Category = "Living World Sim|Planning|Horizon",
 		meta = (ClampMin = "1", UIMin = "1", DisplayName = "Max Candidate Plans"))
-	int32 HorizonPlannerMaxCandidatePlans = 64;
+	int32 HorizonPlannerMaxCandidatePlans = 1024;
 
 	UPROPERTY(EditAnywhere, Category = "Living World Sim|Planning|Horizon",
 		meta = (ClampMin = "1", UIMin = "1", DisplayName = "Max Branching Actions"))
