@@ -1,0 +1,899 @@
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "Misc/AutomationTest.h"
+#include "Tests/LivingWorldTestFixtures.h"
+
+namespace LivingWorldHorizonPlannerTests
+{
+	struct FBasicMotivation
+	{
+		UResourceDefinition* Baseline = nullptr;
+		UResourceDefinition* Target = nullptr;
+		UNeedDefinition* Need = nullptr;
+		UGoalDefinition* Goal = nullptr;
+	};
+
+	FBasicMotivation AddBasicMotivation(
+		FLivingWorldPlannerTestFixture& Fixture
+	)
+	{
+		FBasicMotivation Result;
+		Result.Baseline = Fixture.AddResource(TEXT("Population"));
+		Result.Target = Fixture.AddResource(TEXT("Food"));
+		Result.Need = Fixture.AddNeed(
+			TEXT("FoodSecurity"),
+			Result.Target,
+			Result.Baseline
+		);
+		Result.Goal = Fixture.AddGoal(
+			TEXT("IncreaseFood"),
+			Result.Need
+		);
+		return Result;
+	}
+
+	FFactionInstanceState MakeMotivatedFaction(
+		FLivingWorldPlannerTestFixture& Fixture,
+		const FBasicMotivation& Motivation,
+		UActionDefinition* Action,
+		float TargetAmount = 0.0f,
+		float BaselineAmount = 10.0f
+	)
+	{
+		FFactionInstanceState Faction = Fixture.MakeFaction();
+		Fixture.AddResourceState(
+			Faction,
+			Motivation.Baseline,
+			BaselineAmount
+		);
+		Fixture.AddResourceState(
+			Faction,
+			Motivation.Target,
+			TargetAmount
+		);
+		Fixture.AddMotivationState(
+			Faction,
+			Motivation.Need,
+			Motivation.Goal,
+			Action
+		);
+		return Faction;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldEmptyPlanIsSafeTest,
+	"LivingWorldSim.Planning.Horizon.EmptyPlanIsSafe",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldEmptyPlanIsSafeTest::RunTest(const FString& Parameters)
+{
+	FLivingWorldPlannerTestFixture Fixture;
+	Fixture.CommitDefinitions();
+
+	const FFactionActionPlan Plan =
+		Fixture.GeneratePlan(Fixture.MakeFaction());
+
+	TestEqual(TEXT("An empty scenario produces no actions"), Plan.Actions.Num(), 0);
+	TestTrue(TEXT("The empty plan has a finite score"), FMath::IsFinite(Plan.PlanScore));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldHorizonPlannerFacadeParityTest,
+	"LivingWorldSim.Planning.Horizon.FacadeMatchesDirectPlanner",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldHorizonPlannerFacadeParityTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UActionDefinition* Gather =
+		Fixture.AddAction(TEXT("GatherFood"), Motivation.Goal);
+	Fixture.AddOutput(Gather, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 2);
+
+	const FFactionInstanceState Faction = MakeMotivatedFaction(
+		Fixture,
+		Motivation,
+		Gather
+	);
+	const FFactionActionPlan DirectPlan = Fixture.GeneratePlan(Faction);
+	const FFactionActionPlan FacadePlan = Fixture.GenerateFacadePlan(Faction);
+
+	TestEqual(
+		TEXT("The Blueprint-facing subsystem facade matches the direct planner"),
+		Fixture.FingerprintPlan(FacadePlan),
+		Fixture.FingerprintPlan(DirectPlan)
+	);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldSingleValidActionTest,
+	"LivingWorldSim.Planning.Horizon.SingleValidAction",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldSingleValidActionTest::RunTest(const FString& Parameters)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UActionDefinition* Gather =
+		Fixture.AddAction(TEXT("GatherFood"), Motivation.Goal);
+	Fixture.AddOutput(Gather, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 1);
+
+	const FFactionActionPlan Plan =
+		Fixture.GeneratePlan(MakeMotivatedFaction(
+			Fixture,
+			Motivation,
+			Gather
+		));
+
+	TestEqual(
+		*FString::Printf(TEXT("Expected one action, got %s"), *Fixture.DescribePlan(Plan)),
+		Plan.Actions.Num(),
+		1
+	);
+
+	if (Plan.Actions.Num() == 1)
+	{
+		TestEqual(
+			TEXT("The only useful action is selected"),
+			Plan.Actions[0].ActionId,
+			FName(TEXT("GatherFood"))
+		);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldRejectsUnaffordableActionTest,
+	"LivingWorldSim.Planning.Horizon.RejectsUnaffordableAction",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldRejectsUnaffordableActionTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UResourceDefinition* Currency = Fixture.AddResource(TEXT("Currency"));
+	UActionDefinition* BuyFood =
+		Fixture.AddAction(TEXT("BuyFood"), Motivation.Goal);
+	Fixture.AddCost(BuyFood, Currency, 6.0f);
+	Fixture.AddOutput(BuyFood, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 2);
+
+	FFactionInstanceState Faction = MakeMotivatedFaction(
+		Fixture,
+		Motivation,
+		BuyFood
+	);
+	Fixture.AddResourceState(Faction, Currency, 5.0f);
+
+	const FFactionActionPlan Plan = Fixture.GeneratePlan(Faction);
+
+	TestEqual(
+		*FString::Printf(TEXT("Unaffordable action must be rejected: %s"), *Fixture.DescribePlan(Plan)),
+		Plan.Actions.Num(),
+		0
+	);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldDoesNotDoubleSpendResourcesTest,
+	"LivingWorldSim.Planning.Horizon.DoesNotDoubleSpendResources",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldDoesNotDoubleSpendResourcesTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UResourceDefinition* Currency = Fixture.AddResource(TEXT("Currency"));
+	UActionDefinition* BuyFood =
+		Fixture.AddAction(TEXT("BuyFood"), Motivation.Goal);
+	Fixture.AddCost(BuyFood, Currency, 6.0f);
+	Fixture.AddOutput(BuyFood, Motivation.Target, 5.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 2);
+
+	FFactionInstanceState Faction = MakeMotivatedFaction(
+		Fixture,
+		Motivation,
+		BuyFood
+	);
+	Fixture.AddResourceState(Faction, Currency, 10.0f);
+
+	const FFactionActionPlan Plan = Fixture.GeneratePlan(Faction);
+
+	TestEqual(
+		*FString::Printf(TEXT("Only one six-unit purchase can use a ten-unit budget: %s"), *Fixture.DescribePlan(Plan)),
+		Plan.Actions.Num(),
+		1
+	);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldRespectsResourceReservationsTest,
+	"LivingWorldSim.Planning.Horizon.RespectsResourceReservations",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldRespectsResourceReservationsTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UResourceDefinition* Labor = Fixture.AddResource(TEXT("Labor"));
+	UActionDefinition* Work =
+		Fixture.AddAction(TEXT("Work"), Motivation.Goal, 2);
+	Fixture.AddReservation(Work, Labor, 6.0f);
+	Fixture.AddOutput(Work, Motivation.Target, 5.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 2);
+
+	FFactionInstanceState Faction = MakeMotivatedFaction(
+		Fixture,
+		Motivation,
+		Work
+	);
+	Fixture.AddResourceState(Faction, Labor, 10.0f);
+
+	const FFactionActionPlan Plan = Fixture.GeneratePlan(Faction);
+
+	TestEqual(
+		*FString::Printf(TEXT("Only one action can reserve six of ten labor: %s"), *Fixture.DescribePlan(Plan)),
+		Plan.Actions.Num(),
+		1
+	);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldRejectsUnmetUnitRequirementTest,
+	"LivingWorldSim.Planning.Horizon.RejectsUnmetUnitRequirement",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldRejectsUnmetUnitRequirementTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UStatDefinition* LaborStat = Fixture.AddStat(TEXT("Labor"));
+	UActionDefinition* Work =
+		Fixture.AddAction(TEXT("SkilledWork"), Motivation.Goal, 2);
+	Fixture.AddUnitStatRequirement(Work, LaborStat, 1.0f);
+	Fixture.AddOutput(Work, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions();
+
+	const FFactionActionPlan Plan =
+		Fixture.GeneratePlan(MakeMotivatedFaction(
+			Fixture,
+			Motivation,
+			Work
+		));
+
+	TestEqual(
+		*FString::Printf(TEXT("An action requiring absent units must be rejected: %s"), *Fixture.DescribePlan(Plan)),
+		Plan.Actions.Num(),
+		0
+	);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldDoesNotDoubleAssignUnitsTest,
+	"LivingWorldSim.Planning.Horizon.DoesNotDoubleAssignUnits",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldDoesNotDoubleAssignUnitsTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UStatDefinition* LaborStat = Fixture.AddStat(TEXT("Labor"));
+	UUnitDefinition* Worker =
+		Fixture.AddUnit(TEXT("Worker"), LaborStat, 1.0f);
+	UActionDefinition* Work =
+		Fixture.AddAction(TEXT("SkilledWork"), Motivation.Goal, 2);
+	Fixture.AddUnitStatRequirement(Work, LaborStat, 1.0f);
+	Fixture.AddOutput(Work, Motivation.Target, 5.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 2);
+
+	TestTrue(
+		TEXT("The fixture can seed one worker through the public scenario API"),
+		Fixture.SeedUnitsThroughScenario(TEXT("TestFaction"), Worker, 1.0f)
+	);
+
+	const FFactionActionPlan Plan =
+		Fixture.GeneratePlan(MakeMotivatedFaction(
+			Fixture,
+			Motivation,
+			Work
+		));
+
+	TestEqual(
+		*FString::Printf(TEXT("One worker cannot be assigned to two concurrent actions: %s"), *Fixture.DescribePlan(Plan)),
+		Plan.Actions.Num(),
+		1
+	);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldPlannerDoesNotMutateInputTest,
+	"LivingWorldSim.Planning.Horizon.DoesNotMutateInput",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldPlannerDoesNotMutateInputTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UActionDefinition* Gather =
+		Fixture.AddAction(TEXT("GatherFood"), Motivation.Goal);
+	Fixture.AddOutput(Gather, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions();
+
+	FFactionInstanceState Faction = MakeMotivatedFaction(
+		Fixture,
+		Motivation,
+		Gather
+	);
+	const FString Before =
+		FLivingWorldPlannerTestFixture::FingerprintFaction(Faction);
+
+	Fixture.GeneratePlan(Faction);
+
+	const FString After =
+		FLivingWorldPlannerTestFixture::FingerprintFaction(Faction);
+	TestEqual(TEXT("Planning does not mutate the supplied faction"), After, Before);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldPlannerRespectsMaximumPlanLengthTest,
+	"LivingWorldSim.Planning.Horizon.RespectsMaximumPlanLength",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldPlannerRespectsMaximumPlanLengthTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UActionDefinition* Gather =
+		Fixture.AddAction(TEXT("GatherFood"), Motivation.Goal);
+	Fixture.AddOutput(Gather, Motivation.Target, 1.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 2);
+
+	const FFactionActionPlan Plan =
+		Fixture.GeneratePlan(MakeMotivatedFaction(
+			Fixture,
+			Motivation,
+			Gather
+		));
+
+	TestTrue(
+		*FString::Printf(TEXT("Plan must contain at most two actions: %s"), *Fixture.DescribePlan(Plan)),
+		Plan.Actions.Num() <= 2
+	);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldPlannerIsDeterministicTest,
+	"LivingWorldSim.Planning.Horizon.IsDeterministic",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldPlannerIsDeterministicTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UActionDefinition* GatherB =
+		Fixture.AddAction(TEXT("GatherFoodB"), Motivation.Goal);
+	UActionDefinition* GatherA =
+		Fixture.AddAction(TEXT("GatherFoodA"), Motivation.Goal);
+	Fixture.AddOutput(GatherA, Motivation.Target, 5.0f);
+	Fixture.AddOutput(GatherB, Motivation.Target, 5.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 2);
+
+	FFactionInstanceState Faction = MakeMotivatedFaction(
+		Fixture,
+		Motivation,
+		GatherB
+	);
+	Fixture.AddActionState(
+		Faction,
+		Motivation.Goal,
+		GatherA
+	);
+
+	const FString First =
+		Fixture.FingerprintPlan(Fixture.GeneratePlan(Faction));
+	const FString Second =
+		Fixture.FingerprintPlan(Fixture.GeneratePlan(Faction));
+
+	TestEqual(TEXT("Identical planning inputs produce identical output"), Second, First);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldPlannerPrefersGreaterImmediateBenefitTest,
+	"LivingWorldSim.Planning.Horizon.Characterization.PrefersGreaterImmediateBenefit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldPlannerPrefersGreaterImmediateBenefitTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UActionDefinition* Small =
+		Fixture.AddAction(TEXT("SmallGather"), Motivation.Goal);
+	UActionDefinition* Large =
+		Fixture.AddAction(TEXT("LargeGather"), Motivation.Goal);
+	Fixture.AddOutput(Small, Motivation.Target, 4.0f);
+	Fixture.AddOutput(Large, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 1);
+
+	FFactionInstanceState Faction = MakeMotivatedFaction(
+		Fixture,
+		Motivation,
+		Small
+	);
+	Fixture.AddActionState(Faction, Motivation.Goal, Large);
+
+	const FFactionActionPlan Plan = Fixture.GeneratePlan(Faction);
+
+	TestEqual(
+		*FString::Printf(TEXT("Expected one selected action: %s"), *Fixture.DescribePlan(Plan)),
+		Plan.Actions.Num(),
+		1
+	);
+
+	if (Plan.Actions.Num() == 1)
+	{
+		TestEqual(
+			TEXT("The action with the larger immediate outcome is preferred"),
+			Plan.Actions[0].ActionId,
+			FName(TEXT("LargeGather"))
+		);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldPlannerUsesStableTieBreakTest,
+	"LivingWorldSim.Planning.Horizon.Characterization.UsesStableActionIdTieBreak",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldPlannerUsesStableTieBreakTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UActionDefinition* ActionB =
+		Fixture.AddAction(TEXT("ActionB"), Motivation.Goal);
+	UActionDefinition* ActionA =
+		Fixture.AddAction(TEXT("ActionA"), Motivation.Goal);
+	Fixture.AddOutput(ActionA, Motivation.Target, 10.0f);
+	Fixture.AddOutput(ActionB, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 1);
+
+	FFactionInstanceState Faction = MakeMotivatedFaction(
+		Fixture,
+		Motivation,
+		ActionB
+	);
+	Fixture.AddActionState(Faction, Motivation.Goal, ActionA);
+
+	const FFactionActionPlan Plan = Fixture.GeneratePlan(Faction);
+
+	TestEqual(
+		*FString::Printf(TEXT("Expected one selected action: %s"), *Fixture.DescribePlan(Plan)),
+		Plan.Actions.Num(),
+		1
+	);
+
+	if (Plan.Actions.Num() == 1)
+	{
+		TestEqual(
+			TEXT("Equal candidates are ordered by ActionId"),
+			Plan.Actions[0].ActionId,
+			FName(TEXT("ActionA"))
+		);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldPlannerBuildsImmediateResourceChainTest,
+	"LivingWorldSim.Planning.Horizon.Characterization.BuildsImmediateResourceChain",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldPlannerBuildsImmediateResourceChainTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UResourceDefinition* Currency = Fixture.AddResource(TEXT("Currency"));
+	UActionDefinition* Earn =
+		Fixture.AddAction(TEXT("EarnCurrency"), Motivation.Goal, 0);
+	UActionDefinition* Buy =
+		Fixture.AddAction(TEXT("BuyFood"), Motivation.Goal, 0);
+	Fixture.AddOutput(Earn, Currency, 5.0f);
+	Fixture.AddCost(Buy, Currency, 5.0f);
+	Fixture.AddOutput(Buy, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 2);
+
+	FFactionInstanceState Faction = MakeMotivatedFaction(
+		Fixture,
+		Motivation,
+		Earn
+	);
+	Fixture.AddResourceState(Faction, Currency, 0.0f);
+	Fixture.AddActionState(Faction, Motivation.Goal, Buy);
+
+	const FFactionActionPlan Plan = Fixture.GeneratePlan(Faction);
+
+	TestEqual(
+		*FString::Printf(TEXT("Expected a two-action enabling chain: %s"), *Fixture.DescribePlan(Plan)),
+		Plan.Actions.Num(),
+		2
+	);
+
+	if (Plan.Actions.Num() == 2)
+	{
+		TestEqual(
+			TEXT("The enabling action comes first"),
+			Plan.Actions[0].ActionId,
+			FName(TEXT("EarnCurrency"))
+		);
+		TestEqual(
+			TEXT("The newly affordable action follows"),
+			Plan.Actions[1].ActionId,
+			FName(TEXT("BuyFood"))
+		);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldPlannerValuesMultiDayCompletionTest,
+	"LivingWorldSim.Planning.Horizon.Characterization.ValuesMultiDayCompletionWithinHorizon",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldPlannerValuesMultiDayCompletionTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UActionDefinition* Farm =
+		Fixture.AddAction(TEXT("Farm"), Motivation.Goal, 3);
+	Fixture.AddOutput(Farm, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 1);
+
+	const FFactionActionPlan Plan =
+		Fixture.GeneratePlan(MakeMotivatedFaction(
+			Fixture,
+			Motivation,
+			Farm
+		));
+
+	TestEqual(
+		*FString::Printf(TEXT("An action completing on the horizon boundary is valued: %s"), *Fixture.DescribePlan(Plan)),
+		Plan.Actions.Num(),
+		1
+	);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldPlannerIgnoresCompletionBeyondHorizonTest,
+	"LivingWorldSim.Planning.Horizon.Characterization.IgnoresCompletionBeyondHorizon",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldPlannerIgnoresCompletionBeyondHorizonTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UActionDefinition* Farm =
+		Fixture.AddAction(TEXT("Farm"), Motivation.Goal, 4);
+	Fixture.AddOutput(Farm, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 1);
+
+	const FFactionActionPlan Plan =
+		Fixture.GeneratePlan(MakeMotivatedFaction(
+			Fixture,
+			Motivation,
+			Farm
+		));
+
+	TestEqual(
+		*FString::Printf(TEXT("A benefit beyond the horizon does not improve the plan: %s"), *Fixture.DescribePlan(Plan)),
+		Plan.Actions.Num(),
+		0
+	);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldPlannerCandidateBudgetIncludesRootTest,
+	"LivingWorldSim.Planning.Horizon.Characterization.CandidateBudgetIncludesRoot",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldPlannerCandidateBudgetIncludesRootTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UActionDefinition* Gather =
+		Fixture.AddAction(TEXT("GatherFood"), Motivation.Goal);
+	Fixture.AddOutput(Gather, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 1, 4, 1);
+
+	const FFactionActionPlan Plan =
+		Fixture.GeneratePlan(MakeMotivatedFaction(
+			Fixture,
+			Motivation,
+			Gather
+		));
+
+	TestEqual(
+		TEXT("With a candidate budget of one, the root consumes the entire budget"),
+		Plan.Actions.Num(),
+		0
+	);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldPlannerCannotBuildDelayedEnablingChainTest,
+	"LivingWorldSim.Planning.Horizon.KnownIssue.CannotBuildDelayedEnablingChain",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldPlannerCannotBuildDelayedEnablingChainTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UResourceDefinition* Currency = Fixture.AddResource(TEXT("Currency"));
+	UActionDefinition* Earn =
+		Fixture.AddAction(TEXT("EarnCurrency"), Motivation.Goal, 1);
+	UActionDefinition* Buy =
+		Fixture.AddAction(TEXT("BuyFood"), Motivation.Goal, 0);
+	Fixture.AddOutput(Earn, Currency, 5.0f);
+	Fixture.AddCost(Buy, Currency, 5.0f);
+	Fixture.AddOutput(Buy, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 2);
+
+	FFactionInstanceState Faction = MakeMotivatedFaction(
+		Fixture,
+		Motivation,
+		Earn
+	);
+	Fixture.AddResourceState(Faction, Currency, 0.0f);
+	Fixture.AddActionState(Faction, Motivation.Goal, Buy);
+
+	const FFactionActionPlan Plan = Fixture.GeneratePlan(Faction);
+
+	TestEqual(
+		TEXT("Current search applies every branch action before advancing forecast time, so the delayed enabling chain is not constructed"),
+		Plan.Actions.Num(),
+		0
+	);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldPlannerIgnoresBaseUtilityWeightTest,
+	"LivingWorldSim.Planning.Horizon.KnownIssue.IgnoresBaseUtilityWeight",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldPlannerIgnoresBaseUtilityWeightTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UActionDefinition* LowWeight =
+		Fixture.AddAction(TEXT("ActionA"), Motivation.Goal);
+	UActionDefinition* HighWeight =
+		Fixture.AddAction(TEXT("ActionB"), Motivation.Goal);
+	LowWeight->BaseUtilityWeight = 0.0f;
+	HighWeight->BaseUtilityWeight = 100.0f;
+	Fixture.AddOutput(LowWeight, Motivation.Target, 10.0f);
+	Fixture.AddOutput(HighWeight, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 1);
+
+	FFactionInstanceState Faction = MakeMotivatedFaction(
+		Fixture,
+		Motivation,
+		LowWeight
+	);
+	Fixture.AddActionState(Faction, Motivation.Goal, HighWeight);
+
+	const FFactionActionPlan Plan = Fixture.GeneratePlan(Faction);
+
+	TestEqual(
+		*FString::Printf(TEXT("Expected one selected action: %s"), *Fixture.DescribePlan(Plan)),
+		Plan.Actions.Num(),
+		1
+	);
+
+	if (Plan.Actions.Num() == 1)
+	{
+		TestEqual(
+			TEXT("BaseUtilityWeight currently does not affect horizon selection, leaving the ActionId tie-break to choose ActionA"),
+			Plan.Actions[0].ActionId,
+			FName(TEXT("ActionA"))
+		);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldPlannerIgnoresSuccessChanceTest,
+	"LivingWorldSim.Planning.Horizon.KnownIssue.IgnoresSuccessChance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldPlannerIgnoresSuccessChanceTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UActionDefinition* Certain =
+		Fixture.AddAction(TEXT("CertainGather"), Motivation.Goal);
+	UActionDefinition* Impossible =
+		Fixture.AddAction(TEXT("ImpossibleGather"), Motivation.Goal);
+	Certain->SuccessChance = 1.0f;
+	Impossible->SuccessChance = 0.0f;
+	Fixture.AddOutput(Certain, Motivation.Target, 5.0f);
+	Fixture.AddOutput(Impossible, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 1);
+
+	FFactionInstanceState Faction = MakeMotivatedFaction(
+		Fixture,
+		Motivation,
+		Certain
+	);
+	Fixture.AddActionState(Faction, Motivation.Goal, Impossible);
+
+	const FFactionActionPlan Plan = Fixture.GeneratePlan(Faction);
+
+	TestEqual(
+		*FString::Printf(TEXT("Expected one selected action: %s"), *Fixture.DescribePlan(Plan)),
+		Plan.Actions.Num(),
+		1
+	);
+
+	if (Plan.Actions.Num() == 1)
+	{
+		TestEqual(
+			TEXT("SuccessChance currently does not affect horizon selection"),
+			Plan.Actions[0].ActionId,
+			FName(TEXT("ImpossibleGather"))
+		);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldPlannerIgnoresGoalActivationThresholdTest,
+	"LivingWorldSim.Planning.Horizon.KnownIssue.IgnoresGoalMinimumActivationScore",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldPlannerIgnoresGoalActivationThresholdTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	Motivation.Goal->MinimumActivationScore = 200.0f;
+	UActionDefinition* Gather =
+		Fixture.AddAction(TEXT("GatherFood"), Motivation.Goal);
+	Fixture.AddOutput(Gather, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 1);
+
+	const FFactionActionPlan Plan =
+		Fixture.GeneratePlan(MakeMotivatedFaction(
+			Fixture,
+			Motivation,
+			Gather
+		));
+
+	TestEqual(
+		TEXT("The current evaluator does not enforce the goal's MinimumActivationScore"),
+		Plan.Actions.Num(),
+		1
+	);
+	return true;
+}
+
+#endif

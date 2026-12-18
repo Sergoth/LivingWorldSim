@@ -1,0 +1,282 @@
+#include "Subsystems/LivingWorldSimSubsystem.h"
+
+#include "Simulation/HorizonPlanner.h"
+
+namespace LivingWorldPlanning
+{
+	FPlanningData MakePlanningData(
+		const TArray<TObjectPtr<UNeedDefinition>>& NeedDefinitions,
+		const TArray<TObjectPtr<UGoalDefinition>>& GoalDefinitions,
+		const TArray<TObjectPtr<UActionDefinition>>& ActionDefinitions,
+		const TArray<TObjectPtr<UUnitDefinition>>& UnitDefinitions,
+		const TArray<TObjectPtr<UStatDefinition>>& StatDefinitions,
+		const TArray<TObjectPtr<USimulationRuleDefinition>>& RuleDefinitions,
+		const TArray<FWorldUnitGroupState>& UnitGroups,
+		bool bLogPlanningDetails,
+		bool bLogEvaluationDetails,
+		bool bLogResourceDetails
+	)
+	{
+		FPlanningData Data;
+		Data.NeedDefinitions = NeedDefinitions;
+		Data.GoalDefinitions = GoalDefinitions;
+		Data.ActionDefinitions = ActionDefinitions;
+		Data.UnitDefinitions = UnitDefinitions;
+		Data.StatDefinitions = StatDefinitions;
+		Data.SimulationRuleDefinitions = RuleDefinitions;
+		Data.UnitGroups = UnitGroups;
+		Data.bLogPlanningDetails = bLogPlanningDetails;
+		Data.bLogEvaluationDetails = bLogEvaluationDetails;
+		Data.bLogResourceDetails = bLogResourceDetails;
+		return Data;
+	}
+}
+
+FFactionActionPlan ULivingWorldSimSubsystem::GenerateHorizonActionPlan(
+	const FFactionInstanceState& Faction
+)
+{
+	FHorizonPlannerInput Input;
+	Input.Faction = &Faction;
+	Input.PlanningData = LivingWorldPlanning::MakePlanningData(
+		NeedDefinitions,
+		GoalDefinitions,
+		ActionDefinitions,
+		UnitDefinitions,
+		StatDefinitions,
+		SimulationRuleDefinitions,
+		SimulationState.UnitGroups,
+		bLogPlanningDetails,
+		bLogEvaluationDetails,
+		bLogResourceDetails
+	);
+	Input.Settings.HorizonTicks = PlanningHorizonTicks;
+	Input.Settings.MaxCandidatePlans = HorizonPlannerMaxCandidatePlans;
+	Input.Settings.MaxBranchingActions = HorizonPlannerMaxBranchingActions;
+	Input.Settings.MaxActionsPerPlan = HorizonPlannerMaxActionsPerPlan;
+	Input.Settings.bLogPlanningSummary = bLogPlanningSummary;
+
+	return FHorizonPlanner().GeneratePlan(Input);
+}
+
+//The core planning function which generates a greedy action plan for a faction based on the current state of the faction and the defined actions, needs, and resources.
+FFactionActionPlan ULivingWorldSimSubsystem::GenerateGreedyActionPlan(
+	const FFactionInstanceState& Faction
+)
+{
+	FFactionActionPlan Plan;
+
+	const FPlanningData PlanningData = LivingWorldPlanning::MakePlanningData(
+		NeedDefinitions,
+		GoalDefinitions,
+		ActionDefinitions,
+		UnitDefinitions,
+		StatDefinitions,
+		SimulationRuleDefinitions,
+		SimulationState.UnitGroups,
+		bLogPlanningDetails,
+		bLogEvaluationDetails,
+		bLogResourceDetails
+	);
+	const FPlanningModel Model(PlanningData);
+	FFactionPlanningState PlanningState =
+		Model.CreateState(Faction);
+
+	int32 PlannerSafetyCounter = 0;
+	const int32 MaxPlannerSafetyIterations = 100;
+
+	while (PlannerSafetyCounter < MaxPlannerSafetyIterations)
+	{
+		++PlannerSafetyCounter;
+		Model.EvaluateInputs(PlanningState);
+
+		const float CurrentStateUtility =
+			Model.EvaluateUtility(PlanningState);
+
+		const float BaselineHorizonUtility =
+			Model.EvaluateHorizonUtility(
+				PlanningState,
+				PlanningHorizonTicks
+			);
+
+		const UActionDefinition* BestActionDef = nullptr;
+		float BestFinalScore = -FLT_MAX;
+		float BestImmediateActionScore = 0.f;
+		float BestOutcomeDelta = 0.f;
+		float BestHorizonUtility = 0.f;
+		float BestHorizonDelta = 0.f;
+
+		for (const FFactionActionState& ActionState : PlanningState.Actions)
+		{
+			if (ActionState.Score <= 0.f)
+			{
+				continue;
+			}
+
+			const UActionDefinition* ActionDef =
+				Model.FindActionDefinition(ActionState.ActionId);
+
+			if (!ActionDef)
+			{
+				continue;
+			}
+
+			if (!Model.MeetsUnitRequirements(PlanningState, ActionDef))
+			{
+				continue;
+			}
+
+			if (ActionState.Score < ActionDef->MinimumPlanScore)
+			{
+				continue;
+			}
+
+			if (!Model.CanAffordAction(ActionDef, PlanningState.Resources))
+			{
+				continue;
+			}
+
+			FFactionPlanningState CandidatePlanningState = PlanningState;
+
+			Model.ApplyAction(
+				CandidatePlanningState,
+				ActionDef
+			);
+
+			Model.EvaluateInputs(CandidatePlanningState);
+
+			const float CandidateStateUtility =
+				Model.EvaluateUtility(CandidatePlanningState);
+
+			const float OutcomeDelta =
+				CandidateStateUtility - CurrentStateUtility;
+
+			// The immediate action score still represents "why this action matters",
+			// while OutcomeDelta applies opportunity cost from the resulting state.
+			FFactionPlanningState HorizonState = PlanningState;
+
+			Model.ApplyAction(
+				HorizonState,
+				ActionDef
+			);
+
+			const float CandidateHorizonUtility =
+				Model.EvaluateHorizonUtility(
+					HorizonState,
+					PlanningHorizonTicks
+				);
+
+			const float HorizonDelta =
+				CandidateHorizonUtility - BaselineHorizonUtility;
+
+			const float FinalCandidateScore =
+				ActionState.Score + HorizonDelta;
+			
+
+			// For better multi-tick planning, we could also simulate a few ticks of horizon after applying the action to see how it sets up future states.
+			const float HorizonUtility =
+				Model.EvaluateHorizonUtility(
+					HorizonState,
+					PlanningHorizonTicks
+				);
+			
+
+			//Debug logging comparing greedy score to outcome delta and horizon utility to help understand planner decisions.
+			if (bLogPlanningDetails)
+			{
+				UE_LOG(
+					LogTemp,
+					Warning,
+					TEXT("Candidate | %s | Immediate: %.1f | OutcomeDelta: %.1f | HorizonUtility: %.1f | HorizonDelta: %.1f | Final: %.1f"),
+					*ActionDef->ActionId.ToString(),
+					ActionState.Score,
+					OutcomeDelta,
+					CandidateHorizonUtility,
+					HorizonDelta,
+					FinalCandidateScore
+				);
+			}
+
+			if (FinalCandidateScore > BestFinalScore)
+			{
+				BestFinalScore = FinalCandidateScore;
+				BestImmediateActionScore = ActionState.Score;
+				BestOutcomeDelta = OutcomeDelta;
+				BestActionDef = ActionDef;
+				BestHorizonUtility = CandidateHorizonUtility;
+				BestHorizonDelta = HorizonDelta;
+			}
+		}
+
+		if (!BestActionDef)
+		{
+			break;
+		}
+
+		if (BestFinalScore <= 0.f)
+		{
+			UE_LOG(
+				LogTemp,
+				Warning,
+				TEXT("%s planner stopped: no beneficial actions remain. Best score %.1f"),
+				*Faction.FactionName,
+				BestFinalScore
+			);
+
+			break;
+		}
+
+		FPlannedFactionAction PlannedAction;
+		PlannedAction.ActionId = BestActionDef->ActionId;
+		PlannedAction.Score = BestFinalScore;
+
+		Plan.Actions.Add(PlannedAction);
+		Plan.PlanScore += BestFinalScore;
+
+		if (bLogPlanningDetails)
+		{
+			UE_LOG(
+				LogTemp,
+				Warning,
+				TEXT("Planning outcome score | Faction: %s | Action: %s | Immediate: %.1f | OutcomeDelta: %.1f | HorizonUtility: %.1f | HorizonDelta: %.1f | Final: %.1f"),
+				*Faction.FactionName,
+				*BestActionDef->ActionId.ToString(),
+				BestImmediateActionScore,
+				BestOutcomeDelta,
+				BestHorizonUtility,
+				BestHorizonDelta,
+				BestFinalScore
+			);
+		}
+
+		Model.ApplyAction(
+			PlanningState,
+			BestActionDef
+		);
+	}
+
+	if (bLogPlanningSummary)
+	{
+		UE_LOG(
+			LogTemp,
+			Warning,
+			TEXT("%s generated plan with %d actions. Plan Score: %.1f"),
+			*Faction.FactionName,
+			Plan.Actions.Num(),
+			Plan.PlanScore
+		);
+
+		for (const FPlannedFactionAction& PlannedAction : Plan.Actions)
+		{
+			UE_LOG(
+				LogTemp,
+				Warning,
+				TEXT("    Planned Action: %s | Score: %.1f"),
+				*PlannedAction.ActionId.ToString(),
+				PlannedAction.Score
+			);
+		}
+	}
+
+	return Plan;
+}

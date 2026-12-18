@@ -1,0 +1,727 @@
+﻿#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "GameplayTagContainer.h"
+#include "Types/LivingWorldSimTypes.h"
+#include "Data/ResourceDefinition.h"
+#include "Data/NeedDefinition.h"
+#include "Data/GoalDefinition.h"
+#include "Data/ActionDefinition.h"
+#include "Data/UnitDefinition.h"
+#include "Data/StatDefinition.h"
+#include "Data/SimulationRuleDefinition.h"
+#include "Data/TerritoryControlRulesDefinition.h"
+#include "Data/EvaluationRuleDefinition.h"
+#include "Data/WorldGeographyDefinition.h"
+#include "Data/ScenarioDefinition.h"
+#include "Definitions/LivingWorldDefinitionActivationTypes.h"
+#include "Definitions/LivingWorldDefinitionDiagnostics.h"
+#include "Definitions/LivingWorldDefinitionRegistry.h"
+#include "LivingWorldSimSubsystem.generated.h"
+
+class FLivingWorldDefinitionLoader;
+struct FLivingWorldDefinitionLoadResult;
+struct FScenarioStagingDefinitions;
+
+/** Fired once per ActivateScenario request that reaches a final status. */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
+	FLivingWorldScenarioActivationCompleted,
+	FPrimaryAssetId, ScenarioId,
+	ELivingWorldDefinitionActivationStatus, Status
+);
+
+
+UCLASS()
+class LIVINGWORLDSIM_API ULivingWorldSimSubsystem : public UWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+
+	/**
+	 * Returns the authoritative runtime state owned by this subsystem.
+	 *
+	 * Callers receive a read-only reference. Simulation mutations remain
+	 * controlled through the subsystem facade and focused domain services.
+	 */
+	const FLivingWorldSimulationState& GetSimulationState() const;
+
+	virtual void Deinitialize() override;
+
+	/**
+	 * Activates a Scenario through Asset Manager and its Content Sets.
+	 *
+	 * Asynchronous. The loader builds a strict registry, then the whole
+	 * Scenario start is staged in a copy of the current state. The registry
+	 * becomes the simulation's active definitions and the state is committed
+	 * together with it, only if every step succeeds. Any failure leaves both
+	 * exactly as they were. There is no fallback to manual definitions.
+	 *
+	 * A newer request supersedes an unfinished one. Returns false only when
+	 * the request could not be started; OnScenarioActivationCompleted still
+	 * fires with Failed in that case.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Scenario")
+	bool ActivateScenario(FPrimaryAssetId ScenarioId);
+
+	/**
+	 * ActivateScenario for a Scenario picked from an asset dropdown. The asset
+	 * must live in a scanned Scenario folder so it has a Primary Asset ID.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Scenario",
+		meta = (DisplayName = "Activate Scenario (Asset)"))
+	bool ActivateScenarioAsset(TSoftObjectPtr<UScenarioDefinition> Scenario);
+
+	/** Message of the first Error from the latest finished activation, or empty. */
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Scenario")
+	FString GetFirstScenarioActivationError() const;
+
+	/** Cancels an unfinished ActivateScenario request. Installed state is kept. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Scenario")
+	void CancelScenarioActivation();
+
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Scenario")
+	ELivingWorldDefinitionActivationStatus GetScenarioActivationStatus() const;
+
+	/** Diagnostics from the latest ActivateScenario request that finished. */
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Scenario")
+	TArray<FLivingWorldDefinitionDiagnostic> GetScenarioActivationDiagnostics() const;
+
+	/** True once an ActivateScenario request has committed a registry and state. */
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Scenario")
+	bool HasActiveScenarioRegistry() const;
+
+	/** Scenario of the committed registry, or an invalid ID. */
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Scenario")
+	FPrimaryAssetId GetActiveScenarioId() const;
+
+	/**
+	 * The registry the simulation reads (C++ only). Installed by the latest
+	 * successful SetSimulationDefinitions or ActivateScenario.
+	 */
+	const FLivingWorldDefinitionRegistry& GetActiveDefinitionRegistry() const;
+
+	/** Which call installed the active registry. */
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Definitions")
+	ELivingWorldDefinitionSource GetActiveDefinitionSource() const;
+
+	/**
+	 * Diagnostics from the latest SetSimulationDefinitions call. It is strict:
+	 * any Error here means the call was rejected and the previous definitions
+	 * are still active.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Definitions")
+	TArray<FLivingWorldDefinitionDiagnostic> GetManualDefinitionDiagnostics() const;
+
+	UPROPERTY(BlueprintAssignable, Category = "Living World Sim|Scenario")
+	FLivingWorldScenarioActivationCompleted OnScenarioActivationCompleted;
+
+	/**
+	 * C++ only (tests and tools). Stages a Scenario against the active
+	 * definitions and commits it transactionally. Blueprints use ActivateScenario.
+	 */
+	bool LoadScenarioDefinition(const UScenarioDefinition* ScenarioDefinition);
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Testing")
+	void InitializeTestFactions();
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Testing")
+	void InitializeTestWorldState();
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Testing")
+	void InitializeTestUnitGroups();
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Testing")
+	void TestClaimFirstUnownedClearedSite();
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim")
+	void RunDailySimulationTick();
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim")
+	void RunMultipleDailySimulationTicks(int32 NumberOfDays);
+
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Geography")
+	FWorldState GetSimulationWorldState() const;
+
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Geography")
+	TArray<FRegionState> GetWorldRegions() const;
+
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Geography")
+	TArray<FDistrictState> GetWorldDistricts() const;
+
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Geography")
+	TArray<FSiteState> GetWorldSites() const;
+
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Geography")
+	TArray<FSiteConnectionState> GetSiteConnections() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Geography")
+	bool LoadGeographyData(const FWorldGeographyData& GeographyData);
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Geography")
+	bool LoadGeographyDefinition(const UWorldGeographyDefinition* GeographyDefinition);
+
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Geography|Graph")
+	TArray<FName> GetAdjacentSiteIds(FName SiteId) const;
+
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Geography|Graph")
+	bool AreSitesAdjacent(FName FirstSiteId, FName SecondSiteId) const;
+
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Geography|Graph")
+	int32 GetSiteHopDistance(FName StartSiteId, FName GoalSiteId) const;
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Geography|Graph")
+	bool FindShortestSitePath(
+		FName StartSiteId,
+		FName GoalSiteId,
+		TArray<FName>& OutPath,
+		float& OutTotalCost
+	) const;
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Geography|Debug")
+	void LogShortestSitePath(
+		FName StartSiteId,
+		FName GoalSiteId
+	) const;
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Geography|Debug")
+	void LogSiteGraphSummary() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Scenario|Debug")
+	void LogScenarioStartSummary() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Geography|Debug")
+	bool ValidateWorldGeography() const;
+
+	/**
+	 * Manual mode. Prefer ActivateScenario with Content Sets.
+	 *
+	 * Builds a registry from these arrays through the same strict validation
+	 * as ActivateScenario and installs it as the simulation's definitions.
+	 * Empty array slots are ignored. If validation fails, nothing changes:
+	 * the previous definitions stay active and the errors are logged and
+	 * available from GetManualDefinitionDiagnostics. Array order never matters.
+	 * The planning horizon is applied either way.
+	 *
+	 * C++ only since Stage 6 (tests and tools). Blueprints use ActivateScenario.
+	 */
+	void SetSimulationDefinitions(
+		const TArray<UResourceDefinition*>& InResources,
+		const TArray<UNeedDefinition*>& InNeeds,
+		const TArray<UGoalDefinition*>& InGoals,
+		const TArray<UActionDefinition*>& InActions,
+		const TArray<UUnitDefinition*>& InUnits,
+		const TArray<UStatDefinition*>& InStats,
+		const TArray<USimulationRuleDefinition*>& InRules,
+		UTerritoryControlRulesDefinition* InTerritoryControlRules,
+		const TArray<UEvaluationRuleDefinition*>& InEvaluationRules,
+		int32 InPlanningHorizonTicks
+	);
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Planning")
+	void SetHorizonPlannerSettings(
+		int32 InPlanningHorizonTicks,
+		int32 InMaxCandidatePlans,
+		int32 InMaxBranchingActions,
+		int32 InMaxActionsPerPlan
+	);
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Logging")
+	void SetSimulationLoggingSettings(
+		bool bInLogSimulationSummary,
+		bool bInLogPlanningSummary,
+		bool bInLogPlanningDetails,
+		bool bInLogEvaluationDetails,
+		bool bInLogResourceDetails,
+		bool bInLogWorldStateSummaries
+	);
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim")
+	void ValidateDefinitions();
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim")
+	void ApplySimulationRulesForFaction(FFactionInstanceState& Faction, ESimulationRuleTiming Timing);
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim")
+	FFactionActionPlan GenerateGreedyActionPlan(const FFactionInstanceState& Faction);
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim")
+	FFactionActionPlan GenerateHorizonActionPlan(const FFactionInstanceState& Faction);
+
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim")
+	void ExecuteActionPlan(FFactionInstanceState& Faction, const FFactionActionPlan& Plan);
+
+private:
+
+	UPROPERTY(VisibleAnywhere, Category = "Living World Sim|State")
+	FLivingWorldSimulationState SimulationState;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UResourceDefinition>> ResourceDefinitions;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UNeedDefinition>> NeedDefinitions;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UGoalDefinition>> GoalDefinitions;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UActionDefinition>> ActionDefinitions;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UUnitDefinition>> UnitDefinitions;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStatDefinition>> StatDefinitions;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<USimulationRuleDefinition>> SimulationRuleDefinitions;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTerritoryControlRulesDefinition> TerritoryControlRules = nullptr;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UEvaluationRuleDefinition>>
+		EvaluationRuleDefinitions;
+
+	UPROPERTY(EditAnywhere, Category = "Living World Sim|Planning",
+		meta = (ClampMin = "1", UIMin = "1", DisplayName = "Planning Horizon Ticks"))
+	int32 PlanningHorizonTicks = 3;
+
+	UPROPERTY(EditAnywhere, Category = "Living World Sim|Planning|Horizon",
+		meta = (ClampMin = "1", UIMin = "1", DisplayName = "Max Candidate Plans"))
+	int32 HorizonPlannerMaxCandidatePlans = 64;
+
+	UPROPERTY(EditAnywhere, Category = "Living World Sim|Planning|Horizon",
+		meta = (ClampMin = "1", UIMin = "1", DisplayName = "Max Branching Actions"))
+	int32 HorizonPlannerMaxBranchingActions = 4;
+
+	UPROPERTY(EditAnywhere, Category = "Living World Sim|Planning|Horizon",
+		meta = (ClampMin = "1", UIMin = "1", DisplayName = "Max Actions Per Plan"))
+	int32 HorizonPlannerMaxActionsPerPlan = 3;
+
+	UPROPERTY(EditAnywhere, Category = "Living World Sim|Logging")
+	bool bLogSimulationSummary = true;
+
+	UPROPERTY(EditAnywhere, Category = "Living World Sim|Logging")
+	bool bLogPlanningSummary = true;
+
+	UPROPERTY(EditAnywhere, Category = "Living World Sim|Logging")
+	bool bLogPlanningDetails = false;
+
+	UPROPERTY(EditAnywhere, Category = "Living World Sim|Logging")
+	bool bLogEvaluationDetails = false;
+
+	UPROPERTY(EditAnywhere, Category = "Living World Sim|Logging")
+	bool bLogResourceDetails = false;
+
+	UPROPERTY(EditAnywhere, Category = "Living World Sim|Logging")
+	bool bLogWorldStateSummaries = false;
+
+	/** The manual arrays as Scenario staging inputs (legacy load path). */
+	FScenarioStagingDefinitions MakeLegacyStagingDefinitions() const;
+
+	// Stage 4 transactional Scenario activation.
+
+	/**
+	 * The simulation's active definitions (Stage 5). The typed definition
+	 * arrays above are a read cache refreshed from it in canonical order on
+	 * every install; nothing else writes them. Stage 6 removes the cache.
+	 */
+	UPROPERTY(Transient)
+	FLivingWorldDefinitionRegistry ActiveDefinitionRegistry;
+
+	ELivingWorldDefinitionSource ActiveDefinitionSource =
+		ELivingWorldDefinitionSource::None;
+
+	UPROPERTY(Transient)
+	TArray<FLivingWorldDefinitionDiagnostic> ManualDefinitionDiagnostics;
+
+	/** Installs a valid registry and refreshes the definition cache from it. */
+	void InstallDefinitionRegistry(
+		const FLivingWorldDefinitionRegistry& Registry,
+		ELivingWorldDefinitionSource Source
+	);
+
+	/** Strict manual-mode registration behind SetSimulationDefinitions. */
+	void RegisterManualDefinitions(
+		const TArray<UResourceDefinition*>& InResources,
+		const TArray<UNeedDefinition*>& InNeeds,
+		const TArray<UGoalDefinition*>& InGoals,
+		const TArray<UActionDefinition*>& InActions,
+		const TArray<UUnitDefinition*>& InUnits,
+		const TArray<UStatDefinition*>& InStats,
+		const TArray<USimulationRuleDefinition*>& InRules,
+		UTerritoryControlRulesDefinition* InTerritoryControlRules,
+		const TArray<UEvaluationRuleDefinition*>& InEvaluationRules
+	);
+
+	UPROPERTY(Transient)
+	TArray<FLivingWorldDefinitionDiagnostic> ScenarioActivationDiagnostics;
+
+	ELivingWorldDefinitionActivationStatus ScenarioActivationStatus =
+		ELivingWorldDefinitionActivationStatus::Inactive;
+
+	uint64 LastScenarioActivationToken = 0;
+	uint64 ActiveScenarioActivationToken = 0;
+	TSharedPtr<FLivingWorldDefinitionLoader> ActiveScenarioLoader;
+
+	void HandleScenarioActivationLoadComplete(
+		const FLivingWorldDefinitionLoadResult& Result
+	);
+
+	void FinishScenarioActivation(
+		FPrimaryAssetId ScenarioId,
+		ELivingWorldDefinitionActivationStatus Status,
+		TArray<FLivingWorldDefinitionDiagnostic>&& Diagnostics
+	);
+
+#pragma region Helper Functions
+
+	// Action effects.
+	bool CanAffordActionWithResources(
+		const UActionDefinition* ActionDef,
+		const TArray<FResourceState>& SimulatedResources
+	) const;
+
+	void ApplyActionCostsToResources(
+		const UActionDefinition* ActionDef,
+		TArray<FResourceState>& Resources,
+		bool bLogChanges = true
+	) const;
+
+	void ApplyActionReservationsToResources(
+		const UActionDefinition* ActionDef,
+		TArray<FResourceState>& Resources,
+		bool bLogChanges = true
+	) const;
+
+	void ApplyActionOutputsToResources(
+		const UActionDefinition* ActionDef,
+		TArray<FResourceState>& Resources,
+		bool bLogChanges = true
+	) const;
+
+	void ApplyActionToResourceSnapshot(
+		const UActionDefinition* ActionDef,
+		TArray<FResourceState>& SimulatedResources
+	) const;
+
+	void ApplyActionUnitConversions(
+		const UActionDefinition* ActionDef,
+		FFactionInstanceState& Faction
+	);
+
+	// Evaluation.
+	void EvaluateFactionEvaluationRules(
+		FFactionInstanceState& Faction
+	);
+
+	void RefreshDailyCapacityResources(FFactionInstanceState& Faction);
+
+	void EvaluateNeedsForResources(
+		TArray<FFactionNeedState>& Needs,
+		TArray<FResourceState>& Resources
+	) const;
+
+	/** Samples each need's tracked resource once per day and updates whether its income is stable. */
+	void UpdateNeedIncomeHistory(FFactionInstanceState& Faction) const;
+
+	void EvaluateGoalsForNeeds(
+		TArray<FFactionGoalState>& Goals,
+		const TArray<FFactionNeedState>& Needs
+	) const;
+
+	void EvaluateActionsForGoals(
+		TArray<FFactionActionState>& Actions,
+		const TArray<FFactionGoalState>& Goals
+	) const;
+
+	void LogPrePlanningThreatDiagnostic(
+		const FFactionInstanceState& Faction
+	) const;
+
+	// Units and derived stats.
+	FWorldUnitGroupState CreateUnitGroup(
+		const FName& OwningFactionId,
+		const FName& UnitTypeId,
+		float Count,
+		const FName& CurrentSiteId
+	);
+
+	bool DoesFactionMeetUnitRequirements(
+		const FFactionInstanceState& Faction,
+		const UActionDefinition* ActionDef
+	) const;
+
+	bool CanFactionApplyUnitConversions(
+		const FFactionInstanceState& Faction,
+		const UActionDefinition* ActionDef
+	) const;
+
+	bool AssignUnitsForAction(
+		FFactionInstanceState& Faction,
+		const UActionDefinition* ActionDef,
+		TArray<FAssignedUnitAmount>& OutAssignedUnits
+	);
+
+	void ReleaseAssignedUnits(
+		const FName& FactionId,
+		const TArray<FAssignedUnitAmount>& AssignedUnits
+	);
+
+	void ApplyAssignedUnitConversions(
+		const FName& FactionId,
+		const TArray<FAssignedUnitAmount>& AssignedUnits
+	);
+
+	bool AssignUnitsForActionToUnitGroups(
+		const FName& FactionId,
+		TArray<FWorldUnitGroupState>& AvailableGroups,
+		const UActionDefinition* ActionDef,
+		TArray<FAssignedUnitAmount>& OutAssignedUnits
+	);
+
+	float EvaluateDerivedStatFromUnits(
+		const FName& FactionId,
+		const FDerivedStatRule& Rule
+	) const;
+
+	float EvaluateFactionDerivedStat(
+		const FName& FactionId,
+		const UStatDefinition* StatDef
+	) const;
+
+	bool DoesResourceHaveDerivedStat(
+		const FName& ResourceId
+	) const;
+
+	void SyncDerivedStatsToFactionResources(
+		FFactionInstanceState& Faction
+	);
+
+	float GetReservedResourceAmountForFaction(
+		const FFactionInstanceState& Faction,
+		const FName& ResourceId
+	) const;
+
+	UUnitDefinition* FindUnitDefinitionById(
+		const FName& UnitTypeId
+	) const;
+
+	bool UnitDefinitionHasTag(
+		const UUnitDefinition* UnitDef,
+		const FGameplayTag& UnitTag
+	) const;
+
+	FWorldUnitGroupState* FindCompatibleUnitGroup(
+		const FName& FactionId,
+		const FName& UnitTypeId,
+		const FName& SiteId
+	);
+
+	bool AddOrMergeUnitGroup(
+		const FName& FactionId,
+		const FName& UnitTypeId,
+		float Count,
+		const FName& SiteId
+	);
+
+	bool RemoveFactionUnitsByType(
+		const FName& FactionId,
+		const FName& UnitTypeId,
+		float Count
+	);
+
+	bool ConvertFactionUnits(
+		const FName& FactionId,
+		const FName& FromUnitTypeId,
+		const FName& ToUnitTypeId,
+		float Count
+	);
+
+	float GetFactionUnitCountByTag(
+		const FName& FactionId,
+		const FGameplayTag& UnitTag
+	) const;
+
+	float GetFactionUnitCountAtSiteByTag(
+		const FName& FactionId,
+		const FName& SiteId,
+		const FGameplayTag& UnitTag
+	) const;
+
+	float GetFactionAttackStrength(
+		const FName& FactionId
+	) const;
+
+	float GetFactionDefenseStrength(
+		const FName& FactionId
+	) const;
+
+	float GetFactionAttackStrengthAtSite(
+		const FName& FactionId,
+		const FName& SiteId
+	) const;
+
+	float GetFactionDefenseStrengthAtSite(
+		const FName& FactionId,
+		const FName& SiteId
+	) const;
+
+	const UStatDefinition* FindStatDefinitionById(
+		const FName& StatId
+	) const;
+
+	float GetUnitStatValue(
+		const UUnitDefinition* UnitDef,
+		const UStatDefinition* StatDef
+	) const;
+
+	float GetUnitStatValueById(
+		const UUnitDefinition* UnitDef,
+		const FName& StatId
+	) const;
+
+	void RecalculateUnitGroupStats(
+		FWorldUnitGroupState& Group
+	);
+
+	// Runtime action execution.
+	void ProgressActiveActionsForFaction(FFactionInstanceState& Faction);
+
+	// Site resources.
+	FSiteResourceState* FindSiteResource(
+		const FName& SiteId,
+		const FName& ResourceId
+	);
+
+	const FSiteResourceState* FindSiteResource(
+		const FName& SiteId,
+		const FName& ResourceId
+	) const;
+
+	bool ModifySiteResource(
+		const FName& SiteId,
+		const FName& ResourceId,
+		float DeltaAmount
+	);
+
+	bool HarvestSiteResource(
+		const FName& FactionId,
+		const FName& SiteId,
+		const FName& ResourceId,
+		float Amount
+	);
+
+	void RegenerateSiteResources();
+
+	void LogSiteResourceSummary() const;
+
+	// Faction resources.
+	FResourceState* FindResourceState(
+		FFactionInstanceState& Faction,
+		const UResourceDefinition* Resource
+	) const;
+
+	const FResourceState* FindResourceState(
+		const FFactionInstanceState& Faction,
+		const UResourceDefinition* Resource
+	) const;
+
+	FResourceState* FindOrAddResourceState(
+		FFactionInstanceState& Faction,
+		const UResourceDefinition* Resource
+	) const;
+
+	float GetResourceAmount(
+		const FFactionInstanceState& Faction,
+		const UResourceDefinition* Resource
+	) const;
+
+	float GetDesiredResourceAmount(
+		const FFactionInstanceState& Faction,
+		const UResourceDefinition* Resource
+	) const;
+
+	float GetResourcePressure(
+		const FFactionInstanceState& Faction,
+		const UResourceDefinition* Resource
+	) const;
+
+	void SetResourceAmount(
+		FFactionInstanceState& Faction,
+		const UResourceDefinition* Resource,
+		float NewAmount
+	) const;
+
+	void ModifyResourceAmount(
+		FFactionInstanceState& Faction,
+		const UResourceDefinition* Resource,
+		float Delta
+	) const;
+
+	FResourceState* FindFactionResource(
+		const FName& FactionId,
+		const FName& ResourceId
+	);
+
+	const FResourceState* FindFactionResource(
+		const FName& FactionId,
+		const FName& ResourceId
+	) const;
+
+	bool ModifyFactionResource(
+		const FName& FactionId,
+		const FName& ResourceId,
+		float DeltaAmount
+	);
+
+	// Id generation.
+	FName GenerateFactionId(const FName& FactionType);
+	FName GenerateRegionId();
+	FName GenerateDistrictId();
+	FName GenerateSiteId();
+	FName GenerateUnitGroupId();
+
+	// Territory and geography.
+	FSiteState* FindSite(
+		const FName& SiteId);
+
+	const FSiteState* FindSite(
+		const FName& SiteId) const;
+
+	bool IsSiteClaimable(const FSiteState& Site) const;
+
+	bool ClaimSiteForFaction(
+		const FName& SiteId,
+		const FName& FactionId
+	);
+
+	bool CanFactionUseSite(
+		const FName& FactionId,
+		const FName& SiteId
+	) const;
+
+	FRegionState* GetRegionById(const FName& RegionId);
+
+	FDistrictState* GetDistrictById(const FName& DistrictId);
+
+	FSiteState* GetSiteById(const FName& SiteId);
+
+	void RecalculateDistrictControl(FDistrictState& District);
+
+	void RecalculateRegionControl(FRegionState& Region);
+
+	void RecalculateAllTerritoryControl();
+
+	void LogUnitGroupSummary() const;
+
+	void LogFactionUnitSummary(
+		const FFactionInstanceState& Faction
+	) const;
+
+#pragma endregion Helper Functions
+
+};

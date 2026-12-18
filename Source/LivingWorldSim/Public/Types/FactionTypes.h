@@ -1,0 +1,153 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Types/ResourceTypes.h"
+#include "FactionTypes.generated.h"
+
+USTRUCT(BlueprintType)
+struct FFactionNeedState
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName NeedId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float Value = 0.f;
+
+	/** Tracked resource amount sampled once per simulated day at planning time, oldest first. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+	TArray<float> TrackedAmountHistory;
+
+	/** Whether the tracked resource's income has been stable over the need's stability window. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+	bool bTrackedIncomeStable = false;
+};
+
+USTRUCT(BlueprintType)
+struct FFactionGoalState
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName GoalId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float UtilityScore = 0.f;
+};
+
+USTRUCT(BlueprintType)
+struct FFactionActionGoalInfluenceState
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName GoalId = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float Weight = 1.f;
+};
+
+USTRUCT(BlueprintType)
+struct FFactionActionState
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName ActionId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName LinkedGoalId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TArray<FFactionActionGoalInfluenceState> GoalInfluences;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float Score = 0.f;
+};
+
+USTRUCT(BlueprintType)
+struct FAssignedUnitAmount
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName GroupId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName UnitTypeId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName SiteId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float Count = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName RequiredStatId = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float ContributedAmount = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bConvertOnCompletion = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName ConversionTargetUnitTypeId = NAME_None;
+};
+
+USTRUCT(BlueprintType)
+struct FActiveFactionAction
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FGuid ActionInstanceId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName ActionId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 RemainingDays = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TArray<FResourceState> ReservedResources;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TArray<FAssignedUnitAmount> AssignedUnits;
+
+	FActiveFactionAction()
+	{
+		ActionInstanceId = FGuid::NewGuid();
+	}
+};
+
+USTRUCT(BlueprintType)
+struct FFactionInstanceState
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName FactionId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName FactionType;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FString FactionName;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TArray<FResourceState> Resources;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TArray<FFactionNeedState> Needs;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TArray<FFactionGoalState> Goals;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TArray<FFactionActionState> Actions;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TArray<FActiveFactionAction> ActiveActions;
+};
