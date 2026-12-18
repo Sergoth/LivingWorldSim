@@ -39,6 +39,23 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	float NeedScoreScale = 100.f;
 
+	// Urgency multiplier on the need score when the tracked resource is empty (coverage 0). Between empty and the
+	// desired coverage the multiplier eases from this value down to 1, so the need grows more urgent the lower the
+	// resource runs. Higher values mark more critical resources (running out of food can be weighted far above
+	// running out of wood). 1 disables escalation.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Need|Urgency", meta = (ClampMin = "1"))
+	float MaxUrgencyMultiplier = 1.f;
+
+	// Shape of the escalation between the desired coverage and empty. 1 is linear, above 1 stays calm until the
+	// resource is nearly gone and then spikes, below 1 escalates early.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Need|Urgency", meta = (ClampMin = "0.01"))
+	float UrgencyCurveExponent = 1.f;
+
+	// Above the desired coverage the need is weighted by (DesiredCoverage / Coverage) ^ this exponent, a multiplier
+	// below 1 that shrinks as the surplus grows. 0 disables surplus damping.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Need|Urgency", meta = (ClampMin = "0"))
+	float SurplusWeightExponent = 0.f;
+
 	// Largest reward, as a fraction of NeedScoreScale, for holding more than the desired coverage.
 	// Keeps a stockpile from outweighing every other need. 0 means a surplus is worth nothing.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Need|Surplus", meta = (ClampMin = "0"))

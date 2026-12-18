@@ -27,7 +27,7 @@
 
 namespace LivingWorldDefinitionLoaderTests
 {
-	constexpr EAutomationTestFlags TestFlags =
+	constexpr EAutomationTestFlags DefinitionLoaderTestFlags =
 		EAutomationTestFlags::EditorContext
 		| EAutomationTestFlags::EngineFilter;
 
@@ -278,7 +278,7 @@ namespace LivingWorldDefinitionLoaderTests
 using namespace LivingWorldDefinitionLoaderTests;
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldLoaderFiveRegionBaselineTest,
-	"LivingWorldSim.Definitions.Loader.FiveRegionMatchesPhase3BBaseline", TestFlags)
+	"LivingWorldSim.Definitions.Loader.FiveRegionMatchesPhase3BBaseline", DefinitionLoaderTestFlags)
 
 bool FLivingWorldLoaderFiveRegionBaselineTest::RunTest(const FString& Parameters)
 {
@@ -309,7 +309,7 @@ bool FLivingWorldLoaderFiveRegionBaselineTest::RunTest(const FString& Parameters
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldLoaderShadowParityTest,
-	"LivingWorldSim.Definitions.Loader.ShadowParityAgainstLegacyArrays", TestFlags)
+	"LivingWorldSim.Definitions.Loader.ShadowParityAgainstLegacyArrays", DefinitionLoaderTestFlags)
 
 bool FLivingWorldLoaderShadowParityTest::RunTest(const FString& Parameters)
 {
@@ -369,7 +369,7 @@ bool FLivingWorldLoaderShadowParityTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldLoaderCancellationTest,
-	"LivingWorldSim.Definitions.Loader.CancelledRequestNeverCompletesLater", TestFlags)
+	"LivingWorldSim.Definitions.Loader.CancelledRequestNeverCompletesLater", DefinitionLoaderTestFlags)
 
 bool FLivingWorldLoaderCancellationTest::RunTest(const FString& Parameters)
 {
@@ -404,7 +404,7 @@ bool FLivingWorldLoaderCancellationTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldLoaderPreflightTest,
-	"LivingWorldSim.Definitions.Loader.PreflightRejectsInvalidScenarioIds", TestFlags)
+	"LivingWorldSim.Definitions.Loader.PreflightRejectsInvalidScenarioIds", DefinitionLoaderTestFlags)
 
 bool FLivingWorldLoaderPreflightTest::RunTest(const FString& Parameters)
 {

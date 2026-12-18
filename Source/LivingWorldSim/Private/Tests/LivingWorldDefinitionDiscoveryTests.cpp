@@ -13,7 +13,7 @@
 
 namespace LivingWorldDefinitionDiscoveryTests
 {
-	constexpr EAutomationTestFlags TestFlags =
+	constexpr EAutomationTestFlags DefinitionDiscoveryTestFlags =
 		EAutomationTestFlags::EditorContext
 		| EAutomationTestFlags::EngineFilter;
 
@@ -110,7 +110,7 @@ using namespace LivingWorldDefinitionDiscoveryTests;
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoveryConfigurationTest,
 	"LivingWorldSim.Definitions.Discovery.Configuration",
-	TestFlags
+	DefinitionDiscoveryTestFlags
 )
 
 bool FLivingWorldDiscoveryConfigurationTest::RunTest(const FString& Parameters)
@@ -130,7 +130,7 @@ bool FLivingWorldDiscoveryConfigurationTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoveryInventoryTest,
 	"LivingWorldSim.Definitions.Discovery.Inventory",
-	TestFlags
+	DefinitionDiscoveryTestFlags
 )
 
 bool FLivingWorldDiscoveryInventoryTest::RunTest(const FString& Parameters)
@@ -163,7 +163,7 @@ bool FLivingWorldDiscoveryInventoryTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoveryRequiredIdsTest,
 	"LivingWorldSim.Definitions.Discovery.RequiredIds",
-	TestFlags
+	DefinitionDiscoveryTestFlags
 )
 
 bool FLivingWorldDiscoveryRequiredIdsTest::RunTest(const FString& Parameters)
@@ -181,7 +181,7 @@ bool FLivingWorldDiscoveryRequiredIdsTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoveryWrongTypeTest,
 	"LivingWorldSim.Definitions.Discovery.WrongTypeRejected",
-	TestFlags
+	DefinitionDiscoveryTestFlags
 )
 
 bool FLivingWorldDiscoveryWrongTypeTest::RunTest(const FString& Parameters)
@@ -214,7 +214,7 @@ bool FLivingWorldDiscoveryWrongTypeTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoveryRedirectorTest,
 	"LivingWorldSim.Definitions.Discovery.RedirectorsExcluded",
-	TestFlags
+	DefinitionDiscoveryTestFlags
 )
 
 bool FLivingWorldDiscoveryRedirectorTest::RunTest(const FString& Parameters)
@@ -239,7 +239,7 @@ bool FLivingWorldDiscoveryRedirectorTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoveryScenarioBundleTest,
 	"LivingWorldSim.Definitions.Discovery.Bundle.Scenario",
-	TestFlags
+	DefinitionDiscoveryTestFlags
 )
 
 bool FLivingWorldDiscoveryScenarioBundleTest::RunTest(const FString& Parameters)
@@ -260,7 +260,7 @@ bool FLivingWorldDiscoveryScenarioBundleTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoveryFiveRegionBundleTest,
 	"LivingWorldSim.Definitions.Discovery.Bundle.FiveRegion",
-	TestFlags
+	DefinitionDiscoveryTestFlags
 )
 
 bool FLivingWorldDiscoveryFiveRegionBundleTest::RunTest(const FString& Parameters)
@@ -281,7 +281,7 @@ bool FLivingWorldDiscoveryFiveRegionBundleTest::RunTest(const FString& Parameter
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoveryCoreBundleTest,
 	"LivingWorldSim.Definitions.Discovery.Bundle.Core",
-	TestFlags
+	DefinitionDiscoveryTestFlags
 )
 
 bool FLivingWorldDiscoveryCoreBundleTest::RunTest(const FString& Parameters)
@@ -302,7 +302,7 @@ bool FLivingWorldDiscoveryCoreBundleTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoveryActivationBoundaryTest,
 	"LivingWorldSim.Definitions.Discovery.DiscoveredNotActive",
-	TestFlags
+	DefinitionDiscoveryTestFlags
 )
 
 bool FLivingWorldDiscoveryActivationBoundaryTest::RunTest(const FString& Parameters)
@@ -325,7 +325,7 @@ bool FLivingWorldDiscoveryActivationBoundaryTest::RunTest(const FString& Paramet
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoveryOrderingTest,
 	"LivingWorldSim.Definitions.Discovery.CanonicalOrdering",
-	TestFlags
+	DefinitionDiscoveryTestFlags
 )
 
 bool FLivingWorldDiscoveryOrderingTest::RunTest(const FString& Parameters)
@@ -346,7 +346,7 @@ bool FLivingWorldDiscoveryOrderingTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoveryEnumerationBoundaryTest,
 	"LivingWorldSim.Definitions.Discovery.EnumerationIsNotActivation",
-	TestFlags
+	DefinitionDiscoveryTestFlags
 )
 
 bool FLivingWorldDiscoveryEnumerationBoundaryTest::RunTest(const FString& Parameters)
@@ -367,7 +367,7 @@ bool FLivingWorldDiscoveryEnumerationBoundaryTest::RunTest(const FString& Parame
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoveryMissingConfigurationTest,
 	"LivingWorldSim.Definitions.Discovery.MissingConfiguration",
-	TestFlags
+	DefinitionDiscoveryTestFlags
 )
 
 bool FLivingWorldDiscoveryMissingConfigurationTest::RunTest(const FString& Parameters)
@@ -389,7 +389,7 @@ bool FLivingWorldDiscoveryMissingConfigurationTest::RunTest(const FString& Param
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoveryMissingAssetTest,
 	"LivingWorldSim.Definitions.Discovery.MissingRequiredAsset",
-	TestFlags
+	DefinitionDiscoveryTestFlags
 )
 
 bool FLivingWorldDiscoveryMissingAssetTest::RunTest(const FString& Parameters)
@@ -411,7 +411,7 @@ bool FLivingWorldDiscoveryMissingAssetTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoverySettingsBundleBoundaryTest,
 	"LivingWorldSim.Definitions.Discovery.SettingsAreNotBundleOwners",
-	TestFlags
+	DefinitionDiscoveryTestFlags
 )
 
 bool FLivingWorldDiscoverySettingsBundleBoundaryTest::RunTest(const FString& Parameters)
@@ -437,7 +437,7 @@ bool FLivingWorldDiscoverySettingsBundleBoundaryTest::RunTest(const FString& Par
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldDiscoveryBundleConstantTest,
 	"LivingWorldSim.Definitions.Discovery.Bundle.SharedConstant",
-	TestFlags
+	DefinitionDiscoveryTestFlags
 )
 
 bool FLivingWorldDiscoveryBundleConstantTest::RunTest(const FString& Parameters)

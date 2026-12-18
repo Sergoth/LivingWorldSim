@@ -16,7 +16,7 @@ namespace LivingWorldContentSetGraphTests
 {
 	using ECategory = ELivingWorldDefinitionCategory;
 
-	constexpr EAutomationTestFlags TestFlags =
+	constexpr EAutomationTestFlags ContentSetGraphTestFlags =
 		EAutomationTestFlags::EditorContext
 		| EAutomationTestFlags::ClientContext
 		| EAutomationTestFlags::EngineFilter;
@@ -132,7 +132,7 @@ namespace LivingWorldContentSetGraphTests
 using namespace LivingWorldContentSetGraphTests;
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldContentSetGraphUnionTest,
-	"LivingWorldSim.Definitions.ContentSetGraph.ProjectDefaultsAndScenarioRootsUnion", TestFlags)
+	"LivingWorldSim.Definitions.ContentSetGraph.ProjectDefaultsAndScenarioRootsUnion", ContentSetGraphTestFlags)
 
 bool FLivingWorldContentSetGraphUnionTest::RunTest(const FString& Parameters)
 {
@@ -151,7 +151,7 @@ bool FLivingWorldContentSetGraphUnionTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldContentSetGraphNestedTest,
-	"LivingWorldSim.Definitions.ContentSetGraph.NestedSetsResolveTransitively", TestFlags)
+	"LivingWorldSim.Definitions.ContentSetGraph.NestedSetsResolveTransitively", ContentSetGraphTestFlags)
 
 bool FLivingWorldContentSetGraphNestedTest::RunTest(const FString& Parameters)
 {
@@ -172,7 +172,7 @@ bool FLivingWorldContentSetGraphNestedTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldContentSetGraphDiamondTest,
-	"LivingWorldSim.Definitions.ContentSetGraph.DiamondInclusionDeduplicates", TestFlags)
+	"LivingWorldSim.Definitions.ContentSetGraph.DiamondInclusionDeduplicates", ContentSetGraphTestFlags)
 
 bool FLivingWorldContentSetGraphDiamondTest::RunTest(const FString& Parameters)
 {
@@ -197,7 +197,7 @@ bool FLivingWorldContentSetGraphDiamondTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldContentSetGraphSelfCycleTest,
-	"LivingWorldSim.Definitions.ContentSetGraph.SelfCycleFails", TestFlags)
+	"LivingWorldSim.Definitions.ContentSetGraph.SelfCycleFails", ContentSetGraphTestFlags)
 
 bool FLivingWorldContentSetGraphSelfCycleTest::RunTest(const FString& Parameters)
 {
@@ -217,7 +217,7 @@ bool FLivingWorldContentSetGraphSelfCycleTest::RunTest(const FString& Parameters
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldContentSetGraphMultiCycleTest,
-	"LivingWorldSim.Definitions.ContentSetGraph.MultiNodeCycleReportsStablePath", TestFlags)
+	"LivingWorldSim.Definitions.ContentSetGraph.MultiNodeCycleReportsStablePath", ContentSetGraphTestFlags)
 
 bool FLivingWorldContentSetGraphMultiCycleTest::RunTest(const FString& Parameters)
 {
@@ -253,7 +253,7 @@ bool FLivingWorldContentSetGraphMultiCycleTest::RunTest(const FString& Parameter
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldContentSetGraphBrokenReferenceTest,
-	"LivingWorldSim.Definitions.ContentSetGraph.BrokenReferencesFail", TestFlags)
+	"LivingWorldSim.Definitions.ContentSetGraph.BrokenReferencesFail", ContentSetGraphTestFlags)
 
 bool FLivingWorldContentSetGraphBrokenReferenceTest::RunTest(const FString& Parameters)
 {
@@ -279,7 +279,7 @@ bool FLivingWorldContentSetGraphBrokenReferenceTest::RunTest(const FString& Para
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldContentSetGraphWrongTypeTest,
-	"LivingWorldSim.Definitions.ContentSetGraph.WrongTypesFail", TestFlags)
+	"LivingWorldSim.Definitions.ContentSetGraph.WrongTypesFail", ContentSetGraphTestFlags)
 
 bool FLivingWorldContentSetGraphWrongTypeTest::RunTest(const FString& Parameters)
 {
@@ -297,7 +297,7 @@ bool FLivingWorldContentSetGraphWrongTypeTest::RunTest(const FString& Parameters
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldContentSetGraphUnlistedTest,
-	"LivingWorldSim.Definitions.ContentSetGraph.UnreachableSetsStayInactive", TestFlags)
+	"LivingWorldSim.Definitions.ContentSetGraph.UnreachableSetsStayInactive", ContentSetGraphTestFlags)
 
 bool FLivingWorldContentSetGraphUnlistedTest::RunTest(const FString& Parameters)
 {
@@ -315,7 +315,7 @@ bool FLivingWorldContentSetGraphUnlistedTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldContentSetGraphShuffleTest,
-	"LivingWorldSim.Definitions.ContentSetGraph.AuthoredOrderHasNoEffect", TestFlags)
+	"LivingWorldSim.Definitions.ContentSetGraph.AuthoredOrderHasNoEffect", ContentSetGraphTestFlags)
 
 bool FLivingWorldContentSetGraphShuffleTest::RunTest(const FString& Parameters)
 {
@@ -359,7 +359,7 @@ bool FLivingWorldContentSetGraphShuffleTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldContentSetGraphEmptySetTest,
-	"LivingWorldSim.Definitions.ContentSetGraph.EmptySetIsWarningOnly", TestFlags)
+	"LivingWorldSim.Definitions.ContentSetGraph.EmptySetIsWarningOnly", ContentSetGraphTestFlags)
 
 bool FLivingWorldContentSetGraphEmptySetTest::RunTest(const FString& Parameters)
 {
@@ -377,7 +377,7 @@ bool FLivingWorldContentSetGraphEmptySetTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldContentSetGraphMakeNodeTest,
-	"LivingWorldSim.Definitions.ContentSetGraph.MakeNodeReadsTypedSoftReferences", TestFlags)
+	"LivingWorldSim.Definitions.ContentSetGraph.MakeNodeReadsTypedSoftReferences", ContentSetGraphTestFlags)
 
 bool FLivingWorldContentSetGraphMakeNodeTest::RunTest(const FString& Parameters)
 {

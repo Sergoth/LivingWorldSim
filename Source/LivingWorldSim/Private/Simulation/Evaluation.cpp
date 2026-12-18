@@ -107,8 +107,7 @@ void ULivingWorldSimSubsystem::LogPrePlanningThreatDiagnostic(
 		}
 	}
 
-	float FoodNeedValue = 0.f;
-	bool bFoodIncomeStable = false;
+	FString NeedSummary;
 
 	for (const FFactionNeedState& Need : Faction.Needs)
 	{
@@ -116,11 +115,18 @@ void ULivingWorldSimSubsystem::LogPrePlanningThreatDiagnostic(
 		{
 			SecurityNeedValue = Need.Value;
 		}
-		else if (Need.NeedId == FName(TEXT("FoodSecurity")))
+
+		if (!NeedSummary.IsEmpty())
 		{
-			FoodNeedValue = Need.Value;
-			bFoodIncomeStable = Need.bTrackedIncomeStable;
+			NeedSummary += TEXT(", ");
 		}
+
+		NeedSummary += FString::Printf(
+			TEXT("%s=%.1f%s"),
+			*Need.NeedId.ToString(),
+			Need.Value,
+			Need.bTrackedIncomeStable ? TEXT(" (stable income)") : TEXT("")
+		);
 	}
 
 	for (const FFactionActionState& Action : Faction.Actions)
@@ -140,13 +146,12 @@ void ULivingWorldSimSubsystem::LogPrePlanningThreatDiagnostic(
 	UE_LOG(
 		LogTemp,
 		Warning,
-		TEXT("Pre-Planning Threat Diagnostic | %s | LargestPerceivedThreatLevel: %.1f | MilitaryStrength: %.1f | Security Need: %.1f | Food Need: %.1f (Income Stable: %s) | Top Action: %s (Score: %.1f)"),
+		TEXT("Pre-Planning Threat Diagnostic | %s | LargestPerceivedThreatLevel: %.1f | MilitaryStrength: %.1f | Security Need: %.1f | Needs: [%s] | Top Action: %s (Score: %.1f)"),
 		*Faction.FactionName,
 		LargestPerceivedThreatLevel,
 		MilitaryStrength,
 		SecurityNeedValue,
-		FoodNeedValue,
-		bFoodIncomeStable ? TEXT("yes") : TEXT("no"),
+		*NeedSummary,
 		*TopActionId.ToString(),
 		TopActionScore
 	);

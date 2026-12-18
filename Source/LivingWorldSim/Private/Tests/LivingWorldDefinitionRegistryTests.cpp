@@ -26,7 +26,7 @@
 
 namespace LivingWorldDefinitionRegistryTests
 {
-	constexpr EAutomationTestFlags TestFlags =
+	constexpr EAutomationTestFlags DefinitionRegistryTestFlags =
 		EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
 
 	template <typename TDefinition>
@@ -290,7 +290,7 @@ using namespace LivingWorldDefinitionRegistryTests;
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryDefaultStateTest,
 	"LivingWorldSim.Definitions.Registry.DefaultState",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryDefaultStateTest::RunTest(const FString& Parameters)
@@ -304,7 +304,7 @@ bool FLivingWorldRegistryDefaultStateTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryValidTransientGraphTest,
 	"LivingWorldSim.Definitions.Registry.ValidTransientGraph",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryValidTransientGraphTest::RunTest(const FString& Parameters)
@@ -322,7 +322,7 @@ bool FLivingWorldRegistryValidTransientGraphTest::RunTest(const FString& Paramet
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryExactObjectDeduplicationTest,
 	"LivingWorldSim.Definitions.Registry.ExactObjectDeduplication",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryExactObjectDeduplicationTest::RunTest(const FString& Parameters)
@@ -339,7 +339,7 @@ bool FLivingWorldRegistryExactObjectDeduplicationTest::RunTest(const FString& Pa
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryDuplicateSemanticIdTest,
 	"LivingWorldSim.Definitions.Registry.DuplicateSemanticId",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryDuplicateSemanticIdTest::RunTest(const FString& Parameters)
@@ -358,7 +358,7 @@ bool FLivingWorldRegistryDuplicateSemanticIdTest::RunTest(const FString& Paramet
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryTypedSemanticNamespacesTest,
 	"LivingWorldSim.Definitions.Registry.TypedSemanticNamespaces",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryTypedSemanticNamespacesTest::RunTest(const FString& Parameters)
@@ -375,7 +375,7 @@ bool FLivingWorldRegistryTypedSemanticNamespacesTest::RunTest(const FString& Par
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryMissingSemanticIdTest,
 	"LivingWorldSim.Definitions.Registry.MissingSemanticId",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryMissingSemanticIdTest::RunTest(const FString& Parameters)
@@ -392,7 +392,7 @@ bool FLivingWorldRegistryMissingSemanticIdTest::RunTest(const FString& Parameter
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryCanonicalOrderingTest,
 	"LivingWorldSim.Definitions.Registry.CanonicalOrdering",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryCanonicalOrderingTest::RunTest(const FString& Parameters)
@@ -429,7 +429,7 @@ bool FLivingWorldRegistryCanonicalOrderingTest::RunTest(const FString& Parameter
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryTypedLookupsTest,
 	"LivingWorldSim.Definitions.Registry.TypedLookups",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryTypedLookupsTest::RunTest(const FString& Parameters)
@@ -454,7 +454,7 @@ bool FLivingWorldRegistryTypedLookupsTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryNeedDependencyTest,
 	"LivingWorldSim.Definitions.Registry.MissingNeedResource",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryNeedDependencyTest::RunTest(const FString& Parameters)
@@ -472,7 +472,7 @@ bool FLivingWorldRegistryNeedDependencyTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryGoalDependencyTest,
 	"LivingWorldSim.Definitions.Registry.MissingGoalNeed",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryGoalDependencyTest::RunTest(const FString& Parameters)
@@ -491,7 +491,7 @@ bool FLivingWorldRegistryGoalDependencyTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryActionGoalDependencyTest,
 	"LivingWorldSim.Definitions.Registry.MissingActionGoal",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryActionGoalDependencyTest::RunTest(const FString& Parameters)
@@ -510,7 +510,7 @@ bool FLivingWorldRegistryActionGoalDependencyTest::RunTest(const FString& Parame
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryActionResourceDependencyTest,
 	"LivingWorldSim.Definitions.Registry.MissingActionResource",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryActionResourceDependencyTest::RunTest(const FString& Parameters)
@@ -528,7 +528,7 @@ bool FLivingWorldRegistryActionResourceDependencyTest::RunTest(const FString& Pa
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryActionUnitStatDependencyTest,
 	"LivingWorldSim.Definitions.Registry.MissingActionUnitOrStat",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryActionUnitStatDependencyTest::RunTest(const FString& Parameters)
@@ -553,7 +553,7 @@ bool FLivingWorldRegistryActionUnitStatDependencyTest::RunTest(const FString& Pa
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryUnitStatDependencyTest,
 	"LivingWorldSim.Definitions.Registry.MissingUnitStat",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryUnitStatDependencyTest::RunTest(const FString& Parameters)
@@ -572,7 +572,7 @@ bool FLivingWorldRegistryUnitStatDependencyTest::RunTest(const FString& Paramete
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryDuplicateUnitStatTest,
 	"LivingWorldSim.Definitions.Registry.DuplicateUnitStat",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryDuplicateUnitStatTest::RunTest(const FString& Parameters)
@@ -590,7 +590,7 @@ bool FLivingWorldRegistryDuplicateUnitStatTest::RunTest(const FString& Parameter
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryDerivedStatDependencyTest,
 	"LivingWorldSim.Definitions.Registry.MissingDerivedStatSource",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryDerivedStatDependencyTest::RunTest(const FString& Parameters)
@@ -611,7 +611,7 @@ bool FLivingWorldRegistryDerivedStatDependencyTest::RunTest(const FString& Param
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryDerivedStatSelfCycleTest,
 	"LivingWorldSim.Definitions.Registry.DerivedStatSelfCycle",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryDerivedStatSelfCycleTest::RunTest(const FString& Parameters)
@@ -630,7 +630,7 @@ bool FLivingWorldRegistryDerivedStatSelfCycleTest::RunTest(const FString& Parame
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryDerivedStatMultiCycleTest,
 	"LivingWorldSim.Definitions.Registry.DerivedStatMultiNodeCycle",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryDerivedStatMultiCycleTest::RunTest(const FString& Parameters)
@@ -655,7 +655,7 @@ bool FLivingWorldRegistryDerivedStatMultiCycleTest::RunTest(const FString& Param
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistrySimulationRuleDependencyTest,
 	"LivingWorldSim.Definitions.Registry.MissingSimulationRuleResource",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistrySimulationRuleDependencyTest::RunTest(const FString& Parameters)
@@ -673,7 +673,7 @@ bool FLivingWorldRegistrySimulationRuleDependencyTest::RunTest(const FString& Pa
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryEvaluationRuleDependencyTest,
 	"LivingWorldSim.Definitions.Registry.MissingEvaluationRuleResource",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryEvaluationRuleDependencyTest::RunTest(const FString& Parameters)
@@ -691,7 +691,7 @@ bool FLivingWorldRegistryEvaluationRuleDependencyTest::RunTest(const FString& Pa
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryEvaluationWriterConflictTest,
 	"LivingWorldSim.Definitions.Registry.EvaluationWriterConflict",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryEvaluationWriterConflictTest::RunTest(const FString& Parameters)
@@ -712,7 +712,7 @@ bool FLivingWorldRegistryEvaluationWriterConflictTest::RunTest(const FString& Pa
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryTerritorySelectionTest,
 	"LivingWorldSim.Definitions.Registry.InvalidTerritorySelection",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryTerritorySelectionTest::RunTest(const FString& Parameters)
@@ -731,7 +731,7 @@ bool FLivingWorldRegistryTerritorySelectionTest::RunTest(const FString& Paramete
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryExplicitTransientIdentityTest,
 	"LivingWorldSim.Definitions.Registry.ExplicitTransientIdentity",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryExplicitTransientIdentityTest::RunTest(const FString& Parameters)
@@ -750,7 +750,7 @@ bool FLivingWorldRegistryExplicitTransientIdentityTest::RunTest(const FString& P
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryActivationIdentityTest,
 	"LivingWorldSim.Definitions.Registry.AssetManagerActivationIdentity",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryActivationIdentityTest::RunTest(const FString& Parameters)
@@ -770,7 +770,7 @@ bool FLivingWorldRegistryActivationIdentityTest::RunTest(const FString& Paramete
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryContentSetOrderingTest,
 	"LivingWorldSim.Definitions.Registry.ContentSetOrdering",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryContentSetOrderingTest::RunTest(const FString& Parameters)
@@ -794,7 +794,7 @@ bool FLivingWorldRegistryContentSetOrderingTest::RunTest(const FString& Paramete
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryNullDefinitionTest,
 	"LivingWorldSim.Definitions.Registry.NullDefinition",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryNullDefinitionTest::RunTest(const FString& Parameters)
@@ -811,7 +811,7 @@ bool FLivingWorldRegistryNullDefinitionTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryTransactionalBuildTest,
 	"LivingWorldSim.Definitions.Registry.TransactionalBuild",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryTransactionalBuildTest::RunTest(const FString& Parameters)
@@ -833,7 +833,7 @@ bool FLivingWorldRegistryTransactionalBuildTest::RunTest(const FString& Paramete
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryScenarioClosureTest,
 	"LivingWorldSim.Definitions.Registry.ScenarioClosure",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryScenarioClosureTest::RunTest(const FString& Parameters)
@@ -881,7 +881,7 @@ bool FLivingWorldRegistryScenarioClosureTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryDeterministicSemanticConflictTest,
 	"LivingWorldSim.Definitions.Registry.DeterministicSemanticConflict",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryDeterministicSemanticConflictTest::RunTest(
@@ -921,7 +921,7 @@ bool FLivingWorldRegistryDeterministicSemanticConflictTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryDeterministicConflictedDependencyTest,
 	"LivingWorldSim.Definitions.Registry.DeterministicConflictedDependency",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryDeterministicConflictedDependencyTest::RunTest(
@@ -956,7 +956,7 @@ bool FLivingWorldRegistryDeterministicConflictedDependencyTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryDeterministicPrimaryAssetConflictTest,
 	"LivingWorldSim.Definitions.Registry.DeterministicPrimaryAssetConflict",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryDeterministicPrimaryAssetConflictTest::RunTest(
@@ -996,7 +996,7 @@ bool FLivingWorldRegistryDeterministicPrimaryAssetConflictTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryDeterministicMultipleConflictTest,
 	"LivingWorldSim.Definitions.Registry.DeterministicMultipleConflicts",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryDeterministicMultipleConflictTest::RunTest(
@@ -1043,7 +1043,7 @@ bool FLivingWorldRegistryDeterministicMultipleConflictTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryStrictPersistedIdentityTest,
 	"LivingWorldSim.Definitions.Registry.StrictPersistedIdentity",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryStrictPersistedIdentityTest::RunTest(
@@ -1065,7 +1065,7 @@ bool FLivingWorldRegistryStrictPersistedIdentityTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryStrictWrongDefinitionTypeTest,
 	"LivingWorldSim.Definitions.Registry.StrictWrongDefinitionType",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryStrictWrongDefinitionTypeTest::RunTest(
@@ -1092,7 +1092,7 @@ bool FLivingWorldRegistryStrictWrongDefinitionTypeTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryStrictMissingRootsTest,
 	"LivingWorldSim.Definitions.Registry.StrictMissingRoots",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryStrictMissingRootsTest::RunTest(
@@ -1124,7 +1124,7 @@ bool FLivingWorldRegistryStrictMissingRootsTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryStrictWrongRootTypesTest,
 	"LivingWorldSim.Definitions.Registry.StrictWrongRootTypes",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryStrictWrongRootTypesTest::RunTest(
@@ -1159,7 +1159,7 @@ bool FLivingWorldRegistryStrictWrongRootTypesTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistrySameNamedTransientIdentityTest,
 	"LivingWorldSim.Definitions.Registry.SameNamedTransientIdentity",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistrySameNamedTransientIdentityTest::RunTest(
@@ -1194,7 +1194,7 @@ bool FLivingWorldRegistrySameNamedTransientIdentityTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryFailSafeDefaultModeTest,
 	"LivingWorldSim.Definitions.Registry.FailSafeDefaultMode",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryFailSafeDefaultModeTest::RunTest(
@@ -1211,7 +1211,7 @@ bool FLivingWorldRegistryFailSafeDefaultModeTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryProvenanceTest,
 	"LivingWorldSim.Definitions.Registry.Provenance",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryProvenanceTest::RunTest(const FString& Parameters)
@@ -1289,7 +1289,7 @@ bool FLivingWorldRegistryProvenanceTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryScenarioSemanticIdentityTest,
 	"LivingWorldSim.Definitions.Registry.ScenarioSemanticIdentity",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryScenarioSemanticIdentityTest::RunTest(
@@ -1342,7 +1342,7 @@ bool FLivingWorldRegistryScenarioSemanticIdentityTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryScenarioTerritorySelectionTest,
 	"LivingWorldSim.Definitions.Registry.ScenarioTerritorySelection",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryScenarioTerritorySelectionTest::RunTest(
@@ -1389,7 +1389,7 @@ bool FLivingWorldRegistryScenarioTerritorySelectionTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryTerritorySemanticIdentityTest,
 	"LivingWorldSim.Definitions.Registry.TerritorySemanticIdentity",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryTerritorySemanticIdentityTest::RunTest(
@@ -1435,7 +1435,7 @@ bool FLivingWorldRegistryTerritorySemanticIdentityTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryTerritoryConflictDeterminismTest,
 	"LivingWorldSim.Definitions.Registry.TerritoryConflictDeterminism",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryTerritoryConflictDeterminismTest::RunTest(
@@ -1476,7 +1476,7 @@ bool FLivingWorldRegistryTerritoryConflictDeterminismTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistrySimulationRulePriorityTest,
 	"LivingWorldSim.Definitions.Registry.SimulationRulePriority",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistrySimulationRulePriorityTest::RunTest(
@@ -1541,7 +1541,7 @@ bool FLivingWorldRegistrySimulationRulePriorityTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryEvaluationRulePriorityTest,
 	"LivingWorldSim.Definitions.Registry.EvaluationRulePriority",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryEvaluationRulePriorityTest::RunTest(
@@ -1602,7 +1602,7 @@ bool FLivingWorldRegistryEvaluationRulePriorityTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryActivationSchemaReflectionTest,
 	"LivingWorldSim.Definitions.Registry.ActivationSchemaReflection",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryActivationSchemaReflectionTest::RunTest(
@@ -1659,7 +1659,7 @@ bool FLivingWorldRegistryActivationSchemaReflectionTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryConstAccessContractTest,
 	"LivingWorldSim.Definitions.Registry.ConstAccessContract",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryConstAccessContractTest::RunTest(
@@ -1673,7 +1673,7 @@ bool FLivingWorldRegistryConstAccessContractTest::RunTest(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryBundleMetadataContractTest,
 	"LivingWorldSim.Definitions.Registry.BundleMetadataContract",
-	TestFlags
+	DefinitionRegistryTestFlags
 )
 
 bool FLivingWorldRegistryBundleMetadataContractTest::RunTest(

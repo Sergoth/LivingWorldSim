@@ -25,7 +25,7 @@
 
 namespace LivingWorldScenarioActivationTests
 {
-	constexpr EAutomationTestFlags TestFlags =
+	constexpr EAutomationTestFlags ScenarioActivationTestFlags =
 		EAutomationTestFlags::EditorContext
 		| EAutomationTestFlags::EngineFilter;
 
@@ -107,7 +107,7 @@ namespace LivingWorldScenarioActivationTests
 using namespace LivingWorldScenarioActivationTests;
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldScenarioActivationParityTest,
-	"LivingWorldSim.Scenario.Activation.MatchesLegacyLoadAndReplacesCleanly", TestFlags)
+	"LivingWorldSim.Scenario.Activation.MatchesLegacyLoadAndReplacesCleanly", ScenarioActivationTestFlags)
 
 bool FLivingWorldScenarioActivationParityTest::RunTest(const FString& Parameters)
 {
@@ -165,7 +165,7 @@ bool FLivingWorldScenarioActivationParityTest::RunTest(const FString& Parameters
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldScenarioActivationWithoutManualArraysTest,
-	"LivingWorldSim.Scenario.Activation.RunsWithoutManualArraysAndMatchesManualMode", TestFlags)
+	"LivingWorldSim.Scenario.Activation.RunsWithoutManualArraysAndMatchesManualMode", ScenarioActivationTestFlags)
 
 bool FLivingWorldScenarioActivationWithoutManualArraysTest::RunTest(const FString& Parameters)
 {
@@ -235,7 +235,7 @@ bool FLivingWorldScenarioActivationWithoutManualArraysTest::RunTest(const FStrin
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldManualModeStrictTest,
-	"LivingWorldSim.Definitions.ManualMode.StrictValidationKeepsPreviousDefinitions", TestFlags)
+	"LivingWorldSim.Definitions.ManualMode.StrictValidationKeepsPreviousDefinitions", ScenarioActivationTestFlags)
 
 bool FLivingWorldManualModeStrictTest::RunTest(const FString& Parameters)
 {
@@ -276,7 +276,7 @@ bool FLivingWorldManualModeStrictTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldScenarioActivationCancelTest,
-	"LivingWorldSim.Scenario.Activation.CancelAndSupersedeNeverInstallStale", TestFlags)
+	"LivingWorldSim.Scenario.Activation.CancelAndSupersedeNeverInstallStale", ScenarioActivationTestFlags)
 
 bool FLivingWorldScenarioActivationCancelTest::RunTest(const FString& Parameters)
 {
@@ -325,7 +325,7 @@ bool FLivingWorldScenarioActivationCancelTest::RunTest(const FString& Parameters
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldScenarioStagingFailureTest,
-	"LivingWorldSim.Scenario.Staging.LateFailuresLeaveStateUnchanged", TestFlags)
+	"LivingWorldSim.Scenario.Staging.LateFailuresLeaveStateUnchanged", ScenarioActivationTestFlags)
 
 bool FLivingWorldScenarioStagingFailureTest::RunTest(const FString& Parameters)
 {
@@ -434,7 +434,7 @@ bool FLivingWorldScenarioStagingFailureTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldScenarioAssetActivationTest,
-	"LivingWorldSim.Scenario.Activation.AssetPickerFlowLikeBPSimRunner", TestFlags)
+	"LivingWorldSim.Scenario.Activation.AssetPickerFlowLikeBPSimRunner", ScenarioActivationTestFlags)
 
 bool FLivingWorldScenarioAssetActivationTest::RunTest(const FString& Parameters)
 {

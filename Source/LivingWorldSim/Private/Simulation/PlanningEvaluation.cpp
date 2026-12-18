@@ -112,14 +112,38 @@ void FPlanningModel::EvaluateNeeds(
 			TrackedResourceState->DesiredAmount = DesiredAmount;
 		}
 
-		Need.Value = ResourcePressure * NeedDef->NeedScoreScale;
+		// Urgency: escalate the score as coverage falls below desired (reaching MaxUrgencyMultiplier
+		// when empty) and damp it as a surplus grows.
+		const float CoverageFraction = FMath::Max(0.f, EffectiveCoverage / DesiredCoverage);
+		float UrgencyMultiplier = 1.f;
+
+		if (CoverageFraction < 1.f)
+		{
+			UrgencyMultiplier =
+				1.f +
+				(FMath::Max(1.f, NeedDef->MaxUrgencyMultiplier) - 1.f) *
+				FMath::Pow(
+					1.f - CoverageFraction,
+					FMath::Max(0.01f, NeedDef->UrgencyCurveExponent)
+				);
+		}
+		else if (NeedDef->SurplusWeightExponent > 0.f)
+		{
+			UrgencyMultiplier = FMath::Pow(
+				1.f / CoverageFraction,
+				NeedDef->SurplusWeightExponent
+			);
+		}
+
+		Need.Value =
+			ResourcePressure * NeedDef->NeedScoreScale * UrgencyMultiplier;
 
 		if (bLogDetails)
 		{
 			UE_LOG(
 				LogTemp,
 				Warning,
-				TEXT("Need Eval | %s | Tracked=%.1f Desired=%.1f Pressure=%.2f Baseline=%.1f Coverage=%.2f EffectiveCoverage=%.2f IncomeStable=%s Need=%.1f"),
+				TEXT("Need Eval | %s | Tracked=%.1f Desired=%.1f Pressure=%.2f Baseline=%.1f Coverage=%.2f EffectiveCoverage=%.2f IncomeStable=%s Urgency=x%.2f Need=%.1f"),
 				*Need.NeedId.ToString(),
 				TrackedAmount,
 				DesiredAmount,
@@ -128,6 +152,7 @@ void FPlanningModel::EvaluateNeeds(
 				CoverageRatio,
 				EffectiveCoverage,
 				Need.bTrackedIncomeStable ? TEXT("true") : TEXT("false"),
+				UrgencyMultiplier,
 				Need.Value
 			);
 		}
