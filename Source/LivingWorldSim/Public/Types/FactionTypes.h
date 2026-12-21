@@ -22,6 +22,10 @@ struct FFactionNeedState
 	/** Whether the tracked resource's income has been stable over the need's stability window. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	bool bTrackedIncomeStable = false;
+
+	/** Cost of spending one day in the current shortfall (see UNeedDefinition::DeficitExposureWeight). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+	float DeficitExposure = 0.f;
 };
 
 USTRUCT(BlueprintType)

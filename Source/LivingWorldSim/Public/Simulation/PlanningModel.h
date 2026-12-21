@@ -55,6 +55,11 @@ public:
 		const FFactionPlanningState& PlanningState
 	) const;
 
+	/** Total cost of spending one day in the state's current need shortfalls. */
+	float EvaluateDeficitExposure(
+		const FFactionPlanningState& PlanningState
+	) const;
+
 	void ApplyAction(
 		FFactionPlanningState& PlanningState,
 		const UActionDefinition* ActionDef

@@ -72,6 +72,20 @@ float FPlanningModel::EvaluateUtility(
 	return -TotalNeedPressure;
 }
 
+float FPlanningModel::EvaluateDeficitExposure(
+	const FFactionPlanningState& PlanningState
+) const
+{
+	float TotalExposure = 0.f;
+
+	for (const FFactionNeedState& NeedState : PlanningState.Needs)
+	{
+		TotalExposure += NeedState.DeficitExposure;
+	}
+
+	return TotalExposure;
+}
+
 const UActionDefinition* FPlanningModel::FindActionDefinition(
 	const FName& ActionId
 ) const

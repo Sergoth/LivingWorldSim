@@ -11,6 +11,7 @@ void FPlanningModel::EvaluateNeeds(
 	for (FFactionNeedState& Need : Needs)
 	{
 		Need.Value = 0.f;
+		Need.DeficitExposure = 0.f;
 
 		const UNeedDefinition* NeedDef = nullptr;
 
@@ -138,12 +139,45 @@ void FPlanningModel::EvaluateNeeds(
 		Need.Value =
 			ResourcePressure * NeedDef->NeedScoreScale * UrgencyMultiplier;
 
+		// Deficit exposure: the cost of a day spent in the current shortfall.
+		const float Shortfall = FMath::Clamp(ResourcePressure, 0.f, 1.f);
+
+		if (Shortfall > 0.f && NeedDef->DeficitExposureWeight > 0.f)
+		{
+			float RiskMultiplier = 1.f;
+
+			if (NeedDef->DeficitExposureRiskResource)
+			{
+				float RiskAmount = 0.f;
+
+				for (const FResourceState& Resource : Resources)
+				{
+					if (Resource.ResourceId == NeedDef->DeficitExposureRiskResource->ResourceId)
+					{
+						RiskAmount = Resource.CurrentAmount;
+						break;
+					}
+				}
+
+				RiskMultiplier = FMath::Max(
+					0.f,
+					1.f + NeedDef->DeficitExposureRiskScale * RiskAmount
+				);
+			}
+
+			Need.DeficitExposure =
+				NeedDef->DeficitExposureWeight *
+				NeedDef->NeedScoreScale *
+				FMath::Pow(Shortfall, FMath::Max(1.f, NeedDef->DeficitExposureExponent)) *
+				RiskMultiplier;
+		}
+
 		if (bLogDetails)
 		{
 			UE_LOG(
 				LogTemp,
 				Warning,
-				TEXT("Need Eval | %s | Tracked=%.1f Desired=%.1f Pressure=%.2f Baseline=%.1f Coverage=%.2f EffectiveCoverage=%.2f IncomeStable=%s Urgency=x%.2f Need=%.1f"),
+				TEXT("Need Eval | %s | Tracked=%.1f Desired=%.1f Pressure=%.2f Baseline=%.1f Coverage=%.2f EffectiveCoverage=%.2f IncomeStable=%s Urgency=x%.2f Need=%.1f Exposure=%.1f"),
 				*Need.NeedId.ToString(),
 				TrackedAmount,
 				DesiredAmount,
@@ -153,7 +187,8 @@ void FPlanningModel::EvaluateNeeds(
 				EffectiveCoverage,
 				Need.bTrackedIncomeStable ? TEXT("true") : TEXT("false"),
 				UrgencyMultiplier,
-				Need.Value
+				Need.Value,
+				Need.DeficitExposure
 			);
 		}
 	}

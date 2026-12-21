@@ -2,6 +2,7 @@
 
 #include "Misc/AutomationTest.h"
 #include "Tests/LivingWorldTestFixtures.h"
+#include "Simulation/PlanningModel.h"
 
 namespace LivingWorldHorizonPlannerTests
 {
@@ -1281,6 +1282,61 @@ bool FLivingWorldConversionMemoryTest::RunTest(const FString& Parameters)
 	const FFactionActionPlan Weak =
 		Fixture.GeneratePlan(Faction, Settings, nullptr, {Memory});
 	TestTrue(TEXT("A marginal past decision does not block a better one"), UsesReversal(Weak));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldNeedDeficitExposureTest,
+	"LivingWorldSim.Planning.Needs.DeficitExposureGrowsWithShortfallAndRisk",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldNeedDeficitExposureTest::RunTest(const FString& Parameters)
+{
+	FLivingWorldPlannerTestFixture Fixture;
+	UResourceDefinition* Baseline = Fixture.AddResource(TEXT("Population"));
+	UResourceDefinition* Target = Fixture.AddResource(TEXT("Food"));
+	UResourceDefinition* Risk = Fixture.AddResource(TEXT("Threat"));
+	UNeedDefinition* Need = Fixture.AddNeed(TEXT("FoodSecurity"), Target, Baseline);
+
+	auto Evaluate =
+		[&](const float TargetAmount, const float RiskAmount)
+		{
+			TArray<FFactionNeedState> Needs;
+			Needs.AddDefaulted_GetRef().NeedId = Need->NeedId;
+			TArray<FResourceState> Resources;
+
+			auto AddState = [&Resources](UResourceDefinition* Definition, const float Amount)
+			{
+				FResourceState& State = Resources.AddDefaulted_GetRef();
+				State.Resource = Definition;
+				State.ResourceId = Definition->ResourceId;
+				State.CurrentAmount = Amount;
+			};
+
+			AddState(Baseline, 10.f);
+			AddState(Target, TargetAmount);
+			AddState(Risk, RiskAmount);
+
+			TArray<TObjectPtr<UNeedDefinition>> Definitions;
+			Definitions.Add(Need);
+			FPlanningModel::EvaluateNeeds(Needs, Resources, Definitions, false);
+			return Needs[0].DeficitExposure;
+		};
+
+	// Default curve: weight 1, exponent 2, scale 100.
+	TestEqual(TEXT("Nothing is exposed at the desired coverage"), Evaluate(10.f, 0.f), 0.f);
+	TestEqual(TEXT("Half covered costs a quarter of the scale per day"), Evaluate(5.f, 0.f), 25.f, 0.01f);
+	TestEqual(TEXT("Fully uncovered costs the whole scale per day"), Evaluate(0.f, 0.f), 100.f, 0.01f);
+	TestTrue(TEXT("The cost is convex in the shortfall"), Evaluate(5.f, 0.f) * 2.f < Evaluate(0.f, 0.f));
+
+	Need->DeficitExposureRiskResource = Risk;
+	Need->DeficitExposureRiskScale = 0.1f;
+	TestEqual(TEXT("Risk scales the exposure"), Evaluate(5.f, 10.f), 50.f, 0.01f);
+	TestEqual(TEXT("Without risk present the base cost remains"), Evaluate(5.f, 0.f), 25.f, 0.01f);
+
+	Need->DeficitExposureWeight = 0.f;
+	TestEqual(TEXT("A zero weight disables exposure"), Evaluate(0.f, 10.f), 0.f);
 	return true;
 }
 

@@ -83,6 +83,28 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Need|Surplus", meta = (EditCondition = "bDiminishSurplusWhenIncomeStable", ClampMin = "0"))
 	float IncomeStabilityTolerance = 0.f;
 
+	// Deficit exposure: every planned day spent below the desired coverage costs a plan
+	//   DeficitExposureWeight * NeedScoreScale * Shortfall ^ DeficitExposureExponent * RiskMultiplier,
+	// where Shortfall is 0 at the desired coverage and 1 when nothing is covered. The cost is added up over the
+	// days a shortfall lasts, so a dip that lasts one day costs one day's exposure and a long one costs more. The
+	// need's value describes how bad a moment is; exposure adds how long it lasts. 0 disables exposure.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Need|Exposure", meta = (ClampMin = "0"))
+	float DeficitExposureWeight = 1.f;
+
+	// Curve of the per-day cost against the shortfall. Above 1 small shortfalls are cheap and deep ones expensive
+	// (convex); 1 is linear.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Need|Exposure", meta = (ClampMin = "1"))
+	float DeficitExposureExponent = 2.f;
+
+	// Optional resource that measures how risky a shortfall currently is (for example the strength of nearby
+	// threats). When set, exposure is multiplied by max(0, 1 + DeficitExposureRiskScale * its amount).
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Need|Exposure")
+	TObjectPtr<UResourceDefinition> DeficitExposureRiskResource;
+
+	// How much each unit of DeficitExposureRiskResource adds to the exposure multiplier.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Need|Exposure")
+	float DeficitExposureRiskScale = 0.f;
+
 	// Whether this need should always be active
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Need")
 	bool bAlwaysRelevant = true;

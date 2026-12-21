@@ -52,6 +52,9 @@ namespace LivingWorldHorizonPlanner
 		/** Utility recorded at the start of each day already advanced past. */
 		TArray<float> CompletedDayUtilities;
 
+		/** Deficit exposure of each day already advanced past, parallel to CompletedDayUtilities. */
+		TArray<float> CompletedDayExposures;
+
 		/**
 		 * Unit conversions the faction has decided: remembered ones from earlier
 		 * days (negative Day) and those in this schedule.
@@ -104,7 +107,12 @@ namespace LivingWorldHorizonPlanner
 
 		for (const FFactionNeedState& Need : State.Needs)
 		{
-			Parts.Add(FString::Printf(TEXT("%s=%.1f"), *Need.NeedId.ToString(), Need.Value));
+			Parts.Add(FString::Printf(
+				TEXT("%s=%.1f (exposure %.1f)"),
+				*Need.NeedId.ToString(),
+				Need.Value,
+				Need.DeficitExposure
+			));
 		}
 
 		return Parts.IsEmpty() ? FString(TEXT("none")) : FString::Join(Parts, TEXT(", "));
@@ -503,25 +511,35 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 	// DayDiscountFactor^(N-1) in the average, and the end-of-window utility is
 	// weighted by the last day's discount. Near-term outcomes therefore count
 	// more than distant, less certain ones, which keeps long horizons sensible.
+	//
+	// Each evaluated day also costs the plan its deficit exposure (the price of
+	// spending that day short on a need), discounted the same way and added up
+	// rather than averaged, so a shortfall costs more the longer it lasts.
 	auto ScoreIdle =
 		[&Model, InitialUtility, EvaluationTicks, DayDiscountFactor](FSearchNode& Node)
 		{
 			TArray<float> Utilities = Node.CompletedDayUtilities;
+			TArray<float> Exposures = Node.CompletedDayExposures;
 			FFactionPlanningState ForecastState = Node.State;
 
 			while (Utilities.Num() < EvaluationTicks)
 			{
 				Model.AdvanceForecastOneTick(ForecastState);
 				Utilities.Add(Model.EvaluateUtility(ForecastState));
+				Exposures.Add(Model.EvaluateDeficitExposure(ForecastState));
 			}
 
 			float WeightedUtilityTotal = 0.f;
 			float WeightTotal = 0.f;
 			float DayWeight = 1.f;
 			float FinalWeight = 1.f;
+			float DiscountedExposure = 0.f;
 
-			for (const float Utility : Utilities)
+			for (int32 Day = 0; Day < Utilities.Num(); ++Day)
 			{
+				const float Utility = Utilities[Day];
+				DiscountedExposure +=
+					(Exposures.IsValidIndex(Day) ? Exposures[Day] : 0.f) * DayWeight;
 				WeightedUtilityTotal += Utility * DayWeight;
 				WeightTotal += DayWeight;
 				FinalWeight = DayWeight;
@@ -544,6 +562,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 
 			Node.Score = ((FinalUtility - InitialUtility) * FinalWeight) +
 				((AverageUtility - InitialUtility) * 0.25f) -
+				DiscountedExposure -
 				Node.ReversalPenalty;
 		};
 
@@ -698,6 +717,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			Child.ActionsOnDay = Parent.ActionsOnDay + 1;
 			Child.TotalActions = Parent.TotalActions + 1;
 			Child.CompletedDayUtilities = Parent.CompletedDayUtilities;
+			Child.CompletedDayExposures = Parent.CompletedDayExposures;
 			Child.Conversions = Parent.Conversions;
 			Child.ReversalPenalty = Parent.ReversalPenalty;
 			Child.ProjectedActionScores = Parent.ProjectedActionScores;
@@ -801,12 +821,14 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			Child.ActionsOnDay = 0;
 			Child.TotalActions = Parent.TotalActions;
 			Child.CompletedDayUtilities = Parent.CompletedDayUtilities;
+			Child.CompletedDayExposures = Parent.CompletedDayExposures;
 			Child.Conversions = Parent.Conversions;
 			Child.ReversalPenalty = Parent.ReversalPenalty;
 			Child.ProjectedActionScores = Parent.ProjectedActionScores;
 
 			Model.AdvanceForecastOneTick(Child.State);
 			Child.CompletedDayUtilities.Add(Model.EvaluateUtility(Child.State));
+			Child.CompletedDayExposures.Add(Model.EvaluateDeficitExposure(Child.State));
 			return Child;
 		};
 
