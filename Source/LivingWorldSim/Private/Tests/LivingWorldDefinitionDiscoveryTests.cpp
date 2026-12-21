@@ -57,6 +57,7 @@ namespace LivingWorldDefinitionDiscoveryTests
 			Path(TEXT("/Game/DataAssets/Goals/DA_Goal_IncreaseFoodSupply")),
 			Path(TEXT("/Game/DataAssets/Actions/DA_Action_BasicDemoteWarrior")),
 			Path(TEXT("/Game/DataAssets/Actions/DA_Action_BasicGatherFoodMission")),
+			Path(TEXT("/Game/DataAssets/Actions/DA_Action_BasicRecruitWorker")),
 			Path(TEXT("/Game/DataAssets/Actions/DA_Action_BasicScavengeFood")),
 			Path(TEXT("/Game/DataAssets/Actions/DA_Action_BasicTrainWarrior")),
 			Path(TEXT("/Game/DataAssets/Units/DA_Unit_Drake")),
@@ -147,7 +148,7 @@ bool FLivingWorldDiscoveryInventoryTest::RunTest(const FString& Parameters)
 	struct FExpectedCount { const TCHAR* Type; int32 Count; };
 	const FExpectedCount Counts[] = {
 		{ TEXT("ResourceDefinition"), 5 }, { TEXT("NeedDefinition"), 2 },
-		{ TEXT("GoalDefinition"), 2 }, { TEXT("ActionDefinition"), 4 },
+		{ TEXT("GoalDefinition"), 2 }, { TEXT("ActionDefinition"), 5 },
 		{ TEXT("UnitDefinition"), 4 }, { TEXT("StatDefinition"), 7 },
 		{ TEXT("SimulationRuleDefinition"), 1 }, { TEXT("EvaluationRuleDefinition"), 1 },
 		{ TEXT("TerritoryControlRulesDefinition"), 1 }, { TEXT("ScenarioDefinition"), 1 },
@@ -159,8 +160,8 @@ bool FLivingWorldDiscoveryInventoryTest::RunTest(const FString& Parameters)
 			Inventory.GetIds(FPrimaryAssetType(Expected.Type)).Num(),
 			Expected.Count);
 	}
-	TestEqual(TEXT("Canonical discovery inventory contains 32 assets"),
-		Inventory.Assets.Num(), 32);
+	TestEqual(TEXT("Canonical discovery inventory contains 33 assets"),
+		Inventory.Assets.Num(), 33);
 	return true;
 }
 
@@ -292,7 +293,7 @@ bool FLivingWorldDiscoveryCoreBundleTest::RunTest(const FString& Parameters)
 {
 	const TArray<FSoftObjectPath> Expected = CoreMembers();
 	TArray<FLivingWorldDefinitionDiagnostic> Diagnostics;
-	TestEqual(TEXT("Phase 3B baseline has 27 active members"), Expected.Num(), 27);
+	TestEqual(TEXT("Core baseline has 28 active members"), Expected.Num(), 28);
 	TestTrue(TEXT("Core Definitions bundle exactly matches Phase 3B"),
 		FLivingWorldDefinitionDiscovery::VerifyBundleMembers(
 			UAssetManager::Get(),
@@ -321,8 +322,8 @@ bool FLivingWorldDiscoveryActivationBoundaryTest::RunTest(const FString& Paramet
 		ActiveDefinitions.Contains(Path(TEXT("/Game/DataAssets/Geography/DA_Geography_SmokeTest"))));
 	TestFalse(TEXT("Action redirector is not activated"),
 		ActiveDefinitions.Contains(Path(TEXT("/Game/DataAssets/Actions/DA_Action_BasicGatherFood"))));
-	TestEqual(TEXT("Activation remains exactly the 27 authored definitions"),
-		ActiveDefinitions.Num(), 27);
+	TestEqual(TEXT("Activation remains exactly the 28 authored definitions"),
+		ActiveDefinitions.Num(), 28);
 	return true;
 }
 

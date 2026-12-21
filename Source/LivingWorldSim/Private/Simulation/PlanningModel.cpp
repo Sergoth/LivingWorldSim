@@ -172,6 +172,7 @@ void FPlanningModel::ApplyAction(
 		false
 	);
 	ApplyAssignedUnitConversions(PlanningState, AssignedUnits);
+	ApplyUnitOutputs(PlanningState, ActionDef, AssignedUnits);
 	ReleaseAssignedUnits(PlanningState, AssignedUnits);
 	SyncDerivedStats(PlanningState);
 }
@@ -203,6 +204,11 @@ void FPlanningModel::ProgressOneTick(
 			);
 			ApplyAssignedUnitConversions(
 				PlanningState,
+				ActiveAction.AssignedUnits
+			);
+			ApplyUnitOutputs(
+				PlanningState,
+				ActionDef,
 				ActiveAction.AssignedUnits
 			);
 			ReleaseAssignedUnits(

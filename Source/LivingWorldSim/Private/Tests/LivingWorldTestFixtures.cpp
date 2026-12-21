@@ -384,10 +384,12 @@ FHorizonPlannerSettings FLivingWorldPlannerTestFixture::MakePlannerSettings() co
 FFactionActionPlan FLivingWorldPlannerTestFixture::GeneratePlan(
 	const FFactionInstanceState& Faction,
 	const FHorizonPlannerSettings& Settings,
-	FHorizonPlanCommitment* Commitment
+	FHorizonPlanCommitment* Commitment,
+	const TArray<FHorizonConversionMemory>& ConversionMemory
 ) const
 {
 	FHorizonPlannerInput Input;
+	Input.ConversionMemory = ConversionMemory;
 	Input.Faction = &Faction;
 	Input.PlanningData.UnitGroups =
 		Subsystem->GetSimulationState().UnitGroups;

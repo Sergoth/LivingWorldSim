@@ -190,6 +190,32 @@ void FActionExecutor::AddOrMergeUnitGroup(
 	Data.UnitGroups->Add(NewGroup);
 }
 
+void FActionExecutor::ApplyUnitOutputs(
+	const FName& FactionId,
+	const UActionDefinition* ActionDef,
+	const TArray<FAssignedUnitAmount>& AssignedUnits
+) const
+{
+	if (!ActionDef || ActionDef->UnitOutputs.IsEmpty() || !Data.UnitGroups)
+	{
+		return;
+	}
+
+	const FName SiteId = FUnitModel::ChooseUnitOutputSite(
+		FactionId,
+		AssignedUnits,
+		*Data.UnitGroups
+	);
+
+	for (const FUnitOutputAmount& Output : ActionDef->UnitOutputs)
+	{
+		if (Output.Unit && Output.Count > 0.f)
+		{
+			AddOrMergeUnitGroup(FactionId, Output.Unit->UnitTypeId, Output.Count, SiteId);
+		}
+	}
+}
+
 void FActionExecutor::ReleaseAssignedUnits(
 	const FName& FactionId,
 	const TArray<FAssignedUnitAmount>& AssignedUnits
@@ -518,6 +544,7 @@ void FActionExecutor::ExecutePlan(
 			Data.bLogResourceDetails
 		);
 		ApplyAssignedUnitConversions(Faction.FactionId, AssignedUnits);
+		ApplyUnitOutputs(Faction.FactionId, ActionDef, AssignedUnits);
 		ReleaseAssignedUnits(Faction.FactionId, AssignedUnits);
 		SyncDerivedStats(Faction);
 	}
@@ -562,6 +589,11 @@ void FActionExecutor::ProgressActiveActions(
 			);
 			ApplyAssignedUnitConversions(
 				Faction.FactionId,
+				ActiveAction.AssignedUnits
+			);
+			ApplyUnitOutputs(
+				Faction.FactionId,
+				ActionDef,
 				ActiveAction.AssignedUnits
 			);
 			ReleaseAssignedUnits(

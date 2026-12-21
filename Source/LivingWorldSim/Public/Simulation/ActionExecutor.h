@@ -78,6 +78,12 @@ private:
 		const TArray<FAssignedUnitAmount>& AssignedUnits
 	) const;
 
+	void ApplyUnitOutputs(
+		const FName& FactionId,
+		const UActionDefinition* ActionDef,
+		const TArray<FAssignedUnitAmount>& AssignedUnits
+	) const;
+
 	void AddOrMergeUnitGroup(
 		const FName& FactionId,
 		const FName& UnitTypeId,

@@ -206,3 +206,67 @@ void FPlanningModel::ApplyAssignedUnitConversions(
 		}
 	}
 }
+
+void FPlanningModel::ApplyUnitOutputs(
+	FFactionPlanningState& PlanningState,
+	const UActionDefinition* ActionDef,
+	const TArray<FAssignedUnitAmount>& AssignedUnits
+) const
+{
+	if (!ActionDef || ActionDef->UnitOutputs.IsEmpty())
+	{
+		return;
+	}
+
+	const FName SiteId = FUnitModel::ChooseUnitOutputSite(
+		PlanningState.FactionId,
+		AssignedUnits,
+		PlanningState.UnitGroups
+	);
+
+	for (const FUnitOutputAmount& Output : ActionDef->UnitOutputs)
+	{
+		if (!Output.Unit || Output.Count <= 0.f)
+		{
+			continue;
+		}
+
+		const FName UnitTypeId = Output.Unit->UnitTypeId;
+		bool bMerged = false;
+
+		for (FWorldUnitGroupState& Group : PlanningState.UnitGroups)
+		{
+			if (Group.UnitTypeId == UnitTypeId && Group.CurrentSiteId == SiteId)
+			{
+				Group.Count += Output.Count;
+				FUnitModel::RecalculateUnitGroupStats(
+					Group,
+					Data.UnitDefinitions,
+					Data.StatDefinitions
+				);
+				bMerged = true;
+				break;
+			}
+		}
+
+		if (!bMerged)
+		{
+			FWorldUnitGroupState NewGroup;
+			NewGroup.GroupId = FName(*FString::Printf(
+				TEXT("Planning_%s_%s"),
+				*PlanningState.FactionId.ToString(),
+				*UnitTypeId.ToString()
+			));
+			NewGroup.OwningFactionId = PlanningState.FactionId;
+			NewGroup.UnitTypeId = UnitTypeId;
+			NewGroup.Count = Output.Count;
+			NewGroup.CurrentSiteId = SiteId;
+			FUnitModel::RecalculateUnitGroupStats(
+				NewGroup,
+				Data.UnitDefinitions,
+				Data.StatDefinitions
+			);
+			PlanningState.UnitGroups.Add(NewGroup);
+		}
+	}
+}

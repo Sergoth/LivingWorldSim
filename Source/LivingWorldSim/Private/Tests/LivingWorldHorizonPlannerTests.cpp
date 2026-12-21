@@ -702,17 +702,27 @@ bool FLivingWorldPlannerCandidateBudgetIncludesRootTest::RunTest(
 	Fixture.AddOutput(Gather, Motivation.Target, 10.0f);
 	Fixture.CommitDefinitions(3, 1, 4, 1);
 
-	const FFactionActionPlan Plan =
-		Fixture.GeneratePlan(MakeMotivatedFaction(
-			Fixture,
-			Motivation,
-			Gather
-		));
+	const FFactionInstanceState Faction = MakeMotivatedFaction(
+		Fixture,
+		Motivation,
+		Gather
+	);
+	const FFactionActionPlan Plan = Fixture.GeneratePlan(Faction);
 
+	FHorizonPlannerSettings IdleSettings = Fixture.MakePlannerSettings();
+	IdleSettings.bContinueWithGreedyRollout = false;
 	TestEqual(
-		TEXT("With a candidate budget of one, the root consumes the entire budget"),
-		Plan.Actions.Num(),
+		TEXT("Without the greedy continuation, the root alone plans nothing"),
+		Fixture.GeneratePlan(Faction, IdleSettings).Actions.Num(),
 		0
+	);
+
+	// The root consumes the entire budget, so nothing is searched; the plan is
+	// the root's greedy continuation, which still gathers today.
+	TestEqual(
+		TEXT("With a candidate budget of one, the plan is the root's greedy continuation"),
+		Plan.Actions.Num(),
+		1
 	);
 	return true;
 }
@@ -770,7 +780,7 @@ bool FLivingWorldPlannerBuildsDelayedEnablingChainTest::RunTest(
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldPlannerDoesNotReverseUnitConversionsTest,
-	"LivingWorldSim.Planning.Horizon.DoesNotReverseUnitConversions",
+	"LivingWorldSim.Planning.Horizon.ReversalMustBeatTheDecisionItUndoes",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
 )
 
@@ -787,12 +797,14 @@ bool FLivingWorldPlannerDoesNotReverseUnitConversionsTest::RunTest(
 
 	// Each conversion pays out on its own, so a planner that only adds up
 	// outputs would convert A to B and straight back again to collect both.
+	// Converting back pays less than the conversion it undoes, so the round
+	// trip is not worth it once the reversal is priced.
 	UActionDefinition* AToB =
 		Fixture.AddAction(TEXT("ConvertAToB"), Motivation.Goal, 0);
 	UActionDefinition* BToA =
 		Fixture.AddAction(TEXT("ConvertBToA"), Motivation.Goal, 1);
 	Fixture.AddOutput(AToB, Motivation.Target, 3.0f);
-	Fixture.AddOutput(BToA, Motivation.Target, 3.0f);
+	Fixture.AddOutput(BToA, Motivation.Target, 2.0f);
 
 	FUnitConversionAmount Forward;
 	Forward.FromUnit = UnitA;
@@ -836,8 +848,24 @@ bool FLivingWorldPlannerDoesNotReverseUnitConversionsTest::RunTest(
 		bHasForward
 	);
 	TestFalse(
-		*FString::Printf(TEXT("A plan never converts units and then converts them straight back: %s"), *Fixture.DescribePlan(Plan)),
+		*FString::Printf(TEXT("A plan does not undo a conversion for less than it was worth: %s"), *Fixture.DescribePlan(Plan)),
 		bHasForward && bHasBackward
+	);
+
+	// Nothing is forbidden: when converting back is worth far more than the
+	// conversion it undoes, the plan does it.
+	BToA->ResourceOutputs[0].Amount = 9.0f;
+	const FFactionActionPlan Lucrative = Fixture.GeneratePlan(Faction);
+	bool bLucrativeBackward = false;
+
+	for (const FPlannedFactionAction& Action : Lucrative.Actions)
+	{
+		bLucrativeBackward |= Action.ActionId == FName(TEXT("ConvertBToA"));
+	}
+
+	TestTrue(
+		*FString::Printf(TEXT("A clearly better reversal is still taken: %s"), *Fixture.DescribePlan(Lucrative)),
+		bLucrativeBackward
 	);
 	return true;
 }
@@ -1173,6 +1201,86 @@ bool FLivingWorldCommitmentReplansWhenInfeasibleTest::RunTest(const FString& Par
 		Commitment.LastReplanReason.Contains(TEXT("no longer feasible"))
 	);
 	TestEqual(TEXT("The replanned day does not include the unaffordable action"), Plan.Actions.Num(), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldConversionMemoryTest,
+	"LivingWorldSim.Planning.Horizon.ConversionMemoryPricesReversals",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldConversionMemoryTest::RunTest(const FString& Parameters)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UUnitDefinition* UnitA = Fixture.AddUnit(TEXT("UnitA"), nullptr, 0.0f);
+	UUnitDefinition* UnitB = Fixture.AddUnit(TEXT("UnitB"), nullptr, 0.0f);
+
+	// Converting B back into A is mildly useful on its own.
+	UActionDefinition* BToA =
+		Fixture.AddAction(TEXT("ConvertBToA"), Motivation.Goal, 0);
+	Fixture.AddOutput(BToA, Motivation.Target, 3.0f);
+	FUnitConversionAmount Backward;
+	Backward.FromUnit = UnitB;
+	Backward.ToUnit = UnitA;
+	Backward.Count = 1.0f;
+	BToA->UnitConversions.Add(Backward);
+	Fixture.CommitDefinitions(3, 64, 4, 1);
+
+	TestTrue(
+		TEXT("The fixture can seed one unit through the public scenario API"),
+		Fixture.SeedUnitsThroughScenario(TEXT("TestFaction"), UnitB, 1.0f)
+	);
+
+	const FFactionInstanceState Faction =
+		MakeMotivatedFaction(Fixture, Motivation, BToA);
+	const FHorizonPlannerSettings Settings = Fixture.MakePlannerSettings();
+
+	auto UsesReversal = [](const FFactionActionPlan& Plan)
+	{
+		for (const FPlannedFactionAction& Action : Plan.Actions)
+		{
+			if (Action.ActionId == FName(TEXT("ConvertBToA")))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	};
+
+	const FFactionActionPlan Fresh = Fixture.GeneratePlan(Faction, Settings);
+	TestTrue(TEXT("Without memory the useful conversion is taken"), UsesReversal(Fresh));
+
+	// Yesterday the faction judged converting A into B to be worth a lot.
+	FHorizonConversionMemory Memory;
+	Memory.FromUnitTypeId = UnitA->UnitTypeId;
+	Memory.ToUnitTypeId = UnitB->UnitTypeId;
+	Memory.Value = 1000.0f;
+	Memory.DaysAgo = 1;
+
+	const FFactionActionPlan Recent =
+		Fixture.GeneratePlan(Faction, Settings, nullptr, {Memory});
+	TestFalse(
+		*FString::Printf(TEXT("Undoing a recent, highly valued decision is not worth it: %s"), *Fixture.DescribePlan(Recent)),
+		UsesReversal(Recent)
+	);
+
+	// Long ago, the same decision barely weighs on the choice any more.
+	Memory.DaysAgo = 200;
+	const FFactionActionPlan Old =
+		Fixture.GeneratePlan(Faction, Settings, nullptr, {Memory});
+	TestTrue(TEXT("An old decision no longer stops a useful change"), UsesReversal(Old));
+
+	// And a decision that was barely worth anything does not hold the faction back.
+	Memory.DaysAgo = 1;
+	Memory.Value = 0.01f;
+	const FFactionActionPlan Weak =
+		Fixture.GeneratePlan(Faction, Settings, nullptr, {Memory});
+	TestTrue(TEXT("A marginal past decision does not block a better one"), UsesReversal(Weak));
 	return true;
 }
 

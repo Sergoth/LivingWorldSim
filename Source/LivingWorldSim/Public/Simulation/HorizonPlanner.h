@@ -26,11 +26,32 @@ struct LIVINGWORLDSIM_API FHorizonPlannerSettings
 	bool bExtendEvaluationToActionCompletion = true;
 
 	/**
-	 * When true, a plan may not reverse a unit conversion that the same plan,
-	 * or an action already in progress, performs (for example converting a
-	 * unit type A into B and then B back into A within the horizon).
+	 * When true, a partial schedule is scored as "this schedule, then keep
+	 * acting greedily" instead of "this schedule, then do nothing". For each
+	 * remaining decision day the continuation repeatedly takes the single
+	 * feasible action that most improves the score, until nothing helps or the
+	 * day is full. Without it, every schedule is judged against a future in
+	 * which the faction stops acting, which rewards cutting ongoing costs (for
+	 * example disbanding units that need upkeep) over planning the next step.
+	 * The continuation is part of the chosen plan, so the score stays
+	 * achievable.
 	 */
-	bool bPreventConversionReversal = true;
+	bool bContinueWithGreedyRollout = true;
+
+	/**
+	 * When true, undoing a unit conversion (converting B back into A after
+	 * converting A into B) costs the plan the value the faction credited the
+	 * original conversion with (before any reversal cost of its own; never
+	 * below zero), discounted by DayDiscountFactor for every day since it was
+	 * decided. Each conversion undoes one earlier decision, which is then
+	 * spent. Conversions remembered from earlier days (see
+	 * FHorizonPlannerInput::ConversionMemory) and those earlier in the same
+	 * plan both count. Nothing is forbidden: a reversal still happens when it
+	 * is worth more than the decision it undoes, so a faction whose situation
+	 * genuinely changes can change course, but it does not flip-flop on small
+	 * swings in its forecast.
+	 */
+	bool bPenalizeConversionReversal = true;
 
 	/**
 	 * Time discount applied when scoring a plan. The utility forecast for the
@@ -61,11 +82,33 @@ struct LIVINGWORLDSIM_API FHorizonPlannerSettings
 	bool bLogPlanningSummary = false;
 };
 
+/** A unit conversion a faction decided on an earlier day. */
+struct LIVINGWORLDSIM_API FHorizonConversionMemory
+{
+	FName FromUnitTypeId = NAME_None;
+	FName ToUnitTypeId = NAME_None;
+
+	/**
+	 * Value the planner credited the deciding action with: its plan delta plus
+	 * any reversal cost it paid itself.
+	 */
+	float Value = 0.f;
+
+	/** Days since the conversion was decided (1 = yesterday). */
+	int32 DaysAgo = 1;
+};
+
 /** One day of a committed horizon plan. */
 struct LIVINGWORLDSIM_API FHorizonPlanCommitmentDay
 {
 	/** Actions the plan starts on this day, in schedule order. */
 	TArray<FName> ActionIds;
+
+	/** Plan delta the planner credited each action with, parallel to ActionIds. */
+	TArray<float> ActionScores;
+
+	/** Reversal cost of each action, parallel to ActionIds. */
+	TArray<float> ActionReversalCosts;
 
 	/** Need values the plan forecast for the start of this day, before its actions. */
 	TArray<FFactionNeedState> ExpectedNeeds;
@@ -119,6 +162,9 @@ struct LIVINGWORLDSIM_API FHorizonPlannerInput
 	const FFactionInstanceState* Faction = nullptr;
 	FPlanningData PlanningData;
 	FHorizonPlannerSettings Settings;
+
+	/** The faction's recent unit-conversion decisions, used to price reversals. */
+	TArray<FHorizonConversionMemory> ConversionMemory;
 };
 
 /**
@@ -150,4 +196,10 @@ public:
 		const FHorizonPlannerInput& Input,
 		FHorizonPlanCommitment* Commitment = nullptr
 	) const;
+
+	/** Distinct (From, To) unit type conversions an action performs. */
+	static void GetActionConversions(
+		const UActionDefinition* ActionDef,
+		TArray<TPair<FName, FName>>& OutConversions
+	);
 };

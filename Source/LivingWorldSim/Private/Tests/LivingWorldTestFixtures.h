@@ -122,7 +122,8 @@ public:
 	FFactionActionPlan GeneratePlan(
 		const FFactionInstanceState& Faction,
 		const FHorizonPlannerSettings& Settings,
-		FHorizonPlanCommitment* Commitment = nullptr
+		FHorizonPlanCommitment* Commitment = nullptr,
+		const TArray<FHorizonConversionMemory>& ConversionMemory = {}
 	) const;
 	FFactionActionPlan GenerateFacadePlan(
 		const FFactionInstanceState& Faction

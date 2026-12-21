@@ -647,6 +647,21 @@ namespace LivingWorldDefinitionRegistry
 				}
 			}
 
+			for (int32 Index = 0; Index < Action->UnitOutputs.Num(); ++Index)
+			{
+				const FUnitOutputAmount& Output = Action->UnitOutputs[Index];
+				if (!Units.Contains(Output.Unit))
+				{
+					AddDependencyDiagnostic(
+						Action, Action->ActionId,
+						FString::Printf(TEXT("UnitOutputs[%d].Unit"), Index),
+						Index, Output.Unit,
+						ELivingWorldDefinitionCategory::Unit,
+						UnavailableObjects, Diagnostics
+					);
+				}
+			}
+
 			for (int32 Index = 0; Index < Action->UnitStatRequirements.Num(); ++Index)
 			{
 				const UStatDefinition* Stat =

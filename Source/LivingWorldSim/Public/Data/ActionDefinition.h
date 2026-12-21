@@ -49,6 +49,19 @@ struct FUnitConversionAmount
 	float Count = 0.f;
 };
 
+/** Units an action adds to the acting faction when it resolves. */
+USTRUCT(BlueprintType)
+struct FUnitOutputAmount
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Unit Output")
+	TObjectPtr<UUnitDefinition> Unit = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Unit Output")
+	float Count = 0.f;
+};
+
 USTRUCT(BlueprintType)
 struct FUnitStatRequirement
 {
@@ -135,6 +148,12 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Units")
 	TArray<FUnitConversionAmount> UnitConversions;
+
+	// Units added to the faction when the action resolves (instant actions
+	// immediately, multi-day actions on completion). They appear at the site of
+	// the units assigned to the action, or else where the faction has the most units.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Units")
+	TArray<FUnitOutputAmount> UnitOutputs;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Units")
 	TArray<FUnitStatRequirement> UnitStatRequirements;

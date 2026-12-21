@@ -72,6 +72,17 @@ public:
 		const FName& SiteId
 	);
 
+	/**
+	 * Site where units an action produces should appear: the site of the
+	 * first unit assigned to the action, or else the site holding most of the
+	 * faction's units. NAME_None when the faction has no units anywhere.
+	 */
+	static FName ChooseUnitOutputSite(
+		const FName& FactionId,
+		const TArray<FAssignedUnitAmount>& AssignedUnits,
+		TConstArrayView<FWorldUnitGroupState> UnitGroups
+	);
+
 	static void RecalculateUnitGroupStats(
 		FWorldUnitGroupState& Group,
 		TConstArrayView<TObjectPtr<UUnitDefinition>> UnitDefinitions,

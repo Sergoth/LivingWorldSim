@@ -145,4 +145,10 @@ private:
 	) const;
 
 	void ApplySimulationRules(FFactionPlanningState& PlanningState) const;
+
+	void ApplyUnitOutputs(
+		FFactionPlanningState& PlanningState,
+		const UActionDefinition* ActionDef,
+		const TArray<FAssignedUnitAmount>& AssignedUnits
+	) const;
 };

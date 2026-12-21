@@ -15,6 +15,13 @@ struct FPlannedFactionAction
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	float Score = 0.f;
+
+	/**
+	 * The part of the plan's cost for this action that comes from undoing an
+	 * earlier decision. Score + ReversalCost is what the action itself is worth.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float ReversalCost = 0.f;
 };
 
 USTRUCT(BlueprintType)

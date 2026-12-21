@@ -58,7 +58,83 @@ FHorizonPlannerInput ULivingWorldSimSubsystem::MakeHorizonPlannerInput(
 	Input.Settings.bEnablePlanCommitment = bEnablePlanCommitment;
 	Input.Settings.ReplanNeedChangeThreshold = ReplanNeedChangeThreshold;
 	Input.Settings.bLogPlanningSummary = bLogPlanningSummary;
+
+	if (const TArray<FLivingWorldRecordedConversion>* Recorded = ConversionMemory.Find(Faction.FactionId))
+	{
+		for (const FLivingWorldRecordedConversion& Entry : *Recorded)
+		{
+			FHorizonConversionMemory Memory;
+			Memory.FromUnitTypeId = Entry.FromUnitTypeId;
+			Memory.ToUnitTypeId = Entry.ToUnitTypeId;
+			Memory.Value = Entry.Value;
+			Memory.DaysAgo = FMath::Max(0, SimulatedDayCount - Entry.DecidedOnDay);
+			Input.ConversionMemory.Add(Memory);
+		}
+	}
+
 	return Input;
+}
+
+void ULivingWorldSimSubsystem::RecordConversionDecisions(
+	const FFactionInstanceState& Faction,
+	const FFactionActionPlan& Plan
+)
+{
+	TArray<FLivingWorldRecordedConversion>& Recorded = ConversionMemory.FindOrAdd(Faction.FactionId);
+
+	for (const FPlannedFactionAction& PlannedAction : Plan.Actions)
+	{
+		const UActionDefinition* ActionDef = nullptr;
+
+		for (const UActionDefinition* Candidate : ActionDefinitions)
+		{
+			if (Candidate && Candidate->ActionId == PlannedAction.ActionId)
+			{
+				ActionDef = Candidate;
+				break;
+			}
+		}
+
+		TArray<TPair<FName, FName>> Conversions;
+		FHorizonPlanner::GetActionConversions(ActionDef, Conversions);
+
+		for (const TPair<FName, FName>& Conversion : Conversions)
+		{
+			// Converting back undoes the most recent opposite decision, which
+			// is then forgotten; the new decision is remembered in its place.
+			for (int32 Index = Recorded.Num() - 1; Index >= 0; --Index)
+			{
+				if (
+					Recorded[Index].FromUnitTypeId == Conversion.Value &&
+					Recorded[Index].ToUnitTypeId == Conversion.Key
+				)
+				{
+					Recorded.RemoveAt(Index);
+					break;
+				}
+			}
+
+			FLivingWorldRecordedConversion Entry;
+			Entry.FromUnitTypeId = Conversion.Key;
+			Entry.ToUnitTypeId = Conversion.Value;
+			Entry.Value = PlannedAction.Score + PlannedAction.ReversalCost;
+			Entry.DecidedOnDay = SimulatedDayCount;
+			Recorded.Add(Entry);
+		}
+	}
+
+	// Forget decisions once their discounted weight is negligible.
+	const float Discount = FMath::Clamp(HorizonPlannerDayDiscountFactor, 0.01f, 1.f);
+	const int32 MaxMemoryDays = Discount < 1.f
+		? FMath::CeilToInt(FMath::Loge(0.01f) / FMath::Loge(Discount))
+		: 60;
+
+	Recorded.RemoveAll(
+		[this, MaxMemoryDays](const FLivingWorldRecordedConversion& Entry)
+		{
+			return SimulatedDayCount - Entry.DecidedOnDay > MaxMemoryDays;
+		}
+	);
 }
 
 FFactionActionPlan ULivingWorldSimSubsystem::GenerateHorizonActionPlan(
@@ -81,6 +157,7 @@ FFactionActionPlan ULivingWorldSimSubsystem::GenerateCommittedHorizonActionPlan(
 void ULivingWorldSimSubsystem::ClearPlanCommitments()
 {
 	PlanCommitments.Reset();
+	ConversionMemory.Reset();
 }
 
 const FHorizonPlanCommitment* ULivingWorldSimSubsystem::FindPlanCommitment(

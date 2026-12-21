@@ -4,9 +4,36 @@ namespace LivingWorldHorizonPlanner
 {
 	using FConversionKey = TPair<FName, FName>;
 
+	struct FPlannedConversion
+	{
+		FConversionKey Key;
+
+		/** Value credited to the deciding action. */
+		float Value = 0.f;
+
+		/** Plan day it was decided on; negative for days before planning. */
+		int32 Day = 0;
+
+		/** Value is filled in once the node that adds it has been scored. */
+		bool bPendingValue = false;
+
+		/** Already undone by a later conversion in this schedule. */
+		bool bUndone = false;
+	};
+
+	/** One action of a node's greedy continuation. */
+	struct FRolloutStep
+	{
+		FName ActionId = NAME_None;
+		int32 DayIndex = 0;
+		float Score = 0.f;
+		float ReversalCost = 0.f;
+	};
+
 	/**
 	 * One partial schedule in the search. Every node is also a complete
-	 * candidate plan: whatever has not been scheduled is assumed not to happen.
+	 * candidate plan: its schedule followed by its greedy continuation (or by
+	 * nothing, when the continuation is disabled).
 	 */
 	struct FSearchNode
 	{
@@ -25,8 +52,14 @@ namespace LivingWorldHorizonPlanner
 		/** Utility recorded at the start of each day already advanced past. */
 		TArray<float> CompletedDayUtilities;
 
-		/** Unit conversions (From -> To) performed by the schedule or by actions already in progress. */
-		TArray<FConversionKey> Conversions;
+		/**
+		 * Unit conversions the faction has decided: remembered ones from earlier
+		 * days (negative Day) and those in this schedule.
+		 */
+		TArray<FPlannedConversion> Conversions;
+
+		/** Total cost of the conversion reversals in this schedule. */
+		float ReversalPenalty = 0.f;
 
 		/** Action scores in the projected end-of-window state, used to keep later-needed actions alive. */
 		TMap<FName, float> ProjectedActionScores;
@@ -40,6 +73,12 @@ namespace LivingWorldHorizonPlanner
 		int32 ActionDayIndex = INDEX_NONE;
 
 		float Score = -FLT_MAX;
+
+		/** Score of the schedule followed by nothing else. */
+		float IdleScore = -FLT_MAX;
+
+		/** Greedy continuation the score assumes (see bContinueWithGreedyRollout). */
+		TArray<FRolloutStep> Rollout;
 	};
 
 	static FString DescribeResources(const FFactionPlanningState& State)
@@ -56,6 +95,18 @@ namespace LivingWorldHorizonPlanner
 		}
 
 		Parts.Sort();
+		return Parts.IsEmpty() ? FString(TEXT("none")) : FString::Join(Parts, TEXT(", "));
+	}
+
+	static FString DescribeNeeds(const FFactionPlanningState& State)
+	{
+		TArray<FString> Parts;
+
+		for (const FFactionNeedState& Need : State.Needs)
+		{
+			Parts.Add(FString::Printf(TEXT("%s=%.1f"), *Need.NeedId.ToString(), Need.Value));
+		}
+
 		return Parts.IsEmpty() ? FString(TEXT("none")) : FString::Join(Parts, TEXT(", "));
 	}
 
@@ -147,12 +198,14 @@ namespace LivingWorldHorizonPlanner
 			Parts.Add(ActivePart);
 		}
 
-		for (const FConversionKey& Conversion : Node.Conversions)
+		for (const FPlannedConversion& Conversion : Node.Conversions)
 		{
 			Parts.Add(FString::Printf(
-				TEXT("C|%s>%s"),
-				*Conversion.Key.ToString(),
-				*Conversion.Value.ToString()
+				TEXT("C|%s>%s|%d|%d"),
+				*Conversion.Key.Key.ToString(),
+				*Conversion.Key.Value.ToString(),
+				Conversion.Day,
+				Conversion.bUndone ? 1 : 0
 			));
 		}
 
@@ -205,32 +258,33 @@ namespace LivingWorldHorizonPlanner
 		return Difference / FMath::Max(ExpectedMagnitude, 1.f);
 	}
 
-	static void GetActionConversions(
-		const UActionDefinition* ActionDef,
-		TArray<FConversionKey>& OutConversions
-	)
+}
+
+void FHorizonPlanner::GetActionConversions(
+	const UActionDefinition* ActionDef,
+	TArray<TPair<FName, FName>>& OutConversions
+)
+{
+	if (!ActionDef)
 	{
-		if (!ActionDef)
+		return;
+	}
+
+	for (const FUnitConversionAmount& Conversion : ActionDef->UnitConversions)
+	{
+		if (!Conversion.FromUnit || !Conversion.ToUnit || Conversion.Count <= 0.f)
 		{
-			return;
+			continue;
 		}
 
-		for (const FUnitConversionAmount& Conversion : ActionDef->UnitConversions)
+		const TPair<FName, FName> Key(
+			Conversion.FromUnit->UnitTypeId,
+			Conversion.ToUnit->UnitTypeId
+		);
+
+		if (Key.Key != Key.Value)
 		{
-			if (!Conversion.FromUnit || !Conversion.ToUnit || Conversion.Count <= 0.f)
-			{
-				continue;
-			}
-
-			const FConversionKey Key(
-				Conversion.FromUnit->UnitTypeId,
-				Conversion.ToUnit->UnitTypeId
-			);
-
-			if (Key.Key != Key.Value)
-			{
-				OutConversions.AddUnique(Key);
-			}
+			OutConversions.AddUnique(Key);
 		}
 	}
 }
@@ -295,26 +349,17 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 		Root.State = Model.CreateState(Faction);
 		Model.EvaluateInputs(Root.State);
 
-		if (Input.Settings.bPreventConversionReversal)
+		if (Input.Settings.bPenalizeConversionReversal)
 		{
-			// Conversions already in progress count as part of the plan: undoing
-			// them is as self-defeating as undoing one planned today.
-			for (const FActiveFactionAction& Active : Root.State.ActiveActions)
+			// The faction remembers the conversions it decided on earlier days,
+			// and what it judged each one to be worth at the time.
+			for (const FHorizonConversionMemory& Memory : Input.ConversionMemory)
 			{
-				for (const FAssignedUnitAmount& Assigned : Active.AssignedUnits)
-				{
-					if (
-						Assigned.bConvertOnCompletion &&
-						Assigned.ConversionTargetUnitTypeId != NAME_None &&
-						Assigned.ConversionTargetUnitTypeId != Assigned.UnitTypeId
-					)
-					{
-						Root.Conversions.AddUnique(FConversionKey(
-							Assigned.UnitTypeId,
-							Assigned.ConversionTargetUnitTypeId
-						));
-					}
-				}
+				FPlannedConversion Conversion;
+				Conversion.Key = FConversionKey(Memory.FromUnitTypeId, Memory.ToUnitTypeId);
+				Conversion.Value = Memory.Value;
+				Conversion.Day = -FMath::Max(0, Memory.DaysAgo);
+				Root.Conversions.Add(Conversion);
 			}
 		}
 
@@ -392,10 +437,17 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			FFactionActionPlan CommittedPlan;
 			CommittedPlan.PlanScore = Commitment->PlanScore;
 
-			for (const FName& ActionId : Day.ActionIds)
+			for (int32 ActionIndex = 0; ActionIndex < Day.ActionIds.Num(); ++ActionIndex)
 			{
 				FPlannedFactionAction PlannedAction;
-				PlannedAction.ActionId = ActionId;
+				PlannedAction.ActionId = Day.ActionIds[ActionIndex];
+				PlannedAction.Score = Day.ActionScores.IsValidIndex(ActionIndex)
+					? Day.ActionScores[ActionIndex]
+					: 0.f;
+				PlannedAction.ReversalCost =
+					Day.ActionReversalCosts.IsValidIndex(ActionIndex)
+						? Day.ActionReversalCosts[ActionIndex]
+						: 0.f;
 				CommittedPlan.Actions.Add(PlannedAction);
 			}
 
@@ -451,7 +503,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 	// DayDiscountFactor^(N-1) in the average, and the end-of-window utility is
 	// weighted by the last day's discount. Near-term outcomes therefore count
 	// more than distant, less certain ones, which keeps long horizons sensible.
-	auto ScoreNode =
+	auto ScoreIdle =
 		[&Model, InitialUtility, EvaluationTicks, DayDiscountFactor](FSearchNode& Node)
 		{
 			TArray<float> Utilities = Node.CompletedDayUtilities;
@@ -491,13 +543,17 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			}
 
 			Node.Score = ((FinalUtility - InitialUtility) * FinalWeight) +
-				((AverageUtility - InitialUtility) * 0.25f);
+				((AverageUtility - InitialUtility) * 0.25f) -
+				Node.ReversalPenalty;
 		};
 
+	// Rejections are logged for the search itself, not for its continuations.
+	bool bSuppressRejectionLog = false;
+
 	auto LogRejection =
-		[bLogDetails](const FName& ActionId, const FString& Reason)
+		[bLogDetails, &bSuppressRejectionLog](const FName& ActionId, const FString& Reason)
 		{
-			if (bLogDetails)
+			if (bLogDetails && !bSuppressRejectionLog)
 			{
 				UE_LOG(
 					LogTemp,
@@ -572,33 +628,6 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 					continue;
 				}
 
-				if (Input.Settings.bPreventConversionReversal)
-				{
-					TArray<FConversionKey> ActionConversions;
-					GetActionConversions(ActionDef, ActionConversions);
-					bool bReverses = false;
-
-					for (const FConversionKey& Conversion : ActionConversions)
-					{
-						if (Node.Conversions.Contains(
-							FConversionKey(Conversion.Value, Conversion.Key)
-						))
-						{
-							bReverses = true;
-							break;
-						}
-					}
-
-					if (bReverses)
-					{
-						LogRejection(
-							ActionDef->ActionId,
-							TEXT("reverses a unit conversion already planned or in progress")
-						);
-						continue;
-					}
-				}
-
 				if (!Model.MeetsUnitRequirements(PlanningState, ActionDef))
 				{
 					LogRejection(ActionDef->ActionId, TEXT("missing required unit tags"));
@@ -656,11 +685,242 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			return CandidateActions;
 		};
 
+	// A node with one more action started on its day.
+	auto MakeChild =
+		[&Model, &Input, DayDiscountFactor](
+			const FSearchNode& Parent,
+			const UActionDefinition* ActionDef
+		)
+		{
+			FSearchNode Child;
+			Child.State = Parent.State;
+			Child.DayIndex = Parent.DayIndex;
+			Child.ActionsOnDay = Parent.ActionsOnDay + 1;
+			Child.TotalActions = Parent.TotalActions + 1;
+			Child.CompletedDayUtilities = Parent.CompletedDayUtilities;
+			Child.Conversions = Parent.Conversions;
+			Child.ReversalPenalty = Parent.ReversalPenalty;
+			Child.ProjectedActionScores = Parent.ProjectedActionScores;
+			Child.ActionId = ActionDef->ActionId;
+			Child.ActionDayIndex = Parent.DayIndex;
+
+			Model.ApplyAction(Child.State, ActionDef);
+			Model.EvaluateInputs(Child.State);
+
+			if (Input.Settings.bPenalizeConversionReversal)
+			{
+				TArray<FConversionKey> ActionConversions;
+				GetActionConversions(ActionDef, ActionConversions);
+				const int32 ExistingCount = Child.Conversions.Num();
+
+				for (const FConversionKey& Conversion : ActionConversions)
+				{
+					// Undoing a decision forfeits what it was judged to be
+					// worth, discounted by how long ago it was made. Each
+					// conversion undoes one earlier decision (the one that
+					// weighs most now), and an undone decision is spent.
+					const FConversionKey Reverse(Conversion.Value, Conversion.Key);
+					int32 UndoneIndex = INDEX_NONE;
+					float UndoneWeight = 0.f;
+
+					for (int32 Index = 0; Index < ExistingCount; ++Index)
+					{
+						const FPlannedConversion& Earlier = Child.Conversions[Index];
+
+						if (Earlier.bUndone || Earlier.Key != Reverse)
+						{
+							continue;
+						}
+
+						// Undoing a decision that was worth nothing forfeits nothing.
+						const float Weight =
+							FMath::Max(0.f, Earlier.Value) *
+							FMath::Pow(
+								DayDiscountFactor,
+								static_cast<float>(Child.DayIndex - Earlier.Day)
+							);
+
+						if (UndoneIndex == INDEX_NONE || Weight > UndoneWeight)
+						{
+							UndoneIndex = Index;
+							UndoneWeight = Weight;
+						}
+					}
+
+					if (UndoneIndex != INDEX_NONE)
+					{
+						Child.Conversions[UndoneIndex].bUndone = true;
+						Child.ReversalPenalty += UndoneWeight;
+					}
+
+					FPlannedConversion Planned;
+					Planned.Key = Conversion;
+					Planned.Day = Child.DayIndex;
+					Planned.bPendingValue = true;
+					Child.Conversions.Add(Planned);
+				}
+			}
+
+			return Child;
+		};
+
+	// A conversion is remembered with the value the plan credits the action
+	// that performs it, before the cost of any reversal it causes itself:
+	// undoing a reversal restores the decision it undid, so it must cost what
+	// the reversal gained, not what it netted.
+	auto AssignPendingConversionValues =
+		[](FSearchNode& Node, const float StepValue, const bool bFinal)
+		{
+			for (FPlannedConversion& Conversion : Node.Conversions)
+			{
+				if (Conversion.bPendingValue)
+				{
+					Conversion.Value = StepValue;
+					Conversion.bPendingValue = !bFinal;
+				}
+			}
+		};
+
+	auto ResolvePendingConversionValues =
+		[&AssignPendingConversionValues](FSearchNode& Node, const FSearchNode& Parent)
+		{
+			AssignPendingConversionValues(
+				Node,
+				(Node.Score + Node.ReversalPenalty) - (Parent.Score + Parent.ReversalPenalty),
+				true
+			);
+		};
+
+	// A node with its day closed and the forecast advanced to the next day.
+	auto MakeNextDay =
+		[&Model](const FSearchNode& Parent)
+		{
+			FSearchNode Child;
+			Child.State = Parent.State;
+			Child.DayIndex = Parent.DayIndex + 1;
+			Child.ActionsOnDay = 0;
+			Child.TotalActions = Parent.TotalActions;
+			Child.CompletedDayUtilities = Parent.CompletedDayUtilities;
+			Child.Conversions = Parent.Conversions;
+			Child.ReversalPenalty = Parent.ReversalPenalty;
+			Child.ProjectedActionScores = Parent.ProjectedActionScores;
+
+			Model.AdvanceForecastOneTick(Child.State);
+			Child.CompletedDayUtilities.Add(Model.EvaluateUtility(Child.State));
+			return Child;
+		};
+
+	// Greedy continuation of a schedule: on each remaining decision day, keep
+	// starting the single feasible action that most improves the idle score
+	// until nothing helps or the day is full. Returns the continued node,
+	// scored, with the steps it took.
+	auto RunRollout =
+		[&](const FSearchNode& Start, TArray<FRolloutStep>& OutSteps)
+		{
+			FSearchNode Current = Start;
+			Current.Rollout.Reset();
+			ScoreIdle(Current);
+			OutSteps.Reset();
+
+
+			TGuardValue<bool> SuppressLog(bSuppressRejectionLog, true);
+
+			while (Current.DayIndex < DecisionDays)
+			{
+				while (Current.ActionsOnDay < MaxActionsPerDay)
+				{
+					const TArray<const UActionDefinition*> Candidates =
+						CollectCandidateActions(Current);
+					int32 BestCandidate = INDEX_NONE;
+					FSearchNode BestChild;
+
+					for (int32 Index = 0; Index < Candidates.Num(); ++Index)
+					{
+						FSearchNode Child = MakeChild(Current, Candidates[Index]);
+						ScoreIdle(Child);
+						const float BarScore = BestCandidate == INDEX_NONE
+							? Current.Score
+							: BestChild.Score;
+
+						if (Child.Score > BarScore + 1.e-4f)
+						{
+							BestCandidate = Index;
+							BestChild = MoveTemp(Child);
+						}
+					}
+
+					if (BestCandidate == INDEX_NONE)
+					{
+						break;
+					}
+
+					ResolvePendingConversionValues(BestChild, Current);
+
+					FRolloutStep Step;
+					Step.ActionId = BestChild.ActionId;
+					Step.DayIndex = BestChild.ActionDayIndex;
+					Step.Score = BestChild.Score - Current.Score;
+					Step.ReversalCost = BestChild.ReversalPenalty - Current.ReversalPenalty;
+					OutSteps.Add(Step);
+
+					Current = MoveTemp(BestChild);
+				}
+
+				// The last decision day is never closed explicitly: the
+				// scoring forecast already covers everything after it.
+				if (Current.DayIndex + 1 >= DecisionDays)
+				{
+					break;
+				}
+
+				Current = MakeNextDay(Current);
+				ScoreIdle(Current);
+			}
+
+			return Current;
+		};
+
+	// Scores a node as its schedule followed by the greedy continuation (or by
+	// nothing, when the continuation is disabled).
+	//
+	// A conversion the node has just decided is valued by what it adds to the
+	// schedule before it when nothing else follows (its idle score delta, before
+	// any reversal cost it pays itself). Measured against the continuation
+	// instead, an action the continuation would take anyway would be worth
+	// nothing, and undoing it would be free.
+	auto ScoreNode =
+		[&](FSearchNode& Node, const FSearchNode* Parent)
+		{
+			ScoreIdle(Node);
+			Node.IdleScore = Node.Score;
+
+			if (Parent)
+			{
+				AssignPendingConversionValues(
+					Node,
+					(Node.IdleScore + Node.ReversalPenalty) -
+						(Parent->IdleScore + Parent->ReversalPenalty),
+					true
+				);
+			}
+
+			if (!Input.Settings.bContinueWithGreedyRollout)
+			{
+				return;
+			}
+
+			TArray<FRolloutStep> Steps;
+			const FSearchNode Continued = RunRollout(Node, Steps);
+			Node.Score = Continued.Score;
+			Node.ProjectedActionScores = Continued.ProjectedActionScores;
+			Node.Rollout = MoveTemp(Steps);
+		};
+
 	// Best-first search over day-by-day schedules. A node is expanded by either
 	// starting one more action on its day or closing the day and advancing the
 	// forecast to the next one. Higher scores are expanded first; equal scores
 	// are expanded in discovery order so the search stays deterministic.
-	TSet<FString> SeenSignatures;
+	TMap<FString, float> BestScoreBySignature;
 	TArray<int32> OpenSet;
 
 	auto OpenPredicate =
@@ -680,16 +940,27 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 	auto AddNode =
 		[&](FSearchNode&& Node)
 		{
-			bool bAlreadySeen = false;
-			SeenSignatures.Add(MakeSignature(Node), &bAlreadySeen);
+			ScoreNode(
+				Node,
+				Node.ParentIndex != INDEX_NONE ? &Nodes[Node.ParentIndex] : nullptr
+			);
+			++CandidatePlansEvaluated;
 
-			if (bAlreadySeen)
+			// Two schedules that reach the same state on the same day share a
+			// future, so only the better of them needs expanding. Their pasts
+			// can differ (the same actions in a different order pay off at
+			// different times), so a later, better one replaces the earlier.
+			const FString Signature = MakeSignature(Node);
+
+			if (const float* SeenScore = BestScoreBySignature.Find(Signature))
 			{
-				return;
+				if (Node.Score <= *SeenScore + 1.e-4f)
+				{
+					return;
+				}
 			}
 
-			ScoreNode(Node);
-			++CandidatePlansEvaluated;
+			BestScoreBySignature.Add(Signature, Node.Score);
 
 			const int32 NodeIndex = Nodes.Add(MoveTemp(Node));
 			const FSearchNode& Added = Nodes[NodeIndex];
@@ -705,8 +976,8 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			OpenSet.HeapPush(NodeIndex, OpenPredicate);
 		};
 
-	SeenSignatures.Add(MakeSignature(Nodes[0]));
-	ScoreNode(Nodes[0]);
+	ScoreNode(Nodes[0], nullptr);
+	BestScoreBySignature.Add(MakeSignature(Nodes[0]), Nodes[0].Score);
 	++CandidatePlansEvaluated;
 	OpenSet.HeapPush(0, OpenPredicate);
 
@@ -732,32 +1003,8 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 					break;
 				}
 
-				const FSearchNode& Parent = Nodes[NodeIndex];
-				FSearchNode Child;
-				Child.State = Parent.State;
-				Child.DayIndex = Parent.DayIndex;
-				Child.ActionsOnDay = Parent.ActionsOnDay + 1;
-				Child.TotalActions = Parent.TotalActions + 1;
-				Child.CompletedDayUtilities = Parent.CompletedDayUtilities;
-				Child.Conversions = Parent.Conversions;
+				FSearchNode Child = MakeChild(Nodes[NodeIndex], ActionDef);
 				Child.ParentIndex = NodeIndex;
-				Child.ActionId = ActionDef->ActionId;
-				Child.ActionDayIndex = Parent.DayIndex;
-
-				Model.ApplyAction(Child.State, ActionDef);
-				Model.EvaluateInputs(Child.State);
-
-				if (Input.Settings.bPreventConversionReversal)
-				{
-					TArray<FConversionKey> ActionConversions;
-					GetActionConversions(ActionDef, ActionConversions);
-
-					for (const FConversionKey& Conversion : ActionConversions)
-					{
-						Child.Conversions.AddUnique(Conversion);
-					}
-				}
-
 				AddNode(MoveTemp(Child));
 			}
 		}
@@ -769,18 +1016,8 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			CandidatePlansEvaluated < MaxCandidatePlans
 		)
 		{
-			const FSearchNode& Parent = Nodes[NodeIndex];
-			FSearchNode Child;
-			Child.State = Parent.State;
-			Child.DayIndex = Parent.DayIndex + 1;
-			Child.ActionsOnDay = 0;
-			Child.TotalActions = Parent.TotalActions;
-			Child.CompletedDayUtilities = Parent.CompletedDayUtilities;
-			Child.Conversions = Parent.Conversions;
+			FSearchNode Child = MakeNextDay(Nodes[NodeIndex]);
 			Child.ParentIndex = NodeIndex;
-
-			Model.AdvanceForecastOneTick(Child.State);
-			Child.CompletedDayUtilities.Add(Model.EvaluateUtility(Child.State));
 
 			AddNode(MoveTemp(Child));
 		}
@@ -798,7 +1035,11 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 	FFactionActionPlan BestPlan;
 	BestPlan.PlanScore = Nodes[BestNodeIndex].Score;
 	TArray<TArray<FName>> ScheduledByDay;
+	TArray<TArray<float>> ScheduledScoresByDay;
+	TArray<TArray<float>> ScheduledReversalCostsByDay;
 	ScheduledByDay.SetNum(DecisionDays);
+	ScheduledScoresByDay.SetNum(DecisionDays);
+	ScheduledReversalCostsByDay.SetNum(DecisionDays);
 
 	for (int32 PathIndex = 1; PathIndex < Path.Num(); ++PathIndex)
 	{
@@ -811,16 +1052,20 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 		}
 
 		ScheduledByDay[Node.ActionDayIndex].Add(Node.ActionId);
+		const float StepReversalCost = Node.ReversalPenalty - Parent.ReversalPenalty;
+		ScheduledScoresByDay[Node.ActionDayIndex].Add(Node.Score - Parent.Score);
+		ScheduledReversalCostsByDay[Node.ActionDayIndex].Add(StepReversalCost);
 
 		if (bLogDetails)
 		{
 			UE_LOG(
 				LogTemp,
 				Warning,
-				TEXT("Horizon schedule step | Day +%d | %s | PlanDelta: %.3f | Resources: [%s] -> [%s] | Units: [%s] -> [%s]"),
+				TEXT("Horizon schedule step | Day +%d | %s | PlanDelta: %.3f | ReversalCost: %.1f | Resources: [%s] -> [%s] | Units: [%s] -> [%s]"),
 				Node.ActionDayIndex,
 				*Node.ActionId.ToString(),
 				Node.Score - Parent.Score,
+				StepReversalCost,
 				*DescribeResources(Parent.State),
 				*DescribeResources(Node.State),
 				*DescribeUnits(Parent.State),
@@ -833,7 +1078,85 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			FPlannedFactionAction PlannedAction;
 			PlannedAction.ActionId = Node.ActionId;
 			PlannedAction.Score = Node.Score - Parent.Score;
+			PlannedAction.ReversalCost = StepReversalCost;
 			BestPlan.Actions.Add(PlannedAction);
+		}
+	}
+
+	// The greedy continuation the best schedule was scored with is part of the
+	// plan: without it the score would not be achievable.
+	for (const FRolloutStep& Step : Nodes[BestNodeIndex].Rollout)
+	{
+		ScheduledByDay[Step.DayIndex].Add(Step.ActionId);
+		ScheduledScoresByDay[Step.DayIndex].Add(Step.Score);
+		ScheduledReversalCostsByDay[Step.DayIndex].Add(Step.ReversalCost);
+
+		if (bLogDetails)
+		{
+			UE_LOG(
+				LogTemp,
+				Warning,
+				TEXT("Horizon continuation step | Day +%d | %s | Delta: %.3f | ReversalCost: %.1f"),
+				Step.DayIndex,
+				*Step.ActionId.ToString(),
+				Step.Score,
+				Step.ReversalCost
+			);
+		}
+
+		if (Step.DayIndex == 0)
+		{
+			FPlannedFactionAction PlannedAction;
+			PlannedAction.ActionId = Step.ActionId;
+			PlannedAction.Score = Step.Score;
+			PlannedAction.ReversalCost = Step.ReversalCost;
+			BestPlan.Actions.Add(PlannedAction);
+		}
+	}
+
+	if (bLogDetails)
+	{
+		// The forecast the chosen plan was scored on, day by day after its last
+		// decision, so the reasons behind a plan can be read from the log.
+		FSearchNode Final = Nodes[BestNodeIndex];
+
+		if (Input.Settings.bContinueWithGreedyRollout)
+		{
+			TArray<FRolloutStep> IgnoredSteps;
+			Final = RunRollout(Nodes[BestNodeIndex], IgnoredSteps);
+		}
+
+		FFactionPlanningState ForecastState = Final.State;
+		const int32 ForecastStart = Final.CompletedDayUtilities.Num();
+		TArray<FString> CompletedParts;
+
+		for (const float Utility : Final.CompletedDayUtilities)
+		{
+			CompletedParts.Add(FString::Printf(TEXT("%.1f"), Utility));
+		}
+
+		UE_LOG(
+			LogTemp,
+			Warning,
+			TEXT("Horizon forecast | Initial utility: %.1f | Needs: [%s] | Scheduled day utilities: [%s] | Reversal penalty: %.1f"),
+			InitialUtility,
+			*DescribeNeeds(Nodes[0].State),
+			*FString::Join(CompletedParts, TEXT(", ")),
+			Final.ReversalPenalty
+		);
+
+		for (int32 Tick = ForecastStart; Tick < EvaluationTicks; ++Tick)
+		{
+			Model.AdvanceForecastOneTick(ForecastState);
+			UE_LOG(
+				LogTemp,
+				Warning,
+				TEXT("Horizon forecast | Evaluated day %d | Utility: %.1f | Needs: [%s] | Resources: [%s]"),
+				Tick + 1,
+				Model.EvaluateUtility(ForecastState),
+				*DescribeNeeds(ForecastState),
+				*DescribeResources(ForecastState)
+			);
 		}
 	}
 
@@ -856,6 +1179,8 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 		{
 			FHorizonPlanCommitmentDay& Day = Commitment->Days[DayIndex];
 			Day.ActionIds = ScheduledByDay[DayIndex];
+			Day.ActionScores = ScheduledScoresByDay[DayIndex];
+			Day.ActionReversalCosts = ScheduledReversalCostsByDay[DayIndex];
 			Day.ExpectedNeeds = ForecastState.Needs;
 
 			for (const FName& ActionId : Day.ActionIds)

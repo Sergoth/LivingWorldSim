@@ -60,7 +60,8 @@ namespace LivingWorldPhase3BContent
 				Cast<UActionDefinition>(Load(TEXT("/Game/DataAssets/Actions/DA_Action_BasicGatherFoodMission"))),
 				Cast<UActionDefinition>(Load(TEXT("/Game/DataAssets/Actions/DA_Action_BasicTrainWarrior"))),
 				Cast<UActionDefinition>(Load(TEXT("/Game/DataAssets/Actions/DA_Action_BasicDemoteWarrior"))),
-				Cast<UActionDefinition>(Load(TEXT("/Game/DataAssets/Actions/DA_Action_BasicScavengeFood"))) };
+				Cast<UActionDefinition>(Load(TEXT("/Game/DataAssets/Actions/DA_Action_BasicScavengeFood"))),
+				Cast<UActionDefinition>(Load(TEXT("/Game/DataAssets/Actions/DA_Action_BasicRecruitWorker"))) };
 			Units = {
 				Cast<UUnitDefinition>(Load(TEXT("/Game/DataAssets/Units/DA_Unit_Worker"))),
 				Cast<UUnitDefinition>(Load(TEXT("/Game/DataAssets/Units/DA_Unit_Scout"))),

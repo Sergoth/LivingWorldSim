@@ -286,4 +286,58 @@ bool FLivingWorldActionExecutorConvertsUnitsTest::RunTest(
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldActionExecutorAppliesUnitOutputsTest,
+	"LivingWorldSim.Execution.AppliesUnitOutputs",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldActionExecutorAppliesUnitOutputsTest::RunTest(
+	const FString& Parameters
+)
+{
+	using namespace LivingWorldActionExecutorTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	UResourceDefinition* Food = Fixture.AddResource(TEXT("Food"));
+	UUnitDefinition* Worker = Fixture.AddUnit(TEXT("Worker"), nullptr, 0.0f);
+	UActionDefinition* Recruit =
+		Fixture.AddAction(TEXT("Recruit"), nullptr, 0);
+	Fixture.AddCost(Recruit, Food, 25.f);
+	FUnitOutputAmount Output;
+	Output.Unit = Worker;
+	Output.Count = 1.f;
+	Recruit->UnitOutputs.Add(Output);
+	Fixture.CommitDefinitions();
+
+	FFactionInstanceState Faction = Fixture.MakeFaction();
+	Fixture.AddResourceState(Faction, Food, 30.f);
+
+	TArray<FWorldUnitGroupState> UnitGroups;
+	FWorldUnitGroupState Existing;
+	Existing.GroupId = TEXT("Existing");
+	Existing.OwningFactionId = Faction.FactionId;
+	Existing.UnitTypeId = Worker->UnitTypeId;
+	Existing.Count = 2.f;
+	Existing.CurrentSiteId = TEXT("Home");
+	UnitGroups.Add(Existing);
+
+	Fixture.ExecutePlanDirect(Faction, MakePlan(Recruit->ActionId), UnitGroups);
+
+	float Workers = 0.f;
+
+	for (const FWorldUnitGroupState& Group : UnitGroups)
+	{
+		if (Group.UnitTypeId == Worker->UnitTypeId && Group.OwningFactionId == Faction.FactionId)
+		{
+			TestEqual(TEXT("New units join the faction's existing site"), Group.CurrentSiteId, FName(TEXT("Home")));
+			Workers += Group.Count;
+		}
+	}
+
+	TestEqual(TEXT("The cost is paid"), GetResourceAmount(Faction, TEXT("Food")), 5.f);
+	TestEqual(TEXT("One worker is added"), Workers, 3.f);
+	return true;
+}
+
 #endif

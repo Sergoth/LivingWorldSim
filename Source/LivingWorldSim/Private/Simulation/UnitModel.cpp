@@ -559,3 +559,46 @@ FWorldUnitGroupState* FUnitModel::FindCompatibleUnitGroup(
 	}
 	return nullptr;
 }
+
+FName FUnitModel::ChooseUnitOutputSite(
+	const FName& FactionId,
+	const TArray<FAssignedUnitAmount>& AssignedUnits,
+	TConstArrayView<FWorldUnitGroupState> UnitGroups
+)
+{
+	for (const FAssignedUnitAmount& Assigned : AssignedUnits)
+	{
+		if (Assigned.SiteId != NAME_None)
+		{
+			return Assigned.SiteId;
+		}
+	}
+
+	TMap<FName, float> CountsBySite;
+
+	for (const FWorldUnitGroupState& Group : UnitGroups)
+	{
+		if (Group.OwningFactionId == FactionId && Group.Count > 0.f)
+		{
+			CountsBySite.FindOrAdd(Group.CurrentSiteId) += Group.Count;
+		}
+	}
+
+	FName BestSite = NAME_None;
+	float BestCount = 0.f;
+
+	for (const TPair<FName, float>& Entry : CountsBySite)
+	{
+		// Ties go to the lexically smaller site id so the choice is deterministic.
+		if (
+			Entry.Value > BestCount + KINDA_SMALL_NUMBER ||
+			(FMath::IsNearlyEqual(Entry.Value, BestCount) && Entry.Key.LexicalLess(BestSite))
+		)
+		{
+			BestSite = Entry.Key;
+			BestCount = Entry.Value;
+		}
+	}
+
+	return BestSite;
+}

@@ -502,6 +502,8 @@ void ULivingWorldSimSubsystem::InitializeTestFactions()
 //This includes evaluating needs, goals, and actions, generating and executing an action plan, applying passive simulation rules, and refreshing renewable resources.
 void ULivingWorldSimSubsystem::RunDailySimulationTick()
 {
+	++SimulatedDayCount;
+
 	FDailySimulationOperations Operations;
 	Operations.RegenerateSiteResources =
 		[this]() { RegenerateSiteResources(); };
@@ -558,6 +560,7 @@ void ULivingWorldSimSubsystem::RunDailySimulationTick()
 		)
 		{
 			ExecuteActionPlan(Faction, Plan);
+			RecordConversionDecisions(Faction, Plan);
 		};
 	Operations.ProgressActions =
 		[this](FFactionInstanceState& Faction)

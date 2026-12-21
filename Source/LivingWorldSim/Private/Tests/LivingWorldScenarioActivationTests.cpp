@@ -255,7 +255,7 @@ bool FLivingWorldManualModeStrictTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Runner arrays are accepted"), Sim.GetActiveDefinitionSource() == ELivingWorldDefinitionSource::ManualArrays);
 	ReportErrors(*this, Sim.GetManualDefinitionDiagnostics());
 	TestEqual(TEXT("Trailing empty Resource slot is ignored"), Sim.GetActiveDefinitionRegistry().GetResourceDefinitions().Num(), 5);
-	TestEqual(TEXT("All four actions are active"), Sim.GetActiveDefinitionRegistry().GetActionDefinitions().Num(), 4);
+	TestEqual(TEXT("All five actions are active"), Sim.GetActiveDefinitionRegistry().GetActionDefinitions().Num(), 5);
 	TestTrue(TEXT("Legacy load succeeds"), Sim.LoadScenarioDefinition(Arrays.Scenario));
 	const FString Before = ExactFingerprint(Sim);
 

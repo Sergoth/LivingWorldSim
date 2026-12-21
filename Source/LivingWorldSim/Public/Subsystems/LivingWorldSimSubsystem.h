@@ -21,6 +21,15 @@
 #include "Simulation/HorizonPlanner.h"
 #include "LivingWorldSimSubsystem.generated.h"
 
+/** A unit conversion a faction decided, stamped with the simulated day. */
+struct FLivingWorldRecordedConversion
+{
+	FName FromUnitTypeId = NAME_None;
+	FName ToUnitTypeId = NAME_None;
+	float Value = 0.f;
+	int32 DecidedOnDay = 0;
+};
+
 class FLivingWorldDefinitionLoader;
 struct FLivingWorldDefinitionLoadResult;
 struct FScenarioStagingDefinitions;
@@ -239,7 +248,10 @@ public:
 		float InReplanNeedChangeThreshold
 	);
 
-	/** Drops every faction's committed plan so each one replans on its next day. */
+	/**
+	 * Drops every faction's committed plan and remembered unit conversions, so
+	 * each one plans afresh on its next day.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Planning")
 	void ClearPlanCommitments();
 
@@ -344,6 +356,17 @@ private:
 
 	/** Committed multi-day plans by faction id, advanced one day per daily tick. */
 	TMap<FName, FHorizonPlanCommitment> PlanCommitments;
+
+	/** Recent unit-conversion decisions by faction id, used to price reversals. */
+	TMap<FName, TArray<FLivingWorldRecordedConversion>> ConversionMemory;
+
+	/** Simulated days run by RunDailySimulationTick since the subsystem started. */
+	int32 SimulatedDayCount = 0;
+
+	void RecordConversionDecisions(
+		const FFactionInstanceState& Faction,
+		const FFactionActionPlan& Plan
+	);
 
 	FHorizonPlannerInput MakeHorizonPlannerInput(const FFactionInstanceState& Faction) const;
 

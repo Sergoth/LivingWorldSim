@@ -124,7 +124,7 @@ namespace LivingWorldDefinitionLoaderTests
 		const FExpectedEntry Resources[] = { { TEXT("Food"), TEXT("DA_Resource_Food") }, { TEXT("FoodUpkeep"), TEXT("DA_Resource_FoodUpkeep") }, { TEXT("LaborCapacity"), TEXT("DA_Resource_LaborCapacity") }, { TEXT("LargestPerceivedThreatLevel"), TEXT("DA_Resource_LargestPerceivedThreatLevel") }, { TEXT("MilitaryStrength"), TEXT("DA_Resource_MilitaryStrength") } };
 		const FExpectedEntry Needs[] = { { TEXT("FoodSecurity"), TEXT("DA_Need_FoodSecurity") }, { TEXT("Security"), TEXT("DA_Need_Security") } };
 		const FExpectedEntry Goals[] = { { TEXT("ImproveSecurity"), TEXT("DA_Goal_ImproveSecurity") }, { TEXT("IncreaseFoodSupply"), TEXT("DA_Goal_IncreaseFoodSupply") } };
-		const FExpectedEntry Actions[] = { { TEXT("BasicDemoteWarrior"), TEXT("DA_Action_BasicDemoteWarrior") }, { TEXT("BasicGatherFoodMission"), TEXT("DA_Action_BasicGatherFoodMission") }, { TEXT("BasicScavengeFood"), TEXT("DA_Action_BasicScavengeFood") }, { TEXT("BasicTrainWarriors"), TEXT("DA_Action_BasicTrainWarrior") } };
+		const FExpectedEntry Actions[] = { { TEXT("BasicDemoteWarrior"), TEXT("DA_Action_BasicDemoteWarrior") }, { TEXT("BasicGatherFoodMission"), TEXT("DA_Action_BasicGatherFoodMission") }, { TEXT("BasicRecruitWorker"), TEXT("DA_Action_BasicRecruitWorker") }, { TEXT("BasicScavengeFood"), TEXT("DA_Action_BasicScavengeFood") }, { TEXT("BasicTrainWarriors"), TEXT("DA_Action_BasicTrainWarrior") } };
 		const FExpectedEntry Units[] = { { TEXT("Drake"), TEXT("DA_Unit_Drake") }, { TEXT("Scout"), TEXT("DA_Unit_Scout") }, { TEXT("Warrior"), TEXT("DA_Unit_Warrior") }, { TEXT("Worker"), TEXT("DA_Unit_Worker") } };
 		const FExpectedEntry Stats[] = { { TEXT("Attack"), TEXT("DA_Stat_Attack") }, { TEXT("Defense"), TEXT("DA_Stat_Defense") }, { TEXT("FoodConsumption"), TEXT("DA_Stat_FoodConsumption") }, { TEXT("FoodUpkeep"), TEXT("DA_Stat_FoodUpkeep") }, { TEXT("LaborCapacity"), TEXT("DA_Stat_LaborCapacity") }, { TEXT("LaborOutput"), TEXT("DA_Stat_LaborOutput") }, { TEXT("MilitaryStrength"), TEXT("DA_Stat_MilitaryStrength") } };
 		const FExpectedEntry SimRules[] = { { TEXT("FactionFoodUpkeep"), TEXT("DA_Rule_FactionFoodUpkeep") } };
@@ -167,7 +167,7 @@ namespace LivingWorldDefinitionLoaderTests
 		Test.TestTrue(TEXT("Active Content Sets are Core and Five Region, sorted"),
 			TArray<FPrimaryAssetId>(Registry.GetActiveContentSetIds()) == ExpectedSets);
 
-		// Every one of the 27 definitions is contributed by Core alone.
+		// Every one of the 28 definitions is contributed by Core alone.
 		int32 DefinitionCount = 0;
 		auto CheckProvenance = [&Test, &Registry, &DefinitionCount](const UObject* Definition)
 		{
@@ -185,7 +185,7 @@ namespace LivingWorldDefinitionLoaderTests
 		for (const UObject* D : Registry.GetSimulationRuleDefinitions()) { CheckProvenance(D); }
 		for (const UObject* D : Registry.GetEvaluationRuleDefinitions()) { CheckProvenance(D); }
 		for (const UObject* D : Registry.GetTerritoryRuleDefinitions()) { CheckProvenance(D); }
-		Test.TestEqual(TEXT("Exactly the 27 Phase 3B definitions are active"), DefinitionCount, 27);
+		Test.TestEqual(TEXT("Exactly the 28 core definitions are active"), DefinitionCount, 28);
 
 		Test.TestNull(TEXT("Discovered Smoke Test geography is not activated"),
 			Registry.FindDefinitionProvenanceByAssetId(Id(TEXT("WorldGeographyDefinition"), TEXT("DA_Geography_SmokeTest"))));
@@ -202,7 +202,7 @@ namespace LivingWorldDefinitionLoaderTests
 		Legacy.Resources = { Registry.FindResourceById(TEXT("Food")), Registry.FindResourceById(TEXT("MilitaryStrength")), Registry.FindResourceById(TEXT("LaborCapacity")), Registry.FindResourceById(TEXT("FoodUpkeep")), Registry.FindResourceById(TEXT("LargestPerceivedThreatLevel")), nullptr };
 		Legacy.Needs = { Registry.FindNeedById(TEXT("FoodSecurity")), Registry.FindNeedById(TEXT("Security")) };
 		Legacy.Goals = { Registry.FindGoalById(TEXT("IncreaseFoodSupply")), Registry.FindGoalById(TEXT("ImproveSecurity")) };
-		Legacy.Actions = { Registry.FindActionById(TEXT("BasicGatherFoodMission")), Registry.FindActionById(TEXT("BasicTrainWarriors")), Registry.FindActionById(TEXT("BasicDemoteWarrior")), Registry.FindActionById(TEXT("BasicScavengeFood")) };
+		Legacy.Actions = { Registry.FindActionById(TEXT("BasicGatherFoodMission")), Registry.FindActionById(TEXT("BasicTrainWarriors")), Registry.FindActionById(TEXT("BasicDemoteWarrior")), Registry.FindActionById(TEXT("BasicScavengeFood")), Registry.FindActionById(TEXT("BasicRecruitWorker")) };
 		Legacy.Units = { Registry.FindUnitById(TEXT("Worker")), Registry.FindUnitById(TEXT("Scout")), Registry.FindUnitById(TEXT("Warrior")), Registry.FindUnitById(TEXT("Drake")) };
 		Legacy.Stats = { Registry.FindStatById(TEXT("Attack")), Registry.FindStatById(TEXT("Defense")), Registry.FindStatById(TEXT("LaborCapacity")), Registry.FindStatById(TEXT("MilitaryStrength")), Registry.FindStatById(TEXT("LaborOutput")), Registry.FindStatById(TEXT("FoodUpkeep")), Registry.FindStatById(TEXT("FoodConsumption")) };
 		Legacy.SimulationRules = { Registry.FindSimulationRuleById(TEXT("FactionFoodUpkeep")) };
@@ -337,7 +337,7 @@ bool FLivingWorldLoaderShadowParityTest::RunTest(const FString& Parameters)
 			{
 				AddError(Difference.Message);
 			}
-			TestEqual(TEXT("All 27 legacy definitions compared"), Match.ComparedLegacyDefinitionCount, 27);
+			TestEqual(TEXT("All 28 legacy definitions compared"), Match.ComparedLegacyDefinitionCount, 28);
 			TestEqual(TEXT("Trailing null Resource slot is ignored baseline noise"), Match.IgnoredLegacyNullCount, 1);
 
 			FLivingWorldLegacyDefinitionSnapshot Reordered = Baseline;
