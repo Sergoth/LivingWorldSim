@@ -166,6 +166,45 @@ namespace LivingWorldHorizonPlanner
 		);
 	}
 
+	/**
+	 * Relative drift of the actual need values from the values a plan forecast:
+	 * sum(|actual - expected|) / sum(|expected|), with the denominator floored
+	 * at 1 so near-zero forecasts do not divide by zero.
+	 */
+	static float MeasureNeedChange(
+		const TArray<FFactionNeedState>& Actual,
+		const TArray<FFactionNeedState>& Expected
+	)
+	{
+		TMap<FName, float> ExpectedById;
+		float ExpectedMagnitude = 0.f;
+
+		for (const FFactionNeedState& Need : Expected)
+		{
+			ExpectedById.FindOrAdd(Need.NeedId) += Need.Value;
+			ExpectedMagnitude += FMath::Abs(Need.Value);
+		}
+
+		float Difference = 0.f;
+		TSet<FName> SeenIds;
+
+		for (const FFactionNeedState& Need : Actual)
+		{
+			SeenIds.Add(Need.NeedId);
+			Difference += FMath::Abs(Need.Value - ExpectedById.FindRef(Need.NeedId));
+		}
+
+		for (const TPair<FName, float>& Entry : ExpectedById)
+		{
+			if (!SeenIds.Contains(Entry.Key))
+			{
+				Difference += FMath::Abs(Entry.Value);
+			}
+		}
+
+		return Difference / FMath::Max(ExpectedMagnitude, 1.f);
+	}
+
 	static void GetActionConversions(
 		const UActionDefinition* ActionDef,
 		TArray<FConversionKey>& OutConversions
@@ -197,7 +236,8 @@ namespace LivingWorldHorizonPlanner
 }
 
 FFactionActionPlan FHorizonPlanner::GeneratePlan(
-	const FHorizonPlannerInput& Input
+	const FHorizonPlannerInput& Input,
+	FHorizonPlanCommitment* Commitment
 ) const
 {
 	using namespace LivingWorldHorizonPlanner;
@@ -218,6 +258,10 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 		FMath::Max(1, Input.Settings.MaxBranchingActions);
 	const int32 MaxActionsPerDay =
 		FMath::Max(1, Input.Settings.MaxActionsPerPlan);
+	const float DayDiscountFactor =
+		FMath::Clamp(Input.Settings.DayDiscountFactor, KINDA_SMALL_NUMBER, 1.f);
+	const bool bUseCommitment =
+		Commitment != nullptr && Input.Settings.bEnablePlanCommitment;
 
 	// Every candidate plan is scored over the same window. The window covers the
 	// decision days and, optionally, long enough for an action started on the
@@ -277,12 +321,138 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 		Nodes.Add(MoveTemp(Root));
 	}
 
+	// Plan commitment. If the faction already holds a plan, keep following it
+	// unless it has run out, today's committed actions can no longer be
+	// started, or the world has drifted meaningfully from what the plan
+	// expected. Following a plan skips the search entirely.
+	if (bUseCommitment)
+	{
+		Commitment->bLastCallFollowedCommitment = false;
+		Commitment->LastNeedChange = 0.f;
+		FString ReplanReason;
+
+		if (!Commitment->HasRemainingDays())
+		{
+			ReplanReason = Commitment->Days.IsEmpty()
+				? TEXT("no committed plan")
+				: TEXT("committed plan completed");
+		}
+		else
+		{
+			const FHorizonPlanCommitmentDay& Day =
+				Commitment->Days[Commitment->NextDayIndex];
+			const float NeedChange =
+				MeasureNeedChange(Nodes[0].State.Needs, Day.ExpectedNeeds);
+			Commitment->LastNeedChange = NeedChange;
+
+			if (NeedChange > Input.Settings.ReplanNeedChangeThreshold)
+			{
+				ReplanReason = FString::Printf(
+					TEXT("needs drifted %.0f%% from the plan's forecast (threshold %.0f%%)"),
+					NeedChange * 100.f,
+					Input.Settings.ReplanNeedChangeThreshold * 100.f
+				);
+			}
+			else
+			{
+				FFactionPlanningState FeasibilityState = Nodes[0].State;
+
+				for (const FName& ActionId : Day.ActionIds)
+				{
+					const UActionDefinition* ActionDef =
+						Model.FindActionDefinition(ActionId);
+					FFactionPlanningState AssignmentTestState = FeasibilityState;
+					TArray<FAssignedUnitAmount> AssignedUnits;
+
+					if (
+						!ActionDef ||
+						!Model.MeetsUnitRequirements(FeasibilityState, ActionDef) ||
+						!Model.CanApplyUnitConversions(FeasibilityState, ActionDef) ||
+						!Model.AssignUnits(AssignmentTestState, ActionDef, AssignedUnits) ||
+						!Model.CanAffordAction(ActionDef, FeasibilityState.Resources)
+					)
+					{
+						ReplanReason = FString::Printf(
+							TEXT("committed action %s is no longer feasible"),
+							*ActionId.ToString()
+						);
+						break;
+					}
+
+					Model.ApplyAction(FeasibilityState, ActionDef);
+					Model.EvaluateInputs(FeasibilityState);
+				}
+			}
+		}
+
+		if (ReplanReason.IsEmpty())
+		{
+			const FHorizonPlanCommitmentDay& Day =
+				Commitment->Days[Commitment->NextDayIndex];
+			FFactionActionPlan CommittedPlan;
+			CommittedPlan.PlanScore = Commitment->PlanScore;
+
+			for (const FName& ActionId : Day.ActionIds)
+			{
+				FPlannedFactionAction PlannedAction;
+				PlannedAction.ActionId = ActionId;
+				CommittedPlan.Actions.Add(PlannedAction);
+			}
+
+			if (Input.Settings.bLogPlanningSummary)
+			{
+				TArray<FString> ActionNames;
+
+				for (const FName& ActionId : Day.ActionIds)
+				{
+					ActionNames.Add(ActionId.ToString());
+				}
+
+				UE_LOG(
+					LogTemp,
+					Warning,
+					TEXT("%s follows committed plan (day %d of %d, need drift %.0f%%): %s"),
+					*Faction.FactionName,
+					Commitment->NextDayIndex + 1,
+					Commitment->Days.Num(),
+					Commitment->LastNeedChange * 100.f,
+					ActionNames.IsEmpty()
+						? TEXT("no actions")
+						: *FString::Join(ActionNames, TEXT(", "))
+				);
+			}
+
+			++Commitment->NextDayIndex;
+			Commitment->bLastCallFollowedCommitment = true;
+			Commitment->LastReplanReason.Reset();
+			return CommittedPlan;
+		}
+
+		Commitment->LastReplanReason = ReplanReason;
+
+		if (Input.Settings.bLogPlanningSummary)
+		{
+			UE_LOG(
+				LogTemp,
+				Warning,
+				TEXT("%s replans: %s"),
+				*Faction.FactionName,
+				*ReplanReason
+			);
+		}
+	}
+
 	const float InitialUtility = Model.EvaluateUtility(Nodes[0].State);
 
 	// Scores a node as the plan "this schedule, then nothing else". Because that
 	// plan is always executable, the score is an achievable value for the node.
+	//
+	// Days are time-discounted: the Nth evaluated day is weighted
+	// DayDiscountFactor^(N-1) in the average, and the end-of-window utility is
+	// weighted by the last day's discount. Near-term outcomes therefore count
+	// more than distant, less certain ones, which keeps long horizons sensible.
 	auto ScoreNode =
-		[&Model, InitialUtility, EvaluationTicks](FSearchNode& Node)
+		[&Model, InitialUtility, EvaluationTicks, DayDiscountFactor](FSearchNode& Node)
 		{
 			TArray<float> Utilities = Node.CompletedDayUtilities;
 			FFactionPlanningState ForecastState = Node.State;
@@ -293,18 +463,24 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 				Utilities.Add(Model.EvaluateUtility(ForecastState));
 			}
 
-			float UtilityTotal = 0.f;
+			float WeightedUtilityTotal = 0.f;
+			float WeightTotal = 0.f;
+			float DayWeight = 1.f;
+			float FinalWeight = 1.f;
 
 			for (const float Utility : Utilities)
 			{
-				UtilityTotal += Utility;
+				WeightedUtilityTotal += Utility * DayWeight;
+				WeightTotal += DayWeight;
+				FinalWeight = DayWeight;
+				DayWeight *= DayDiscountFactor;
 			}
 
 			const float FinalUtility = Utilities.Num() > 0
 				? Utilities.Last()
 				: Model.EvaluateUtility(Node.State);
-			const float AverageUtility = Utilities.Num() > 0
-				? UtilityTotal / Utilities.Num()
+			const float AverageUtility = WeightTotal > 0.f
+				? WeightedUtilityTotal / WeightTotal
 				: FinalUtility;
 
 			Node.ProjectedActionScores.Reset();
@@ -314,7 +490,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 				Node.ProjectedActionScores.Add(ActionState.ActionId, ActionState.Score);
 			}
 
-			Node.Score = (FinalUtility - InitialUtility) +
+			Node.Score = ((FinalUtility - InitialUtility) * FinalWeight) +
 				((AverageUtility - InitialUtility) * 0.25f);
 		};
 
@@ -659,6 +835,40 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			PlannedAction.Score = Node.Score - Parent.Score;
 			BestPlan.Actions.Add(PlannedAction);
 		}
+	}
+
+	// Store the chosen schedule as the faction's commitment, with the need
+	// values it forecasts for the start of each day, so later calls can tell
+	// whether the world is still unfolding as planned.
+	if (bUseCommitment)
+	{
+		const float PreviousNeedChange = Commitment->LastNeedChange;
+		const FString PreviousReplanReason = Commitment->LastReplanReason;
+		Commitment->Reset();
+		Commitment->PlanScore = BestPlan.PlanScore;
+		Commitment->LastNeedChange = PreviousNeedChange;
+		Commitment->LastReplanReason = PreviousReplanReason;
+		Commitment->Days.SetNum(DecisionDays);
+
+		FFactionPlanningState ForecastState = Nodes[0].State;
+
+		for (int32 DayIndex = 0; DayIndex < DecisionDays; ++DayIndex)
+		{
+			FHorizonPlanCommitmentDay& Day = Commitment->Days[DayIndex];
+			Day.ActionIds = ScheduledByDay[DayIndex];
+			Day.ExpectedNeeds = ForecastState.Needs;
+
+			for (const FName& ActionId : Day.ActionIds)
+			{
+				Model.ApplyAction(ForecastState, Model.FindActionDefinition(ActionId));
+				Model.EvaluateInputs(ForecastState);
+			}
+
+			Model.AdvanceForecastOneTick(ForecastState);
+		}
+
+		// Today's actions are returned below, so the next call starts on day 1.
+		Commitment->NextDayIndex = 1;
 	}
 
 	if (Input.Settings.bLogPlanningSummary)

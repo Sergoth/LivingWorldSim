@@ -58,6 +58,7 @@ void ULivingWorldSimSubsystem::InstallDefinitionRegistry(
 
 	check(Registry.IsValid());
 	ActiveDefinitionRegistry = Registry;
+	ClearPlanCommitments();
 	ActiveDefinitionSource = Source;
 
 	// Read cache for the existing service interfaces, always canonical order.
@@ -391,6 +392,7 @@ void ULivingWorldSimSubsystem::HandleScenarioActivationLoadComplete(
 	// Commit registry and state together. The registry becomes the active definitions.
 	InstallDefinitionRegistry(Candidate, ELivingWorldDefinitionSource::ContentSets);
 	SimulationState = MoveTemp(StagedState);
+	ClearPlanCommitments();
 
 	UE_LOG(LogLivingWorldDefinitions, Display,
 		TEXT("Scenario activation for %s committed: %d faction(s), %d unit group(s), %d starting claim(s), %d Content Set(s)."),

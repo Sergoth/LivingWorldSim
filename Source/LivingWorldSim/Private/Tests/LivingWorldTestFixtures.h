@@ -115,6 +115,15 @@ public:
 	);
 
 	FFactionActionPlan GeneratePlan(const FFactionInstanceState& Faction) const;
+
+	/** Planner settings matching CommitDefinitions, for tests that tweak them. */
+	FHorizonPlannerSettings MakePlannerSettings() const;
+
+	FFactionActionPlan GeneratePlan(
+		const FFactionInstanceState& Faction,
+		const FHorizonPlannerSettings& Settings,
+		FHorizonPlanCommitment* Commitment = nullptr
+	) const;
 	FFactionActionPlan GenerateFacadePlan(
 		const FFactionInstanceState& Faction
 	) const;

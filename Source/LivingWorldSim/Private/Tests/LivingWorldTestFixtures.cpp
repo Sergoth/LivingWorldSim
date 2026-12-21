@@ -368,6 +368,25 @@ FFactionActionPlan FLivingWorldPlannerTestFixture::GeneratePlan(
 	const FFactionInstanceState& Faction
 ) const
 {
+	return GeneratePlan(Faction, MakePlannerSettings());
+}
+
+FHorizonPlannerSettings FLivingWorldPlannerTestFixture::MakePlannerSettings() const
+{
+	FHorizonPlannerSettings Settings;
+	Settings.HorizonTicks = HorizonTicks;
+	Settings.MaxCandidatePlans = MaxCandidatePlans;
+	Settings.MaxBranchingActions = MaxBranchingActions;
+	Settings.MaxActionsPerPlan = MaxActionsPerPlan;
+	return Settings;
+}
+
+FFactionActionPlan FLivingWorldPlannerTestFixture::GeneratePlan(
+	const FFactionInstanceState& Faction,
+	const FHorizonPlannerSettings& Settings,
+	FHorizonPlanCommitment* Commitment
+) const
+{
 	FHorizonPlannerInput Input;
 	Input.Faction = &Faction;
 	Input.PlanningData.UnitGroups =
@@ -398,12 +417,9 @@ FFactionActionPlan FLivingWorldPlannerTestFixture::GeneratePlan(
 		Input.PlanningData.StatDefinitions.Add(Definition);
 	}
 
-	Input.Settings.HorizonTicks = HorizonTicks;
-	Input.Settings.MaxCandidatePlans = MaxCandidatePlans;
-	Input.Settings.MaxBranchingActions = MaxBranchingActions;
-	Input.Settings.MaxActionsPerPlan = MaxActionsPerPlan;
+	Input.Settings = Settings;
 
-	return FHorizonPlanner().GeneratePlan(Input);
+	return FHorizonPlanner().GeneratePlan(Input, Commitment);
 }
 
 FFactionActionPlan FLivingWorldPlannerTestFixture::GenerateFacadePlan(

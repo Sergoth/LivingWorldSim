@@ -56,6 +56,7 @@ bool ULivingWorldSimSubsystem::LoadScenarioDefinition(
 	}
 
 	SimulationState = MoveTemp(StagedState);
+	ClearPlanCommitments();
 
 	UE_LOG(
 		LogTemp,

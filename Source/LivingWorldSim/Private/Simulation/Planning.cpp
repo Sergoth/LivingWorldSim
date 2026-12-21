@@ -32,9 +32,9 @@ namespace LivingWorldPlanning
 	}
 }
 
-FFactionActionPlan ULivingWorldSimSubsystem::GenerateHorizonActionPlan(
+FHorizonPlannerInput ULivingWorldSimSubsystem::MakeHorizonPlannerInput(
 	const FFactionInstanceState& Faction
-)
+) const
 {
 	FHorizonPlannerInput Input;
 	Input.Faction = &Faction;
@@ -54,9 +54,64 @@ FFactionActionPlan ULivingWorldSimSubsystem::GenerateHorizonActionPlan(
 	Input.Settings.MaxCandidatePlans = HorizonPlannerMaxCandidatePlans;
 	Input.Settings.MaxBranchingActions = HorizonPlannerMaxBranchingActions;
 	Input.Settings.MaxActionsPerPlan = HorizonPlannerMaxActionsPerPlan;
+	Input.Settings.DayDiscountFactor = HorizonPlannerDayDiscountFactor;
+	Input.Settings.bEnablePlanCommitment = bEnablePlanCommitment;
+	Input.Settings.ReplanNeedChangeThreshold = ReplanNeedChangeThreshold;
 	Input.Settings.bLogPlanningSummary = bLogPlanningSummary;
+	return Input;
+}
 
-	return FHorizonPlanner().GeneratePlan(Input);
+FFactionActionPlan ULivingWorldSimSubsystem::GenerateHorizonActionPlan(
+	const FFactionInstanceState& Faction
+)
+{
+	return FHorizonPlanner().GeneratePlan(MakeHorizonPlannerInput(Faction));
+}
+
+FFactionActionPlan ULivingWorldSimSubsystem::GenerateCommittedHorizonActionPlan(
+	const FFactionInstanceState& Faction
+)
+{
+	return FHorizonPlanner().GeneratePlan(
+		MakeHorizonPlannerInput(Faction),
+		&PlanCommitments.FindOrAdd(Faction.FactionId)
+	);
+}
+
+void ULivingWorldSimSubsystem::ClearPlanCommitments()
+{
+	PlanCommitments.Reset();
+}
+
+const FHorizonPlanCommitment* ULivingWorldSimSubsystem::FindPlanCommitment(
+	FName FactionId
+) const
+{
+	return PlanCommitments.Find(FactionId);
+}
+
+void ULivingWorldSimSubsystem::SetHorizonPlanCommitmentSettings(
+	float InDayDiscountFactor,
+	bool bInEnablePlanCommitment,
+	float InReplanNeedChangeThreshold
+)
+{
+	HorizonPlannerDayDiscountFactor = FMath::Clamp(InDayDiscountFactor, 0.01f, 1.f);
+	bEnablePlanCommitment = bInEnablePlanCommitment;
+	ReplanNeedChangeThreshold = FMath::Max(0.f, InReplanNeedChangeThreshold);
+	ClearPlanCommitments();
+
+	if (bLogPlanningSummary)
+	{
+		UE_LOG(
+			LogTemp,
+			Warning,
+			TEXT("LivingWorldSim: Horizon Commitment Settings | DayDiscountFactor: %.2f | PlanCommitment: %s | ReplanNeedChangeThreshold: %.2f"),
+			HorizonPlannerDayDiscountFactor,
+			bEnablePlanCommitment ? TEXT("on") : TEXT("off"),
+			ReplanNeedChangeThreshold
+		);
+	}
 }
 
 //The core planning function which generates a greedy action plan for a faction based on the current state of the faction and the defined actions, needs, and resources.

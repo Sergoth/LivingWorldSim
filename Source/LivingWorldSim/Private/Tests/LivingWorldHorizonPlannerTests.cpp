@@ -979,4 +979,201 @@ bool FLivingWorldPlannerIgnoresGoalActivationThresholdTest::RunTest(
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldDayDiscountTest,
+	"LivingWorldSim.Planning.Horizon.DayDiscountWeightsNearDaysMore",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldDayDiscountTest::RunTest(const FString& Parameters)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UActionDefinition* Gather =
+		Fixture.AddAction(TEXT("GatherFood"), Motivation.Goal);
+	Fixture.AddOutput(Gather, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 1);
+
+	const FFactionInstanceState Faction =
+		MakeMotivatedFaction(Fixture, Motivation, Gather);
+
+	FHorizonPlannerSettings Undiscounted = Fixture.MakePlannerSettings();
+	Undiscounted.DayDiscountFactor = 1.0f;
+	FHorizonPlannerSettings Discounted = Fixture.MakePlannerSettings();
+	Discounted.DayDiscountFactor = 0.5f;
+
+	const FFactionActionPlan UndiscountedPlan =
+		Fixture.GeneratePlan(Faction, Undiscounted);
+	const FFactionActionPlan DiscountedPlan =
+		Fixture.GeneratePlan(Faction, Discounted);
+
+	TestTrue(TEXT("The undiscounted plan has a positive score"), UndiscountedPlan.PlanScore > 0.0f);
+	TestTrue(TEXT("The discounted plan has a positive score"), DiscountedPlan.PlanScore > 0.0f);
+	TestTrue(
+		*FString::Printf(
+			TEXT("Discounting later days lowers the value of a lasting gain (%.2f vs %.2f)"),
+			DiscountedPlan.PlanScore,
+			UndiscountedPlan.PlanScore
+		),
+		DiscountedPlan.PlanScore < UndiscountedPlan.PlanScore
+	);
+	auto ActionIds = [](const FFactionActionPlan& Plan)
+	{
+		TArray<FString> Ids;
+
+		for (const FPlannedFactionAction& Action : Plan.Actions)
+		{
+			Ids.Add(Action.ActionId.ToString());
+		}
+
+		return FString::Join(Ids, TEXT(","));
+	};
+
+	TestEqual(
+		TEXT("The discount does not change which action is worth taking today"),
+		ActionIds(DiscountedPlan),
+		ActionIds(UndiscountedPlan)
+	);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldCommitmentFollowsPlanTest,
+	"LivingWorldSim.Planning.Horizon.Commitment.FollowsPlanUntilItRunsOut",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldCommitmentFollowsPlanTest::RunTest(const FString& Parameters)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	// The only action needs a resource the faction never has, so the plan is
+	// "do nothing" and the world does not change between days.
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UResourceDefinition* Coin = Fixture.AddResource(TEXT("Coin"));
+	UActionDefinition* Buy =
+		Fixture.AddAction(TEXT("BuyFood"), Motivation.Goal);
+	Fixture.AddCost(Buy, Coin, 5.0f);
+	Fixture.AddOutput(Buy, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 1);
+
+	const FFactionInstanceState Faction =
+		MakeMotivatedFaction(Fixture, Motivation, Buy);
+	const FHorizonPlannerSettings Settings = Fixture.MakePlannerSettings();
+	FHorizonPlanCommitment Commitment;
+
+	Fixture.GeneratePlan(Faction, Settings, &Commitment);
+	TestFalse(TEXT("Day 1 searches because there is no plan yet"), Commitment.bLastCallFollowedCommitment);
+	TestEqual(TEXT("The plan covers every decision day"), Commitment.Days.Num(), 3);
+	TestEqual(TEXT("The next call executes plan day 2"), Commitment.NextDayIndex, 1);
+
+	Fixture.GeneratePlan(Faction, Settings, &Commitment);
+	TestTrue(TEXT("Day 2 follows the unchanged plan"), Commitment.bLastCallFollowedCommitment);
+
+	Fixture.GeneratePlan(Faction, Settings, &Commitment);
+	TestTrue(TEXT("Day 3 follows the unchanged plan"), Commitment.bLastCallFollowedCommitment);
+
+	Fixture.GeneratePlan(Faction, Settings, &Commitment);
+	TestFalse(TEXT("Day 4 replans because the plan ran out"), Commitment.bLastCallFollowedCommitment);
+	TestTrue(
+		*FString::Printf(TEXT("Replan reason names completion: %s"), *Commitment.LastReplanReason),
+		Commitment.LastReplanReason.Contains(TEXT("completed"))
+	);
+
+	FHorizonPlannerSettings Disabled = Settings;
+	Disabled.bEnablePlanCommitment = false;
+	FHorizonPlanCommitment Untouched;
+	Fixture.GeneratePlan(Faction, Disabled, &Untouched);
+	TestEqual(TEXT("A disabled commitment is left untouched"), Untouched.Days.Num(), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldCommitmentReplansOnDriftTest,
+	"LivingWorldSim.Planning.Horizon.Commitment.ReplansWhenNeedsDrift",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldCommitmentReplansOnDriftTest::RunTest(const FString& Parameters)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UActionDefinition* Gather =
+		Fixture.AddAction(TEXT("GatherFood"), Motivation.Goal);
+	Fixture.AddOutput(Gather, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 1);
+
+	// The plan expects food to rise after today's gathering. Planning again from
+	// the same (ungathered) state means the world did not go as forecast.
+	const FFactionInstanceState Faction =
+		MakeMotivatedFaction(Fixture, Motivation, Gather);
+
+	FHorizonPlannerSettings Settings = Fixture.MakePlannerSettings();
+	FHorizonPlanCommitment Commitment;
+	Fixture.GeneratePlan(Faction, Settings, &Commitment);
+	Fixture.GeneratePlan(Faction, Settings, &Commitment);
+
+	TestFalse(TEXT("A large forecast miss triggers a replan"), Commitment.bLastCallFollowedCommitment);
+	TestTrue(
+		*FString::Printf(TEXT("Replan reason names the drift: %s"), *Commitment.LastReplanReason),
+		Commitment.LastReplanReason.Contains(TEXT("drifted"))
+	);
+	TestTrue(TEXT("The measured drift exceeds the threshold"), Commitment.LastNeedChange > Settings.ReplanNeedChangeThreshold);
+
+	// With a tolerance wide enough to accept the miss, the faction keeps its plan.
+	Settings.ReplanNeedChangeThreshold = 1.0e6f;
+	FHorizonPlanCommitment Tolerant;
+	Fixture.GeneratePlan(Faction, Settings, &Tolerant);
+	Fixture.GeneratePlan(Faction, Settings, &Tolerant);
+	TestTrue(TEXT("Drift within tolerance keeps the plan"), Tolerant.bLastCallFollowedCommitment);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldCommitmentReplansWhenInfeasibleTest,
+	"LivingWorldSim.Planning.Horizon.Commitment.ReplansWhenActionInfeasible",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter
+)
+
+bool FLivingWorldCommitmentReplansWhenInfeasibleTest::RunTest(const FString& Parameters)
+{
+	using namespace LivingWorldHorizonPlannerTests;
+
+	FLivingWorldPlannerTestFixture Fixture;
+	const FBasicMotivation Motivation = AddBasicMotivation(Fixture);
+	UResourceDefinition* Coin = Fixture.AddResource(TEXT("Coin"));
+	UActionDefinition* Buy =
+		Fixture.AddAction(TEXT("BuyFood"), Motivation.Goal);
+	Fixture.AddCost(Buy, Coin, 5.0f);
+	Fixture.AddOutput(Buy, Motivation.Target, 10.0f);
+	Fixture.CommitDefinitions(3, 64, 4, 1);
+
+	const FFactionInstanceState Faction =
+		MakeMotivatedFaction(Fixture, Motivation, Buy);
+
+	// A plan made when the faction could still pay, scheduling a purchase for
+	// today. The faction has no coin now, so the step cannot be taken.
+	FHorizonPlanCommitment Commitment;
+	Commitment.Days.SetNum(2);
+	Commitment.Days[1].ActionIds.Add(Buy->ActionId);
+	Commitment.NextDayIndex = 1;
+
+	FHorizonPlannerSettings Settings = Fixture.MakePlannerSettings();
+	Settings.ReplanNeedChangeThreshold = 1.0e6f;
+	const FFactionActionPlan Plan = Fixture.GeneratePlan(Faction, Settings, &Commitment);
+
+	TestFalse(TEXT("An infeasible committed action triggers a replan"), Commitment.bLastCallFollowedCommitment);
+	TestTrue(
+		*FString::Printf(TEXT("Replan reason names the infeasible action: %s"), *Commitment.LastReplanReason),
+		Commitment.LastReplanReason.Contains(TEXT("no longer feasible"))
+	);
+	TestEqual(TEXT("The replanned day does not include the unaffordable action"), Plan.Actions.Num(), 0);
+	return true;
+}
+
 #endif

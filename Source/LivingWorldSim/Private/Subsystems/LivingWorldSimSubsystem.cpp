@@ -50,6 +50,7 @@ void ULivingWorldSimSubsystem::SetHorizonPlannerSettings(
 	HorizonPlannerMaxCandidatePlans = FMath::Max(1, InMaxCandidatePlans);
 	HorizonPlannerMaxBranchingActions = FMath::Max(1, InMaxBranchingActions);
 	HorizonPlannerMaxActionsPerPlan = FMath::Max(1, InMaxActionsPerPlan);
+	ClearPlanCommitments();
 
 	if (bLogPlanningSummary)
 	{
@@ -548,7 +549,7 @@ void ULivingWorldSimSubsystem::RunDailySimulationTick()
 	Operations.GeneratePlan =
 		[this](const FFactionInstanceState& Faction)
 		{
-			return GenerateHorizonActionPlan(Faction);
+			return GenerateCommittedHorizonActionPlan(Faction);
 		};
 	Operations.ExecutePlan =
 		[this](

@@ -18,6 +18,7 @@
 #include "Definitions/LivingWorldDefinitionActivationTypes.h"
 #include "Definitions/LivingWorldDefinitionDiagnostics.h"
 #include "Definitions/LivingWorldDefinitionRegistry.h"
+#include "Simulation/HorizonPlanner.h"
 #include "LivingWorldSimSubsystem.generated.h"
 
 class FLivingWorldDefinitionLoader;
@@ -227,6 +228,24 @@ public:
 		int32 InMaxActionsPerPlan
 	);
 
+	/**
+	 * Time discount and plan-commitment settings for the horizon planner.
+	 * Changing them drops every faction's committed plan.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Planning")
+	void SetHorizonPlanCommitmentSettings(
+		float InDayDiscountFactor,
+		bool bInEnablePlanCommitment,
+		float InReplanNeedChangeThreshold
+	);
+
+	/** Drops every faction's committed plan so each one replans on its next day. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Planning")
+	void ClearPlanCommitments();
+
+	/** The committed plan the daily simulation holds for a faction, or null. C++ only. */
+	const FHorizonPlanCommitment* FindPlanCommitment(FName FactionId) const;
+
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Logging")
 	void SetSimulationLoggingSettings(
 		bool bInLogSimulationSummary,
@@ -246,8 +265,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim")
 	FFactionActionPlan GenerateGreedyActionPlan(const FFactionInstanceState& Faction);
 
+	/** Stateless horizon plan: always searches and never touches plan commitments. */
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim")
 	FFactionActionPlan GenerateHorizonActionPlan(const FFactionInstanceState& Faction);
+
+	/**
+	 * Horizon plan for the faction's next simulated day, following and updating
+	 * its committed plan. Used by the daily simulation; each call advances the
+	 * commitment by one day. C++ only.
+	 */
+	FFactionActionPlan GenerateCommittedHorizonActionPlan(const FFactionInstanceState& Faction);
 
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim")
 	void ExecuteActionPlan(FFactionInstanceState& Faction, const FFactionActionPlan& Plan);
@@ -300,6 +327,25 @@ private:
 	UPROPERTY(EditAnywhere, Category = "Living World Sim|Planning|Horizon",
 		meta = (ClampMin = "1", UIMin = "1", DisplayName = "Max Actions Per Plan"))
 	int32 HorizonPlannerMaxActionsPerPlan = 3;
+
+	/** Weight of each later planned day relative to the one before it (1 = no time discount). */
+	UPROPERTY(EditAnywhere, Category = "Living World Sim|Planning|Horizon",
+		meta = (ClampMin = "0.01", ClampMax = "1.0", UIMin = "0.01", UIMax = "1.0"))
+	float HorizonPlannerDayDiscountFactor = 0.9f;
+
+	/** Factions keep their multi-day plan and only replan when it runs out, fails, or the world changes. */
+	UPROPERTY(EditAnywhere, Category = "Living World Sim|Planning|Horizon")
+	bool bEnablePlanCommitment = true;
+
+	/** Relative need drift from the committed plan's forecast that triggers a replan. */
+	UPROPERTY(EditAnywhere, Category = "Living World Sim|Planning|Horizon",
+		meta = (ClampMin = "0.0", UIMin = "0.0"))
+	float ReplanNeedChangeThreshold = 0.25f;
+
+	/** Committed multi-day plans by faction id, advanced one day per daily tick. */
+	TMap<FName, FHorizonPlanCommitment> PlanCommitments;
+
+	FHorizonPlannerInput MakeHorizonPlannerInput(const FFactionInstanceState& Faction) const;
 
 	UPROPERTY(EditAnywhere, Category = "Living World Sim|Logging")
 	bool bLogSimulationSummary = true;
