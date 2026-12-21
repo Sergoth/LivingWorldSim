@@ -6,6 +6,7 @@
 #include "Types/SimulationState.h"
 
 class UActionDefinition;
+class UEvaluationRuleDefinition;
 class UGoalDefinition;
 class UNeedDefinition;
 class UResourceDefinition;
@@ -27,6 +28,7 @@ struct FScenarioStagingDefinitions
 	TConstArrayView<TObjectPtr<UActionDefinition>> Actions;
 	TConstArrayView<TObjectPtr<UUnitDefinition>> Units;
 	TConstArrayView<TObjectPtr<UStatDefinition>> Stats;
+	TConstArrayView<TObjectPtr<UEvaluationRuleDefinition>> EvaluationRules;
 
 	/** Null keeps the built-in FTerritoryLayerControlRules fallback. */
 	const UTerritoryControlRulesDefinition* TerritoryRules = nullptr;
@@ -58,8 +60,9 @@ public:
 	 *
 	 * InOutStagedState should be a copy of the current authoritative state. On
 	 * success it holds the new geography, factions, unit groups, derived-stat
-	 * resources, starting claims, and territory control, with the same fields
-	 * reset as the legacy LoadScenarioDefinition. Other fields are kept.
+	 * resources, starting claims, territory control, and starting knowledge,
+	 * with the day count back at zero and the same fields reset as the legacy
+	 * LoadScenarioDefinition. Other fields are kept.
 	 *
 	 * On failure InOutStagedState may be partially written and must be
 	 * discarded. The caller commits only on success, which is what makes

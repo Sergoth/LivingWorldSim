@@ -594,6 +594,32 @@ FString FLivingWorldPlannerTestFixture::FingerprintFaction(
 		);
 	}
 
+	// Sorted, because a map's order is not part of the state.
+	TArray<FString> Claims;
+
+	for (const TPair<FFactKey, FKnowledgeReport>& Claim : Faction.Knowledge.Claims)
+	{
+		const FKnowledgeReport& Report = Claim.Value;
+		Claims.Add(FString::Printf(
+			TEXT("|K:%s:%s:%s:%d:%.6f:%d:%s:%s:%d:%.6f:%.6f:%d"),
+			*Claim.Key.Subject.Kind.ToString(),
+			*Claim.Key.Subject.Id.ToString(),
+			*Claim.Key.FactId.ToString(),
+			static_cast<int32>(Report.Value.Kind),
+			Report.Value.Number,
+			Report.Value.bValue ? 1 : 0,
+			*Report.Value.Tags.ToStringSimple(),
+			*Report.OriginId.ToString(),
+			Report.ObservedDay,
+			Report.SourceReliability,
+			Report.PathReliability,
+			static_cast<int32>(Report.Method)
+		));
+	}
+
+	Claims.Sort();
+	Fingerprint += FString::Join(Claims, TEXT(""));
+
 	return Fingerprint;
 }
 

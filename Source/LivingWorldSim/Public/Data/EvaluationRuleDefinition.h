@@ -57,8 +57,28 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FGameplayTagContainer ExcludedRelationshipTags;
 
+	/**
+	 * Knowledge scenarios only. When true, only factions the observer has
+	 * positively identified count. When false, a report about a faction it has
+	 * never identified counts too. Neither setting reads unobserved factions.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	bool bOnlyKnownEntities = false;
+
+	/**
+	 * Knowledge scenarios only. Amount assumed where a report cannot be trusted,
+	 * in the metric's own units: an estimate moves from the reported amount
+	 * towards this one as the report loses confidence.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	float UnknownMetricPrior = 0.f;
+
+	/**
+	 * Knowledge scenarios only. With no report at all, use UnknownMetricPrior
+	 * (still subject to MinimumOutputValue) instead of MinimumOutputValue.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	bool bUsePriorWhenEmpty = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	float MinimumOutputValue = 0.f;

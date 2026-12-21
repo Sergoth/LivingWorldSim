@@ -268,6 +268,31 @@ namespace LivingWorldHorizonPlanner
 
 }
 
+int32 FHorizonPlanner::CalculateEvaluationDays(
+	const FHorizonPlannerSettings& Settings,
+	TConstArrayView<TObjectPtr<UActionDefinition>> ActionDefinitions
+)
+{
+	const int32 DecisionDays = FMath::Max(1, Settings.HorizonTicks);
+
+	if (!Settings.bExtendEvaluationToActionCompletion)
+	{
+		return DecisionDays;
+	}
+
+	int32 LongestDuration = 0;
+
+	for (const UActionDefinition* ActionDef : ActionDefinitions)
+	{
+		if (ActionDef)
+		{
+			LongestDuration = FMath::Max(LongestDuration, ActionDef->DurationDays);
+		}
+	}
+
+	return FMath::Max(DecisionDays, DecisionDays - 1 + LongestDuration);
+}
+
 void FHorizonPlanner::GetActionConversions(
 	const UActionDefinition* ActionDef,
 	TArray<TPair<FName, FName>>& OutConversions
@@ -329,25 +354,10 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 	// decision days and, optionally, long enough for an action started on the
 	// last decision day to complete, so a multi-day action is judged by what it
 	// delivers rather than by the day the horizon happens to end on.
-	int32 EvaluationTicks = DecisionDays;
-
-	if (Input.Settings.bExtendEvaluationToActionCompletion)
-	{
-		int32 LongestDuration = 0;
-
-		for (const UActionDefinition* ActionDef : Input.PlanningData.ActionDefinitions)
-		{
-			if (ActionDef)
-			{
-				LongestDuration = FMath::Max(LongestDuration, ActionDef->DurationDays);
-			}
-		}
-
-		EvaluationTicks = FMath::Max(
-			EvaluationTicks,
-			DecisionDays - 1 + LongestDuration
-		);
-	}
+	const int32 EvaluationTicks = CalculateEvaluationDays(
+		Input.Settings,
+		Input.PlanningData.ActionDefinitions
+	);
 
 	TArray<FSearchNode> Nodes;
 	Nodes.Reserve(MaxCandidatePlans);

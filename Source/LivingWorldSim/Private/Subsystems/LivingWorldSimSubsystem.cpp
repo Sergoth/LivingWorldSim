@@ -502,8 +502,6 @@ void ULivingWorldSimSubsystem::InitializeTestFactions()
 //This includes evaluating needs, goals, and actions, generating and executing an action plan, applying passive simulation rules, and refreshing renewable resources.
 void ULivingWorldSimSubsystem::RunDailySimulationTick()
 {
-	++SimulatedDayCount;
-
 	FDailySimulationOperations Operations;
 	Operations.RegenerateSiteResources =
 		[this]() { RegenerateSiteResources(); };
@@ -668,6 +666,12 @@ void ULivingWorldSimSubsystem::EvaluateFactionEvaluationRules(
 	FFactionInstanceState& Faction
 )
 {
+	if (SimulationState.Knowledge.bEnabled)
+	{
+		EvaluateBeliefsForFaction(Faction);
+		return;
+	}
+
 	for (const UEvaluationRuleDefinition* Rule : EvaluationRuleDefinitions)
 	{
 		if (!Rule)

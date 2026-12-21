@@ -58,6 +58,10 @@ FHorizonPlannerInput ULivingWorldSimSubsystem::MakeHorizonPlannerInput(
 	Input.Settings.bEnablePlanCommitment = bEnablePlanCommitment;
 	Input.Settings.ReplanNeedChangeThreshold = ReplanNeedChangeThreshold;
 	Input.Settings.bLogPlanningSummary = bLogPlanningSummary;
+	Input.PlanningData.BeliefForecast = MakeBeliefForecast(
+		Faction,
+		FHorizonPlanner::CalculateEvaluationDays(Input.Settings, ActionDefinitions)
+	);
 
 	if (const TArray<FLivingWorldRecordedConversion>* Recorded = ConversionMemory.Find(Faction.FactionId))
 	{
@@ -67,7 +71,7 @@ FHorizonPlannerInput ULivingWorldSimSubsystem::MakeHorizonPlannerInput(
 			Memory.FromUnitTypeId = Entry.FromUnitTypeId;
 			Memory.ToUnitTypeId = Entry.ToUnitTypeId;
 			Memory.Value = Entry.Value;
-			Memory.DaysAgo = FMath::Max(0, SimulatedDayCount - Entry.DecidedOnDay);
+			Memory.DaysAgo = FMath::Max(0, SimulationState.SimulatedDayCount - Entry.DecidedOnDay);
 			Input.ConversionMemory.Add(Memory);
 		}
 	}
@@ -118,7 +122,7 @@ void ULivingWorldSimSubsystem::RecordConversionDecisions(
 			Entry.FromUnitTypeId = Conversion.Key;
 			Entry.ToUnitTypeId = Conversion.Value;
 			Entry.Value = PlannedAction.Score + PlannedAction.ReversalCost;
-			Entry.DecidedOnDay = SimulatedDayCount;
+			Entry.DecidedOnDay = SimulationState.SimulatedDayCount;
 			Recorded.Add(Entry);
 		}
 	}
@@ -132,7 +136,7 @@ void ULivingWorldSimSubsystem::RecordConversionDecisions(
 	Recorded.RemoveAll(
 		[this, MaxMemoryDays](const FLivingWorldRecordedConversion& Entry)
 		{
-			return SimulatedDayCount - Entry.DecidedOnDay > MaxMemoryDays;
+			return SimulationState.SimulatedDayCount - Entry.DecidedOnDay > MaxMemoryDays;
 		}
 	);
 }
@@ -198,7 +202,7 @@ FFactionActionPlan ULivingWorldSimSubsystem::GenerateGreedyActionPlan(
 {
 	FFactionActionPlan Plan;
 
-	const FPlanningData PlanningData = LivingWorldPlanning::MakePlanningData(
+	FPlanningData PlanningData = LivingWorldPlanning::MakePlanningData(
 		NeedDefinitions,
 		GoalDefinitions,
 		ActionDefinitions,
@@ -210,6 +214,7 @@ FFactionActionPlan ULivingWorldSimSubsystem::GenerateGreedyActionPlan(
 		bLogEvaluationDetails,
 		bLogResourceDetails
 	);
+	PlanningData.BeliefForecast = MakeBeliefForecast(Faction, PlanningHorizonTicks);
 	const FPlanningModel Model(PlanningData);
 	FFactionPlanningState PlanningState =
 		Model.CreateState(Faction);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Types/KnowledgeTypes.h"
 #include "Types/ResourceTypes.h"
 #include "FactionTypes.generated.h"
 
@@ -154,4 +155,8 @@ struct FFactionInstanceState
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	TArray<FActiveFactionAction> ActiveActions;
+
+	/** What this faction believes. Empty unless the scenario enables knowledge. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FKnowledgeBook Knowledge;
 };

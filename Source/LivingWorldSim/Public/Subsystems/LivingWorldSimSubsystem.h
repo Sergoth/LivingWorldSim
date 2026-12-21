@@ -360,9 +360,6 @@ private:
 	/** Recent unit-conversion decisions by faction id, used to price reversals. */
 	TMap<FName, TArray<FLivingWorldRecordedConversion>> ConversionMemory;
 
-	/** Simulated days run by RunDailySimulationTick since the subsystem started. */
-	int32 SimulatedDayCount = 0;
-
 	void RecordConversionDecisions(
 		const FFactionInstanceState& Faction,
 		const FFactionActionPlan& Plan
@@ -486,6 +483,15 @@ private:
 	void EvaluateFactionEvaluationRules(
 		FFactionInstanceState& Faction
 	);
+
+	/** The evaluation used when knowledge is on: reads only the faction's own reports. */
+	void EvaluateBeliefsForFaction(FFactionInstanceState& Faction) const;
+
+	/** Belief outputs for today and the next DaysAhead days. Empty when knowledge is off. */
+	TArray<FBeliefForecastDay> MakeBeliefForecast(
+		const FFactionInstanceState& Faction,
+		int32 DaysAhead
+	) const;
 
 	void RefreshDailyCapacityResources(FFactionInstanceState& Faction);
 

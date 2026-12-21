@@ -5,6 +5,7 @@
 #include "Data/WorldGeographyDefinition.h"
 #include "Data/ResourceDefinition.h"
 #include "Data/UnitDefinition.h"
+#include "Types/KnowledgeTypes.h"
 #include "ScenarioDefinition.generated.h"
 
 class ULivingWorldContentSetDefinition;
@@ -141,6 +142,13 @@ struct FScenarioFactionStart
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Units")
 	TArray<FScenarioUnitStart> StartingUnits;
+
+	/**
+	 * What this faction already believes about others when the scenario starts.
+	 * Private to this faction, and ignored unless the scenario enables knowledge.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	TArray<FKnowledgeSeed> StartingReports;
 };
 
 /**
@@ -219,4 +227,15 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scenario|Starts")
 	TArray<FScenarioFactionStart> FactionStarts;
+
+	/**
+	 * When true, factions evaluate each other from the reports they hold instead
+	 * of reading every faction's real amounts. Off keeps the original behaviour.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scenario|Knowledge")
+	bool bEnableKnowledge = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scenario|Knowledge",
+		meta = (EditCondition = "bEnableKnowledge"))
+	FKnowledgeSettings Knowledge;
 };

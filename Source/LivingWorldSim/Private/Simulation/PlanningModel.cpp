@@ -269,8 +269,38 @@ void FPlanningModel::AdvanceForecastOneTick(
 ) const
 {
 	ProgressOneTick(PlanningState);
+	++PlanningState.ForecastDay;
 	ApplySimulationRules(PlanningState);
+	// After the start-of-day rules, as in the real day.
+	ApplyBeliefForecast(PlanningState);
 	EvaluateInputs(PlanningState);
+}
+
+void FPlanningModel::ApplyBeliefForecast(
+	FFactionPlanningState& PlanningState
+) const
+{
+	if (Data.BeliefForecast.IsEmpty())
+	{
+		return;
+	}
+
+	// Callers size the forecast to their evaluation window. Past its end the
+	// last known day is the best available guess.
+	const int32 DayIndex = FMath::Clamp(
+		PlanningState.ForecastDay,
+		0,
+		Data.BeliefForecast.Num() - 1
+	);
+	const FBeliefForecastDay& Day = Data.BeliefForecast[DayIndex];
+
+	for (FResourceState& Resource : PlanningState.Resources)
+	{
+		if (const float* Amount = Day.AmountByResource.Find(Resource.ResourceId))
+		{
+			Resource.CurrentAmount = *Amount;
+		}
+	}
 }
 
 float FPlanningModel::EvaluateHorizonUtility(

@@ -11,6 +11,12 @@
 #include "Data/UnitDefinition.h"
 #include "Types/PlanningTypes.h"
 
+/** What a faction's evaluation rules are expected to conclude on one day. */
+struct LIVINGWORLDSIM_API FBeliefForecastDay
+{
+	TMap<FName, float> AmountByResource;
+};
+
 /**
  * Read-only definition and world-state views required to simulate a faction's
  * possible futures.
@@ -27,6 +33,14 @@ struct LIVINGWORLDSIM_API FPlanningData
 	TArray<TObjectPtr<UStatDefinition>> StatDefinitions;
 	TArray<TObjectPtr<USimulationRuleDefinition>> SimulationRuleDefinitions;
 	TConstArrayView<FWorldUnitGroupState> UnitGroups;
+
+	/**
+	 * Belief outputs by days ahead (0 = today), so a plan expects its reports to
+	 * age. Empty when knowledge is off, which leaves those resources frozen at
+	 * today's amounts. Holds conclusions only: a planner never sees the reports
+	 * or the factions behind them.
+	 */
+	TArray<FBeliefForecastDay> BeliefForecast;
 
 	bool bLogPlanningDetails = false;
 	bool bLogEvaluationDetails = false;
@@ -150,6 +164,8 @@ private:
 	) const;
 
 	void ApplySimulationRules(FFactionPlanningState& PlanningState) const;
+
+	void ApplyBeliefForecast(FFactionPlanningState& PlanningState) const;
 
 	void ApplyUnitOutputs(
 		FFactionPlanningState& PlanningState,

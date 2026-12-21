@@ -197,6 +197,15 @@ public:
 		FHorizonPlanCommitment* Commitment = nullptr
 	) const;
 
+	/**
+	 * Days every candidate plan is scored over: the decision days and, when
+	 * enabled, long enough for an action started on the last one to complete.
+	 */
+	static int32 CalculateEvaluationDays(
+		const FHorizonPlannerSettings& Settings,
+		TConstArrayView<TObjectPtr<UActionDefinition>> ActionDefinitions
+	);
+
 	/** Distinct (From, To) unit type conversions an action performs. */
 	static void GetActionConversions(
 		const UActionDefinition* ActionDef,

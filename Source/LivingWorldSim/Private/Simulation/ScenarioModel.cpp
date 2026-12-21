@@ -1,6 +1,7 @@
 #include "Simulation/ScenarioModel.h"
 
 #include "Data/ActionDefinition.h"
+#include "Data/EvaluationRuleDefinition.h"
 #include "Data/GoalDefinition.h"
 #include "Data/NeedDefinition.h"
 #include "Data/ResourceDefinition.h"
@@ -10,6 +11,7 @@
 #include "Data/WorldGeographyDefinition.h"
 #include "Simulation/GeographyModel.h"
 #include "Simulation/IdGenerator.h"
+#include "Simulation/KnowledgeModel.h"
 #include "Simulation/TerritoryModel.h"
 #include "Simulation/UnitModel.h"
 
@@ -309,6 +311,13 @@ bool FScenarioModel::StageScenarioState(
 	State.UnitGroups.Reset();
 	State.NextUnitGroupIdNumber = 1;
 	State.FactionTypeCounters.Empty();
+	State.SimulatedDayCount = 0;
+
+	if (!FKnowledgeModel::InitializeWorld(Scenario, Definitions.Resources,
+		Definitions.EvaluationRules, State, Error))
+	{
+		return Fail(Scenario, ECode::InvalidKnowledgeConfiguration, Error, OutDiagnostics);
+	}
 
 	for (const FScenarioFactionStart& Start : Scenario.FactionStarts)
 	{

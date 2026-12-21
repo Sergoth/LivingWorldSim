@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Types/FactionTypes.h"
 #include "Types/GeographyTypes.h"
+#include "Types/KnowledgeTypes.h"
 #include "Types/UnitTypes.h"
 #include "SimulationState.generated.h"
 
@@ -37,6 +38,13 @@ struct FLivingWorldSimulationState
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Actors")
 	TArray<FWorldUnitGroupState> UnitGroups;
+
+	/** Days simulated since the scenario started. The first simulated day is 1. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Time")
+	int32 SimulatedDayCount = 0;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FKnowledgeWorldState Knowledge;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Ids")
 	TMap<FName, int32> FactionTypeCounters;

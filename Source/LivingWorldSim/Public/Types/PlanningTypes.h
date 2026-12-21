@@ -64,4 +64,8 @@ struct FFactionPlanningState
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Planning")
 	TArray<FActiveFactionAction> ActiveActions;
+
+	/** Days this state lies in the future (0 = the day being planned). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Planning")
+	int32 ForecastDay = 0;
 };
