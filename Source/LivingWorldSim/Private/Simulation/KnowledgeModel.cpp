@@ -3,17 +3,29 @@
 #include "Data/EvaluationRuleDefinition.h"
 #include "Data/ResourceDefinition.h"
 #include "Data/ScenarioDefinition.h"
+#include "Data/StatDefinition.h"
+#include "Simulation/UnitModel.h"
 
 #include <cmath>
 
 const FName FKnowledgeModel::FactionSubjectKind(TEXT("Faction"));
 const FName FKnowledgeModel::FactionExistsFactId(TEXT("Faction.Exists"));
 const FName FKnowledgeModel::FactionTagsFactId(TEXT("Faction.Tags"));
+const FName FKnowledgeModel::FactionSightingFactId(TEXT("Faction.Sighting"));
+const FName FKnowledgeModel::SiteSubjectKind(TEXT("Site"));
+const FName FKnowledgeModel::SiteExistsFactId(TEXT("Site.Exists"));
+const FName FKnowledgeModel::SiteExitsFactId(TEXT("Site.Exits"));
+const FName FKnowledgeModel::SiteOwnerFactId(TEXT("Site.Owner"));
+const FName FKnowledgeModel::SitePresenceFactId(TEXT("Site.Presence"));
 
 namespace LivingWorldKnowledge
 {
 	static const TCHAR* const MetricPrefix = TEXT("Metric.");
 	constexpr float DefaultMetricHalfLifeDays = 4.f;
+	constexpr float DefaultOwnerHalfLifeDays = 10.f;
+
+	/** Units move, so where somebody was seen goes out of date quickly. */
+	constexpr float DefaultSightingHalfLifeDays = 2.f;
 
 	/** Prefixes the simulation owns. A designer fact may not start with one. */
 	static const TCHAR* const ReservedPrefixes[] = {
@@ -27,12 +39,37 @@ namespace LivingWorldKnowledge
 		if (FactId == FKnowledgeModel::FactionExistsFactId)
 		{
 			OutPolicy.ValueKind = EFactValue::Bool;
+			OutPolicy.InformationControl = EInformationControl::Public;
 			return true;
 		}
 
 		if (FactId == FKnowledgeModel::FactionTagsFactId)
 		{
 			OutPolicy.ValueKind = EFactValue::Tags;
+			return true;
+		}
+
+		if (FactId == FKnowledgeModel::FactionSightingFactId)
+		{
+			OutPolicy.ValueKind = EFactValue::Entity;
+			OutPolicy.HalfLifeDays = DefaultSightingHalfLifeDays;
+			return true;
+		}
+
+		const bool bExits = FactId == FKnowledgeModel::SiteExitsFactId;
+		const bool bOwner = FactId == FKnowledgeModel::SiteOwnerFactId;
+		const bool bPresence = FactId == FKnowledgeModel::SitePresenceFactId;
+
+		if (bExits || bOwner || bPresence || FactId == FKnowledgeModel::SiteExistsFactId)
+		{
+			OutPolicy.SubjectKind = FKnowledgeModel::SiteSubjectKind;
+			OutPolicy.ValueKind = bExits
+				? EFactValue::Routes
+				: bOwner ? EFactValue::Entity : EFactValue::Bool;
+			OutPolicy.HalfLifeDays = bOwner
+				? DefaultOwnerHalfLifeDays
+				: bPresence ? DefaultSightingHalfLifeDays : 0.f;
+			OutPolicy.InformationControl = EInformationControl::Public;
 			return true;
 		}
 
@@ -44,6 +81,19 @@ namespace LivingWorldKnowledge
 		}
 
 		return false;
+	}
+
+	/** Pure existence. Everything else a faction can know refers to these. */
+	static bool IsIdentityFact(const FName FactId)
+	{
+		return FactId == FKnowledgeModel::FactionExistsFactId ||
+			FactId == FKnowledgeModel::SiteExistsFactId;
+	}
+
+	/** Bool facts that are only ever claimed when true. */
+	static bool IsPositiveOnlyFact(const FName FactId)
+	{
+		return IsIdentityFact(FactId) || FactId == FKnowledgeModel::SitePresenceFactId;
 	}
 
 	/** Canonical text of the active payload, for order-independent tie-breaks. */
@@ -65,6 +115,22 @@ namespace LivingWorldKnowledge
 
 			Names.Sort();
 			return FString::Join(Names, TEXT(","));
+		}
+
+		case EFactValue::Entity:
+			return Value.Entity.Kind.ToString() + TEXT(":") + Value.Entity.Id.ToString();
+
+		case EFactValue::Routes:
+		{
+			TArray<FString> Routes;
+
+			for (const FKnownRoute& Route : Value.Routes)
+			{
+				Routes.Add(FString::Printf(TEXT("%s=%.9g"), *Route.ToSiteId.ToString(), Route.Cost));
+			}
+
+			Routes.Sort();
+			return FString::Join(Routes, TEXT(","));
 		}
 
 		default:
@@ -254,9 +320,19 @@ namespace LivingWorldKnowledge
 				return false;
 			}
 
-			if (Row.FactId == FKnowledgeModel::FactionExistsFactId && Row.HalfLifeDays > 0.f)
+			const bool bIdentity = IsIdentityFact(Row.FactId);
+
+			if ((bIdentity || Row.FactId == FKnowledgeModel::SiteExitsFactId) && Row.HalfLifeDays > 0.f)
 			{
-				OutError = TEXT("Knowledge fact 'Faction.Exists' cannot age.");
+				OutError = FString::Printf(TEXT("Knowledge fact '%s' cannot age."), *FactName);
+				return false;
+			}
+
+			if (bIdentity && Row.bOverrideInformationControl)
+			{
+				OutError = FString::Printf(
+					TEXT("Knowledge fact '%s' is always public, so its InformationControl cannot be changed."),
+					*FactName);
 				return false;
 			}
 
@@ -277,10 +353,211 @@ namespace LivingWorldKnowledge
 		return true;
 	}
 
+	static bool IsControlLevel(const EInformationControl Control)
+	{
+		return Control <= EInformationControl::TopSecret;
+	}
+
+	static bool ValidateControlRules(const FKnowledgeSettings& Settings, FString& OutError)
+	{
+		constexpr int32 LevelCount = static_cast<int32>(EInformationControl::TopSecret) + 1;
+		int32 EffortByLevel[LevelCount] = {};
+
+		for (const FControlRule& Rule : Settings.ControlRules)
+		{
+			if (!IsControlLevel(Rule.Class) || Rule.RequiredEffort < 1)
+			{
+				OutError = TEXT("Knowledge.ControlRules contains an unknown level or a RequiredEffort below 1.");
+				return false;
+			}
+
+			int32& Effort = EffortByLevel[static_cast<int32>(Rule.Class)];
+
+			if (Effort != 0)
+			{
+				OutError = TEXT("Knowledge.ControlRules contains the same level twice.");
+				return false;
+			}
+
+			Effort = Rule.RequiredEffort;
+		}
+
+		for (int32 Level = 0; Level < LevelCount; ++Level)
+		{
+			if (EffortByLevel[Level] == 0)
+			{
+				OutError = TEXT("Knowledge.ControlRules needs one row for every level.");
+				return false;
+			}
+
+			if (Level > 0 && EffortByLevel[Level] < EffortByLevel[Level - 1])
+			{
+				OutError = TEXT("Knowledge.ControlRules makes a higher level easier to discover than a lower one.");
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	static bool ValidateObservationSettings(
+		const FKnowledgeSettings& Settings,
+		TConstArrayView<TObjectPtr<UStatDefinition>> Stats,
+		FString& OutError
+	)
+	{
+		if (!FMath::IsFinite(Settings.ContactCost) || Settings.ContactCost < 0.f)
+		{
+			OutError = TEXT("Knowledge.ContactCost must be a finite number of at least 0.");
+			return false;
+		}
+
+		if (Settings.SightStat && (
+			Settings.SightStat->StatId.IsNone() ||
+			!FUnitModel::FindStatDefinition(Stats, Settings.SightStat->StatId)))
+		{
+			OutError = FString::Printf(
+				TEXT("Knowledge.SightStat '%s' is not an active Stat."),
+				*Settings.SightStat->StatId.ToString());
+			return false;
+		}
+
+		return ValidateControlRules(Settings, OutError);
+	}
+
+	static bool ValidateControlOverrides(
+		TConstArrayView<FInformationControlOverride> Overrides,
+		const TSet<FName>& MetricFactIds,
+		FString& OutError
+	)
+	{
+		TSet<FName> Seen;
+
+		for (const FInformationControlOverride& Override : Overrides)
+		{
+			const FString FactName = Override.FactId.ToString();
+
+			if (
+				Override.FactId != FKnowledgeModel::SitePresenceFactId &&
+				!MetricFactIds.Contains(Override.FactId)
+			)
+			{
+				OutError = FString::Printf(
+					TEXT("cannot guard '%s'. Use Site.Presence or the metric of an active Resource."), *FactName);
+				return false;
+			}
+
+			if (!IsControlLevel(Override.InformationControl))
+			{
+				OutError = FString::Printf(TEXT("guards '%s' at an unknown level."), *FactName);
+				return false;
+			}
+
+			if (Seen.Contains(Override.FactId))
+			{
+				OutError = FString::Printf(TEXT("guards '%s' twice."), *FactName);
+				return false;
+			}
+
+			Seen.Add(Override.FactId);
+		}
+
+		return true;
+	}
+
+	/** Checks the shape of a claimed reference or route list, never its truth. */
+	static bool ValidateSeedReferences(
+		const FKnowledgeSeed& Seed,
+		const TSet<FName>& FactionIds,
+		const TSet<FName>& SiteIds,
+		FString& OutError
+	)
+	{
+		const FName FactId = Seed.Key.FactId;
+		const FString FactName = FactId.ToString();
+
+		if (Seed.Value.Kind == EFactValue::Entity)
+		{
+			const FSubjectRef& Entity = Seed.Value.Entity;
+			const bool bOwner = FactId == FKnowledgeModel::SiteOwnerFactId;
+			const bool bSighting = FactId == FKnowledgeModel::FactionSightingFactId;
+
+			if (Entity.Id.IsNone())
+			{
+				// A site can be owned by nobody, but a sighting always has a place.
+				if (bSighting)
+				{
+					OutError = FString::Printf(TEXT("about '%s' needs the site of the sighting."), *FactName);
+					return false;
+				}
+
+				return true;
+			}
+
+			const bool bValid = bOwner
+				? Entity.Kind == FKnowledgeModel::FactionSubjectKind && FactionIds.Contains(Entity.Id)
+				: bSighting
+					? Entity.Kind == FKnowledgeModel::SiteSubjectKind && SiteIds.Contains(Entity.Id)
+					: !Entity.Kind.IsNone();
+
+			if (!bValid)
+			{
+				OutError = FString::Printf(
+					TEXT("about '%s' names '%s' of kind '%s', which it cannot refer to."),
+					*FactName, *Entity.Id.ToString(), *Entity.Kind.ToString());
+				return false;
+			}
+		}
+		else if (Seed.Value.Kind == EFactValue::Routes)
+		{
+			TSet<FName> Destinations;
+
+			for (const FKnownRoute& Route : Seed.Value.Routes)
+			{
+				if (
+					Route.ToSiteId.IsNone() ||
+					Route.ToSiteId == Seed.Key.Subject.Id ||
+					Destinations.Contains(Route.ToSiteId) ||
+					!FMath::IsFinite(Route.Cost) ||
+					Route.Cost <= 0.f ||
+					(FactId == FKnowledgeModel::SiteExitsFactId && !SiteIds.Contains(Route.ToSiteId))
+				)
+				{
+					OutError = FString::Printf(
+						TEXT("about '%s' has an invalid route to '%s'. Each needs a different existing site and a cost above 0."),
+						*FactName, *Route.ToSiteId.ToString());
+					return false;
+				}
+
+				Destinations.Add(Route.ToSiteId);
+			}
+		}
+
+		return true;
+	}
+
+	/** One spelling per meaning, so equal claims always compare equal. */
+	static FFactValue MakeCanonicalValue(const FFactValue& Source)
+	{
+		FFactValue Value = Source;
+
+		if (Value.Entity.Id.IsNone())
+		{
+			Value.Entity = FSubjectRef();
+		}
+
+		Value.Routes.Sort([](const FKnownRoute& Left, const FKnownRoute& Right)
+		{
+			return Left.ToSiteId.ToString() < Right.ToSiteId.ToString();
+		});
+		return Value;
+	}
+
 	static bool ValidateSeed(
 		const FKnowledgeSeed& Seed,
 		const FKnowledgeSettings& Settings,
 		const TSet<FName>& FactionIds,
+		const TSet<FName>& SiteIds,
 		const TSet<FName>& MetricFactIds,
 		FString& OutError
 	)
@@ -319,6 +596,22 @@ namespace LivingWorldKnowledge
 			return false;
 		}
 
+		// Designer facts bring their own site vocabulary, so only built-in ones
+		// have to name a site of this geography.
+		FKnowledgeFactPolicy BuiltIn;
+
+		if (
+			FindBuiltInPolicy(Seed.Key.FactId, BuiltIn) &&
+			BuiltIn.SubjectKind == FKnowledgeModel::SiteSubjectKind &&
+			!SiteIds.Contains(Seed.Key.Subject.Id)
+		)
+		{
+			OutError = FString::Printf(
+				TEXT("about '%s' names site '%s', which the geography does not contain."),
+				*FactName, *Seed.Key.Subject.Id.ToString());
+			return false;
+		}
+
 		if (Seed.Value.Kind != Policy.ValueKind)
 		{
 			OutError = FString::Printf(TEXT("about '%s' has the wrong value kind."), *FactName);
@@ -331,9 +624,15 @@ namespace LivingWorldKnowledge
 			return false;
 		}
 
-		if (Seed.Key.FactId == FKnowledgeModel::FactionExistsFactId && !Seed.Value.bValue)
+		if (IsPositiveOnlyFact(Seed.Key.FactId) && !Seed.Value.bValue)
 		{
-			OutError = TEXT("about 'Faction.Exists' must be true. Leave the report out if the faction is unknown.");
+			OutError = FString::Printf(
+				TEXT("about '%s' must be true. Leave the report out if nothing is known."), *FactName);
+			return false;
+		}
+
+		if (!ValidateSeedReferences(Seed, FactionIds, SiteIds, OutError))
+		{
 			return false;
 		}
 
@@ -423,11 +722,101 @@ bool FKnowledgeModel::FindFactPolicy(
 			OutPolicy.SubjectKind = Row.SubjectKind;
 			OutPolicy.ValueKind = Row.ValueKind;
 			OutPolicy.HalfLifeDays = Row.HalfLifeDays;
+
+			FKnowledgeFactPolicy BuiltIn;
+			LivingWorldKnowledge::FindBuiltInPolicy(FactId, BuiltIn);
+			OutPolicy.InformationControl = Row.bOverrideInformationControl
+				? Row.InformationControl
+				: BuiltIn.InformationControl;
 			return true;
 		}
 	}
 
 	return LivingWorldKnowledge::FindBuiltInPolicy(FactId, OutPolicy);
+}
+
+EInformationControl FKnowledgeModel::ResolveControl(
+	const FKnowledgeSettings& Settings,
+	const FName FactId,
+	TConstArrayView<FInformationControlOverride> ControllerOverrides
+)
+{
+	for (const FInformationControlOverride& Override : ControllerOverrides)
+	{
+		if (Override.FactId == FactId)
+		{
+			return Override.InformationControl;
+		}
+	}
+
+	FKnowledgeFactPolicy Policy;
+	FindFactPolicy(Settings, FactId, Policy);
+	return Policy.InformationControl;
+}
+
+int32 FKnowledgeModel::GetRequiredEffort(
+	const FKnowledgeSettings& Settings,
+	const EInformationControl Control
+)
+{
+	const FControlRule* Rule = Settings.ControlRules.FindByPredicate(
+		[Control](const FControlRule& Candidate) { return Candidate.Class == Control; });
+
+	// Scenario start guarantees a row. Without one, never make a secret free.
+	return Rule ? FMath::Max(1, Rule->RequiredEffort) : static_cast<int32>(Control) + 1;
+}
+
+void FKnowledgeModel::AppendImpliedIdentities(
+	const FKnowledgeReport& Report,
+	const FName HolderId,
+	TArray<FKnowledgeReport>& InOutReports
+)
+{
+	// Copied first: Report may be an element of the array that is about to grow.
+	const FKnowledgeReport Parent = Report;
+
+	auto AddExistence = [&Parent, HolderId, &InOutReports](const FName Kind, const FName Id)
+	{
+		const bool bFaction = Kind == FactionSubjectKind;
+
+		// Nobody needs a report to know that they exist themselves.
+		if (Id.IsNone() || (bFaction && Id == HolderId))
+		{
+			return;
+		}
+
+		FKnowledgeReport& Implied = InOutReports.Add_GetRef(Parent);
+		Implied.Key.Subject.Kind = Kind;
+		Implied.Key.Subject.Id = Id;
+		Implied.Key.FactId = bFaction ? FactionExistsFactId : SiteExistsFactId;
+		Implied.Value = FFactValue();
+		Implied.Value.Kind = EFactValue::Bool;
+		Implied.Value.bValue = true;
+	};
+
+	const FName FactId = Parent.Key.FactId;
+
+	if (FactId == SiteExitsFactId || FactId == SiteOwnerFactId || FactId == SitePresenceFactId)
+	{
+		AddExistence(SiteSubjectKind, Parent.Key.Subject.Id);
+	}
+
+	if (FactId == SiteExitsFactId)
+	{
+		for (const FKnownRoute& Route : Parent.Value.Routes)
+		{
+			AddExistence(SiteSubjectKind, Route.ToSiteId);
+		}
+	}
+	else if (FactId == SiteOwnerFactId)
+	{
+		AddExistence(FactionSubjectKind, Parent.Value.Entity.Id);
+	}
+	else if (FactId == FactionSightingFactId)
+	{
+		AddExistence(FactionSubjectKind, Parent.Key.Subject.Id);
+		AddExistence(SiteSubjectKind, Parent.Value.Entity.Id);
+	}
 }
 
 float FKnowledgeModel::CalculateConfidence(
@@ -629,6 +1018,7 @@ TArray<FBeliefForecastDay> FKnowledgeModel::BuildForecast(
 bool FKnowledgeModel::InitializeWorld(
 	const UScenarioDefinition& Scenario,
 	TConstArrayView<TObjectPtr<UResourceDefinition>> Resources,
+	TConstArrayView<TObjectPtr<UStatDefinition>> Stats,
 	TConstArrayView<TObjectPtr<UEvaluationRuleDefinition>> EvaluationRules,
 	FLivingWorldSimulationState& State,
 	FString& OutError
@@ -642,6 +1032,11 @@ bool FKnowledgeModel::InitializeWorld(
 	if (!Scenario.bEnableKnowledge)
 	{
 		return true;
+	}
+
+	if (!ValidateObservationSettings(Scenario.Knowledge, Stats, OutError))
+	{
+		return false;
 	}
 
 	TSet<FName> MetricFactIds;
@@ -660,6 +1055,13 @@ bool FKnowledgeModel::InitializeWorld(
 	{
 		if (!ValidateFactRow(Row, OutError))
 		{
+			return false;
+		}
+
+		if (!IsControlLevel(Row.InformationControl))
+		{
+			OutError = FString::Printf(
+				TEXT("Knowledge fact '%s' has an unknown InformationControl."), *Row.FactId.ToString());
 			return false;
 		}
 
@@ -692,6 +1094,13 @@ bool FKnowledgeModel::InitializeWorld(
 		FactionIds.Add(Start.FactionId);
 	}
 
+	TSet<FName> SiteIds;
+
+	for (const FSiteState& Site : State.Sites)
+	{
+		SiteIds.Add(Site.SiteId);
+	}
+
 	for (const FScenarioFactionStart& Start : Scenario.FactionStarts)
 	{
 		FFactionInstanceState* Faction = State.Factions.FindByPredicate(
@@ -709,6 +1118,18 @@ bool FKnowledgeModel::InitializeWorld(
 			return false;
 		}
 
+		FString ControlError;
+
+		if (!ValidateControlOverrides(Start.InformationControls, MetricFactIds, ControlError))
+		{
+			OutError = FString::Printf(
+				TEXT("FactionStart '%s' InformationControls %s"),
+				*Start.FactionId.ToString(), *ControlError);
+			return false;
+		}
+
+		Faction->EntityTags = Start.EntityTags;
+		Faction->InformationControls = Start.InformationControls;
 		TArray<FKnowledgeReport> Reports;
 
 		for (int32 Index = 0; Index < Start.StartingReports.Num(); ++Index)
@@ -716,7 +1137,7 @@ bool FKnowledgeModel::InitializeWorld(
 			const FKnowledgeSeed& Seed = Start.StartingReports[Index];
 			FString SeedError;
 
-			if (!ValidateSeed(Seed, Scenario.Knowledge, FactionIds, MetricFactIds, SeedError))
+			if (!ValidateSeed(Seed, Scenario.Knowledge, FactionIds, SiteIds, MetricFactIds, SeedError))
 			{
 				OutError = FString::Printf(
 					TEXT("FactionStart '%s' StartingReports[%d] %s"),
@@ -726,11 +1147,12 @@ bool FKnowledgeModel::InitializeWorld(
 
 			FKnowledgeReport Report;
 			Report.Key = Seed.Key;
-			Report.Value = Seed.Value;
+			Report.Value = MakeCanonicalValue(Seed.Value);
 			Report.OriginId = Seed.SourceId.IsNone() ? Start.FactionId : Seed.SourceId;
 			Report.ObservedDay = -Seed.AgeDays;
 			Report.SourceReliability = Seed.Reliability;
 			Report.Method = EObservationMethod::Seed;
+			AppendImpliedIdentities(Report, Start.FactionId, Reports);
 			Reports.Add(MoveTemp(Report));
 		}
 

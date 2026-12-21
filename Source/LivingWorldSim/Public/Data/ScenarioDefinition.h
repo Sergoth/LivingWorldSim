@@ -149,6 +149,20 @@ struct FScenarioFactionStart
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	TArray<FKnowledgeSeed> StartingReports;
+
+	/**
+	 * What kind of faction this is, in the designer's own tags. Others can filter
+	 * by it only after observing it, and an empty set is observed as "no tags".
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FGameplayTagContainer EntityTags;
+
+	/**
+	 * Facts this faction guards more or less closely than the scenario's default.
+	 * A higher level on Site.Presence means its units try to hide.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	TArray<FInformationControlOverride> InformationControls;
 };
 
 /**

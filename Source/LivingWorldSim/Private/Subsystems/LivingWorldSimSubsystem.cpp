@@ -510,6 +510,8 @@ void ULivingWorldSimSubsystem::RunDailySimulationTick()
 		{
 			SyncDerivedStatsToFactionResources(Faction);
 		};
+	Operations.ObserveWorld =
+		[this]() { ObserveWorldForAllFactions(); };
 	Operations.LogFactionUnitSummary =
 		[this](const FFactionInstanceState& Faction)
 		{

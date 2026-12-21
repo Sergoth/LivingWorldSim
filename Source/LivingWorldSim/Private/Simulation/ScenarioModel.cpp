@@ -12,6 +12,7 @@
 #include "Simulation/GeographyModel.h"
 #include "Simulation/IdGenerator.h"
 #include "Simulation/KnowledgeModel.h"
+#include "Simulation/KnowledgeObservation.h"
 #include "Simulation/TerritoryModel.h"
 #include "Simulation/UnitModel.h"
 
@@ -314,7 +315,7 @@ bool FScenarioModel::StageScenarioState(
 	State.SimulatedDayCount = 0;
 
 	if (!FKnowledgeModel::InitializeWorld(Scenario, Definitions.Resources,
-		Definitions.EvaluationRules, State, Error))
+		Definitions.Stats, Definitions.EvaluationRules, State, Error))
 	{
 		return Fail(Scenario, ECode::InvalidKnowledgeConfiguration, Error, OutDiagnostics);
 	}
@@ -359,6 +360,13 @@ bool FScenarioModel::StageScenarioState(
 	for (FRegionState& Region : State.Regions)
 	{
 		FTerritoryModel::RecalculateRegionControl(State, Region, RegionRules);
+	}
+
+	// Last, so factions see the finished start: everybody's units and claims.
+	if (State.Knowledge.bEnabled)
+	{
+		FKnowledgeObservation::ObserveScenarioStart(
+			Scenario, Definitions.Units, Definitions.Stats, State);
 	}
 
 	return true;

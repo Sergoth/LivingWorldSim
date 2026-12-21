@@ -159,4 +159,15 @@ struct FFactionInstanceState
 	/** What this faction believes. Empty unless the scenario enables knowledge. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	FKnowledgeBook Knowledge;
+
+	/**
+	 * What kind of faction this really is. Others only know it once they have
+	 * observed it. Empty unless the scenario enables knowledge.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FGameplayTagContainer EntityTags;
+
+	/** Facts this faction guards differently from the scenario's default. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	TArray<FInformationControlOverride> InformationControls;
 };

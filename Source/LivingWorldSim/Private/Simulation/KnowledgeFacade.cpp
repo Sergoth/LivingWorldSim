@@ -1,6 +1,42 @@
 #include "Subsystems/LivingWorldSimSubsystem.h"
 
 #include "Simulation/KnowledgeModel.h"
+#include "Simulation/KnowledgeObservation.h"
+
+void ULivingWorldSimSubsystem::ObserveWorldForAllFactions()
+{
+	FKnowledgeObservation::ObserveDay(UnitDefinitions, StatDefinitions, SimulationState);
+
+	if (!bLogEvaluationDetails)
+	{
+		return;
+	}
+
+	for (const FFactionInstanceState& Faction : SimulationState.Factions)
+	{
+		TMap<FName, int32> CountByFact;
+
+		for (const TPair<FFactKey, FKnowledgeReport>& Claim : Faction.Knowledge.Claims)
+		{
+			++CountByFact.FindOrAdd(Claim.Key.FactId);
+		}
+
+		UE_LOG(
+			LogTemp,
+			Warning,
+			TEXT("Observation | Day: %d | Faction: %s | Sites known: %d | Exits known: %d | Owners known: %d | Presences: %d | Factions identified: %d | Sighted: %d | Classified: %d"),
+			SimulationState.SimulatedDayCount,
+			*Faction.FactionName,
+			CountByFact.FindRef(FKnowledgeModel::SiteExistsFactId),
+			CountByFact.FindRef(FKnowledgeModel::SiteExitsFactId),
+			CountByFact.FindRef(FKnowledgeModel::SiteOwnerFactId),
+			CountByFact.FindRef(FKnowledgeModel::SitePresenceFactId),
+			CountByFact.FindRef(FKnowledgeModel::FactionExistsFactId),
+			CountByFact.FindRef(FKnowledgeModel::FactionSightingFactId),
+			CountByFact.FindRef(FKnowledgeModel::FactionTagsFactId)
+		);
+	}
+}
 
 void ULivingWorldSimSubsystem::EvaluateBeliefsForFaction(FFactionInstanceState& Faction) const
 {

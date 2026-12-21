@@ -9,6 +9,7 @@
 class UEvaluationRuleDefinition;
 class UResourceDefinition;
 class UScenarioDefinition;
+class UStatDefinition;
 
 /** Shape and aging of one fact, after scenario overrides. */
 struct LIVINGWORLDSIM_API FKnowledgeFactPolicy
@@ -18,6 +19,9 @@ struct LIVINGWORLDSIM_API FKnowledgeFactPolicy
 
 	/** 0 means reports never age. */
 	float HalfLifeDays = 0.f;
+
+	/** Level that applies when nobody in particular guards the fact. */
+	EInformationControl InformationControl = EInformationControl::Restricted;
 };
 
 /**
@@ -35,6 +39,20 @@ public:
 	static const FName FactionExistsFactId;
 	static const FName FactionTagsFactId;
 
+	/** Site at which the observer last recognised the faction's units. */
+	static const FName FactionSightingFactId;
+
+	static const FName SiteSubjectKind;
+	static const FName SiteExistsFactId;
+	static const FName SiteExitsFactId;
+	static const FName SiteOwnerFactId;
+
+	/**
+	 * Somebody else's units are at the site, whoever they are. Only ever true:
+	 * seeing nobody leaves no record, so it cannot hint at a hidden group.
+	 */
+	static const FName SitePresenceFactId;
+
 	/** The fact that holds another faction's amount of a resource. */
 	static FName MakeMetricFactId(FName ResourceId);
 
@@ -43,6 +61,33 @@ public:
 		const FKnowledgeSettings& Settings,
 		FName FactId,
 		FKnowledgeFactPolicy& OutPolicy
+	);
+
+	/**
+	 * Level of a fact guarded by a faction with these overrides. Pass none for
+	 * facts the scenario controls.
+	 */
+	static EInformationControl ResolveControl(
+		const FKnowledgeSettings& Settings,
+		FName FactId,
+		TConstArrayView<FInformationControlOverride> ControllerOverrides
+	);
+
+	/** Discovery effort one reading takes at a control level. */
+	static int32 GetRequiredEffort(
+		const FKnowledgeSettings& Settings,
+		EInformationControl Control
+	);
+
+	/**
+	 * Adds the existence claims a report cannot be made without: the site it is
+	 * about, the ends of its routes, the owner or faction it names. They inherit
+	 * its source, date and trust, and are never looked up in the real world.
+	 */
+	static void AppendImpliedIdentities(
+		const FKnowledgeReport& Report,
+		FName HolderId,
+		TArray<FKnowledgeReport>& InOutReports
 	);
 
 	/** Trust in a report on a given day: source * path * 2^(-age / half-life). */
@@ -92,14 +137,17 @@ public:
 
 	/**
 	 * Starts knowledge for a newly staged world: validates the scenario's
-	 * settings and starting reports, then fills each faction's book. A scenario
-	 * with knowledge off is left without books and is not validated.
+	 * settings and faction starts, then fills each faction's book with its
+	 * starting reports. Needs the staged geography and factions. A scenario with
+	 * knowledge off is left without books and is not validated. What factions
+	 * see on day zero is added later, by FKnowledgeObservation.
 	 *
 	 * On failure State may be partly written and must be discarded.
 	 */
 	static bool InitializeWorld(
 		const UScenarioDefinition& Scenario,
 		TConstArrayView<TObjectPtr<UResourceDefinition>> Resources,
+		TConstArrayView<TObjectPtr<UStatDefinition>> Stats,
 		TConstArrayView<TObjectPtr<UEvaluationRuleDefinition>> EvaluationRules,
 		FLivingWorldSimulationState& State,
 		FString& OutError

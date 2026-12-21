@@ -4,13 +4,33 @@
 #include "GameplayTagContainer.h"
 #include "KnowledgeTypes.generated.h"
 
+class UStatDefinition;
+
 /** Which payload of an FFactValue is meaningful. Append new kinds, never reorder. */
 UENUM(BlueprintType)
 enum class EFactValue : uint8
 {
 	Number = 0,
 	Bool = 1,
-	Tags = 2
+	Tags = 2,
+	/** A reference to another subject. No ID means "known to be nobody". */
+	Entity = 3,
+	/** The complete list of ways out of a site. Empty means a known dead end. */
+	Routes = 4
+};
+
+/**
+ * How closely a fact is guarded. A higher level takes more discovery effort and
+ * is never impossible to learn. Append new levels, never reorder.
+ */
+UENUM(BlueprintType)
+enum class EInformationControl : uint8
+{
+	Public = 0,
+	Restricted = 1,
+	Confidential = 2,
+	Secret = 3,
+	TopSecret = 4
 };
 
 /** How the original observer learned a fact. Append new methods, never reorder. */
@@ -36,7 +56,7 @@ struct FSubjectRef
 {
 	GENERATED_BODY()
 
-	/** Subject vocabulary, for example Faction. */
+	/** Subject vocabulary. Built-in facts use Faction and Site. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	FName Kind = NAME_None;
 
@@ -63,7 +83,10 @@ struct FFactKey
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	FSubjectRef Subject;
 
-	/** Built-in IDs are Faction.Exists, Faction.Tags and Metric.<ResourceId>. */
+	/**
+	 * Built-in IDs are Site.Exists, Site.Exits, Site.Owner, Site.Presence,
+	 * Faction.Exists, Faction.Tags, Faction.Sighting and Metric.<ResourceId>.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	FName FactId = NAME_None;
 
@@ -76,6 +99,19 @@ struct FFactKey
 	{
 		return HashCombine(GetTypeHash(Key.Subject), GetTypeHash(Key.FactId));
 	}
+};
+
+/** One way out of a site. The site it leaves from is the subject of the report. */
+USTRUCT(BlueprintType)
+struct FKnownRoute
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FName ToSiteId = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0.01", UIMin = "0.01"))
+	float Cost = 1.f;
 };
 
 /** A claimed value. Only the payload selected by Kind is ever read. */
@@ -99,6 +135,15 @@ struct FFactValue
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
 		meta = (EditCondition = "Kind == EFactValue::Tags", EditConditionHides))
 	FGameplayTagContainer Tags;
+
+	/** Leave the ID empty to claim that there is nobody, for example an unowned site. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
+		meta = (EditCondition = "Kind == EFactValue::Entity", EditConditionHides))
+	FSubjectRef Entity;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
+		meta = (EditCondition = "Kind == EFactValue::Routes", EditConditionHides))
+	TArray<FKnownRoute> Routes;
 };
 
 /**
@@ -159,7 +204,7 @@ struct FKnowledgeBook
 	TMap<FFactKey, FKnowledgeReport> Claims;
 };
 
-/** Declares a designer fact, or overrides the half-life of a built-in one. */
+/** Declares a designer fact, or overrides the policy of a built-in one. */
 USTRUCT(BlueprintType)
 struct FFactDefinition
 {
@@ -179,6 +224,61 @@ struct FFactDefinition
 	/** Days until a report counts half as much. 0 means it never ages. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0"))
 	float HalfLifeDays = 0.f;
+
+	/**
+	 * Off keeps the built-in level, or Restricted for a designer fact. A separate
+	 * switch, so that a row written only to change a half-life changes nothing else.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (InlineEditConditionToggle))
+	bool bOverrideInformationControl = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
+		meta = (EditCondition = "bOverrideInformationControl"))
+	EInformationControl InformationControl = EInformationControl::Restricted;
+};
+
+/** What one control level means in this scenario. */
+USTRUCT(BlueprintType)
+struct FControlRule
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	EInformationControl Class = EInformationControl::Public;
+
+	/**
+	 * Discovery effort needed for one reading. Passive observation supplies 1 per
+	 * day, so this is also the number of days it takes just by being there.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "1", UIMin = "1"))
+	int32 RequiredEffort = 1;
+
+	FControlRule() = default;
+	FControlRule(const EInformationControl InClass, const int32 InRequiredEffort)
+		: Class(InClass)
+		, RequiredEffort(InRequiredEffort)
+	{
+	}
+};
+
+/**
+ * How closely one faction guards one fact about itself, when that differs from
+ * the scenario's default.
+ */
+USTRUCT(BlueprintType)
+struct FInformationControlOverride
+{
+	GENERATED_BODY()
+
+	/**
+	 * Metric.<ResourceId> for one of the faction's amounts, or Site.Presence for
+	 * how well its units hide wherever they are.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FName FactId = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	EInformationControl InformationControl = EInformationControl::Restricted;
 };
 
 /** Scenario-wide knowledge configuration. */
@@ -188,11 +288,35 @@ struct FKnowledgeSettings
 	GENERATED_BODY()
 
 	/**
-	 * Extra facts and half-life overrides. Metric facts (half-life 4 days) and
-	 * the identity facts exist without a row here.
+	 * Extra facts and policy overrides. Every built-in fact, including one
+	 * metric per resource (half-life 4 days), exists without a row here.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	TArray<FFactDefinition> Facts;
+
+	/** Exactly one row per level. Effort may not fall as the level rises. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	TArray<FControlRule> ControlRules = {
+		FControlRule(EInformationControl::Public, 1),
+		FControlRule(EInformationControl::Restricted, 2),
+		FControlRule(EInformationControl::Confidential, 3),
+		FControlRule(EInformationControl::Secret, 4),
+		FControlRule(EInformationControl::TopSecret, 5) };
+
+	/**
+	 * Unit stat that says how many connections away a unit can see. Fractions are
+	 * dropped and the best unit at a site counts. None means units see only the
+	 * site they are at.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	TObjectPtr<UStatDefinition> SightStat = nullptr;
+
+	/**
+	 * Highest travel cost at which two factions meet and learn who the other is.
+	 * 0 means only at the same site.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0", UIMin = "0"))
+	float ContactCost = 1.f;
 };
 
 /**
@@ -222,18 +346,76 @@ struct FKnowledgeSeed
 	FName SourceId = NAME_None;
 };
 
-/** Knowledge configuration of the running world, fixed when its scenario starts. */
+/**
+ * What a piece of discovery effort is spent on. Units of two factions at one
+ * site share a fact but hide separately, so the controller is part of the key.
+ */
+USTRUCT()
+struct FDiscoveryEffortKey
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FFactKey Fact;
+
+	/** The faction that decides how guarded the fact is. None when the scenario does. */
+	UPROPERTY()
+	FName ControllerId = NAME_None;
+
+	bool operator==(const FDiscoveryEffortKey& Other) const
+	{
+		return Fact == Other.Fact && ControllerId == Other.ControllerId;
+	}
+
+	friend uint32 GetTypeHash(const FDiscoveryEffortKey& Key)
+	{
+		return HashCombine(GetTypeHash(Key.Fact), GetTypeHash(Key.ControllerId));
+	}
+};
+
+/** Effort spent on a reading that is not finished yet. */
+USTRUCT()
+struct FDiscoveryEffort
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	int32 Effort = 0;
+
+	/** Simulated day the unfinished work began. */
+	UPROPERTY()
+	int32 StartDay = 0;
+};
+
+/** One observer's unfinished discoveries. */
+USTRUCT()
+struct FDiscoveryLedger
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	TMap<FDiscoveryEffortKey, FDiscoveryEffort> Entries;
+};
+
+/** Knowledge configuration and hidden bookkeeping of the running world. */
 USTRUCT(BlueprintType)
 struct FKnowledgeWorldState
 {
 	GENERATED_BODY()
 
-	/** False keeps the original evaluation, which reads every faction directly. */
+	/** False keeps the original evaluation and skips observation completely. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	bool bEnabled = false;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	FKnowledgeSettings Settings;
+
+	/**
+	 * Unfinished discoveries by observer. Kept out of the faction's own book and
+	 * out of Blueprint because an entry for a hidden group would give it away.
+	 */
+	UPROPERTY()
+	TMap<FName, FDiscoveryLedger> EffortByObserver;
 };
 
 /** Why an evaluation rule produced its value for one observer. Rebuilt on demand. */

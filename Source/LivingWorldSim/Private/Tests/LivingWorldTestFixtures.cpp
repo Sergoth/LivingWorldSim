@@ -600,8 +600,13 @@ FString FLivingWorldPlannerTestFixture::FingerprintFaction(
 	for (const TPair<FFactKey, FKnowledgeReport>& Claim : Faction.Knowledge.Claims)
 	{
 		const FKnowledgeReport& Report = Claim.Value;
+		FString Routes;
+		for (const FKnownRoute& Route : Report.Value.Routes)
+		{
+			Routes += FString::Printf(TEXT("%s=%.6f,"), *Route.ToSiteId.ToString(), Route.Cost);
+		}
 		Claims.Add(FString::Printf(
-			TEXT("|K:%s:%s:%s:%d:%.6f:%d:%s:%s:%d:%.6f:%.6f:%d"),
+			TEXT("|K:%s:%s:%s:%d:%.6f:%d:%s:%s:%s:%s:%s:%d:%.6f:%.6f:%d"),
 			*Claim.Key.Subject.Kind.ToString(),
 			*Claim.Key.Subject.Id.ToString(),
 			*Claim.Key.FactId.ToString(),
@@ -609,6 +614,9 @@ FString FLivingWorldPlannerTestFixture::FingerprintFaction(
 			Report.Value.Number,
 			Report.Value.bValue ? 1 : 0,
 			*Report.Value.Tags.ToStringSimple(),
+			*Report.Value.Entity.Kind.ToString(),
+			*Report.Value.Entity.Id.ToString(),
+			*Routes,
 			*Report.OriginId.ToString(),
 			Report.ObservedDay,
 			Report.SourceReliability,

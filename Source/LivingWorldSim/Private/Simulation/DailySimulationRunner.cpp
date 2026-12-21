@@ -49,6 +49,13 @@ void FDailySimulationRunner::RunDay() const
 		}
 	}
 
+	// Before anybody pays upkeep or acts, so what a faction learns today does
+	// not depend on whether its turn comes early or late.
+	if (State.Knowledge.bEnabled && Operations.ObserveWorld)
+	{
+		Operations.ObserveWorld();
+	}
+
 	if (Logging.bPlanningSummary)
 	{
 		UE_LOG(

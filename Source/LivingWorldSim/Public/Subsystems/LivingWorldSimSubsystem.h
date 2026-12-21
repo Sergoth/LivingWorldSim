@@ -484,6 +484,9 @@ private:
 		FFactionInstanceState& Faction
 	);
 
+	/** Today's passive observation for every faction. Used only when knowledge is on. */
+	void ObserveWorldForAllFactions();
+
 	/** The evaluation used when knowledge is on: reads only the faction's own reports. */
 	void EvaluateBeliefsForFaction(FFactionInstanceState& Faction) const;
 
