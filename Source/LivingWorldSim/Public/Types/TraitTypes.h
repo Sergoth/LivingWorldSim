@@ -100,6 +100,14 @@ struct FPersonalTrait
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
 	float Strength = 1.f;
+
+	/** The first simulated day it counts on. 0 if it was given before traits had days. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	int32 FirstDay = 0;
+
+	/** The last one, set when it is given and gone the morning after. 0 is no end. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	int32 LastDay = 0;
 };
 
 /**
@@ -144,6 +152,10 @@ struct FTraitAttachment
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
 	FName PackageId = NAME_None;
+
+	/** The last simulated day of the membership. 0 is no end. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	int32 LastDay = 0;
 };
 
 /** What a formula last returned for an actor. Decisions read this and never the formula. */

@@ -69,6 +69,10 @@ struct FScenarioTraitStart
 	/** Multiplies the trait's amounts. Must be above 0. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait", meta = (ClampMin = "0"))
 	float Strength = 1.f;
+
+	/** For how many simulated days. 0 is as long as the trait itself says. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait", meta = (ClampMin = "0", Units = "Days"))
+	int32 Days = 0;
 };
 
 /** A trait package somebody starts with. */
@@ -86,6 +90,10 @@ struct FScenarioTraitPackageStart
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Package")
 	FTraitActor Issuer;
+
+	/** For how many simulated days it receives the package. 0 is without end. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Package", meta = (ClampMin = "0", Units = "Days"))
+	int32 Days = 0;
 };
 
 /** An organization, a person or anything else that has traits or hands them out. */

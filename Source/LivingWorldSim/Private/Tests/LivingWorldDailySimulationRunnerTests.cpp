@@ -25,6 +25,8 @@ bool FLivingWorldDailySimulationOrderTest::RunTest(
 		[&Record]() { Record(TEXT("RegenerateSites")); };
 	Operations.SyncDerivedStats =
 		[&Record](FFactionInstanceState&) { Record(TEXT("Sync")); };
+	Operations.AdvanceTraits =
+		[&Record]() { Record(TEXT("AdvanceTraits")); };
 	Operations.RefreshBaseValues =
 		[&Record]() { Record(TEXT("BaseValues")); };
 	Operations.ObserveWorld =
@@ -64,6 +66,7 @@ bool FLivingWorldDailySimulationOrderTest::RunTest(
 	const TArray<FString> Expected = {
 		TEXT("RegenerateSites"),
 		TEXT("Sync"),
+		TEXT("AdvanceTraits"),
 		TEXT("BaseValues"),
 		TEXT("Observe"),
 		TEXT("Sync"),

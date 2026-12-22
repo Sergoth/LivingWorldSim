@@ -14,6 +14,9 @@ struct LIVINGWORLDSIM_API FTraitContext
 
 	/** Actors that exist outside the trait state. */
 	TArray<FTraitActor> ExternalActors;
+
+	/** The first simulated day on which something given now counts. */
+	int32 Day = 1;
 };
 
 /**
@@ -45,7 +48,13 @@ public:
 		FString& OutError
 	);
 
-	/** Gives the actor a trait, or changes its strength if that source already gave it. */
+	/**
+	 * A new day, Context.Day, begins: what ended on an earlier one is removed. The real morning
+	 * and every forecast go through here, so that they can never disagree.
+	 */
+	static void AdvanceDay(FTraitWorldState& State, const FTraitContext& Context);
+
+	/** Gives the actor a trait afresh, in place of what that source gave before. */
 	static bool SetPersonalTrait(
 		FTraitWorldState& State,
 		const FTraitContext& Context,
@@ -53,6 +62,18 @@ public:
 		FName TraitId,
 		FName SourceId,
 		float Strength,
+		FString& OutError
+	);
+
+	/** The same for a number of days. 0 is as long as the trait itself says. */
+	static bool GrantTrait(
+		FTraitWorldState& State,
+		const FTraitContext& Context,
+		const FTraitActor& Actor,
+		FName TraitId,
+		FName SourceId,
+		float Strength,
+		int32 Days,
 		FString& OutError
 	);
 
@@ -81,13 +102,24 @@ public:
 	/** The contents of a package asset, by ID. */
 	static TArray<FTraitGrant> MakeGrants(const UTraitPackageDefinition& Package);
 
-	/** Lets the actor receive a live package. Doing it twice changes nothing. */
+	/** Lets the actor receive a live package without end. Doing it twice changes nothing. */
 	static bool AttachPackage(
 		FTraitWorldState& State,
 		const FTraitContext& Context,
 		const FTraitActor& Actor,
 		const FTraitActor& Issuer,
 		FName PackageId,
+		FString& OutError
+	);
+
+	/** The same for a number of days, counted from now on even if it is a member already. 0 is no end. */
+	static bool AttachPackageForDays(
+		FTraitWorldState& State,
+		const FTraitContext& Context,
+		const FTraitActor& Actor,
+		const FTraitActor& Issuer,
+		FName PackageId,
+		int32 Days,
 		FString& OutError
 	);
 

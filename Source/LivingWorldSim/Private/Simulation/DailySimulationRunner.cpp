@@ -49,6 +49,12 @@ void FDailySimulationRunner::RunDay() const
 		}
 	}
 
+	// All traits change before anybody observes or acts, and formulas see today's.
+	if (Operations.AdvanceTraits)
+	{
+		Operations.AdvanceTraits();
+	}
+
 	if (Operations.RefreshBaseValues)
 	{
 		Operations.RefreshBaseValues();

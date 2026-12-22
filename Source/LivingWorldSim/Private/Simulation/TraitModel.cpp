@@ -33,6 +33,22 @@ namespace LivingWorldTraits
 		return true;
 	}
 
+	static bool CheckDays(const int32 Days, FString& OutError)
+	{
+		return Days >= 0 || Refuse(OutError, FString::Printf(TEXT("%d days is not possible. Use 0 for no end."), Days));
+	}
+
+	/** The last of so many days that begin with First. 0 days is no end. */
+	static int32 GetLastDay(const int32 First, const int32 Days)
+	{
+		return Days == 0 ? 0 : static_cast<int32>(FMath::Min<int64>(static_cast<int64>(First) + Days - 1, MAX_int32));
+	}
+
+	static bool HasEnded(const int32 LastDay, const int32 Today)
+	{
+		return LastDay != 0 && LastDay < Today;
+	}
+
 	static bool CheckGrants(const FTraitContext& Context, TConstArrayView<FTraitGrant> Grants, FString& OutError)
 	{
 		TSet<FName> Seen;
@@ -223,6 +239,16 @@ bool FTraitModel::RemoveActor(
 	return true;
 }
 
+void FTraitModel::AdvanceDay(FTraitWorldState& State, const FTraitContext& Context)
+{
+	using namespace LivingWorldTraits;
+
+	State.PersonalTraits.RemoveAll(
+		[&Context](const FPersonalTrait& Entry) { return HasEnded(Entry.LastDay, Context.Day); });
+	State.Attachments.RemoveAll(
+		[&Context](const FTraitAttachment& Entry) { return HasEnded(Entry.LastDay, Context.Day); });
+}
+
 bool FTraitModel::SetPersonalTrait(
 	FTraitWorldState& State,
 	const FTraitContext& Context,
@@ -233,10 +259,25 @@ bool FTraitModel::SetPersonalTrait(
 	FString& OutError
 )
 {
+	return GrantTrait(State, Context, Actor, TraitId, SourceId, Strength, 0, OutError);
+}
+
+bool FTraitModel::GrantTrait(
+	FTraitWorldState& State,
+	const FTraitContext& Context,
+	const FTraitActor& Actor,
+	const FName TraitId,
+	const FName SourceId,
+	const float Strength,
+	const int32 Days,
+	FString& OutError
+)
+{
 	using namespace LivingWorldTraits;
 	OutError.Reset();
 
-	if (!CheckActor(State, Context, Actor, OutError) || !CheckGrant(Context, TraitId, Strength, OutError))
+	if (!CheckActor(State, Context, Actor, OutError) || !CheckGrant(Context, TraitId, Strength, OutError) ||
+		!CheckDays(Days, OutError))
 	{
 		return false;
 	}
@@ -253,6 +294,8 @@ bool FTraitModel::SetPersonalTrait(
 	}
 
 	Entry->Strength = Strength;
+	Entry->FirstDay = Context.Day;
+	Entry->LastDay = GetLastDay(Context.Day, Days > 0 ? Days : FindTrait(Context.Traits, TraitId)->DurationDays);
 	return true;
 }
 
@@ -345,10 +388,24 @@ bool FTraitModel::AttachPackage(
 	FString& OutError
 )
 {
+	return AttachPackageForDays(State, Context, Actor, Issuer, PackageId, 0, OutError);
+}
+
+bool FTraitModel::AttachPackageForDays(
+	FTraitWorldState& State,
+	const FTraitContext& Context,
+	const FTraitActor& Actor,
+	const FTraitActor& Issuer,
+	const FName PackageId,
+	const int32 Days,
+	FString& OutError
+)
+{
 	using namespace LivingWorldTraits;
 	OutError.Reset();
 
-	if (!CheckActor(State, Context, Actor, OutError) || !CheckIssuer(State, Context, Issuer, OutError))
+	if (!CheckActor(State, Context, Actor, OutError) || !CheckIssuer(State, Context, Issuer, OutError) ||
+		!CheckDays(Days, OutError))
 	{
 		return false;
 	}
@@ -357,14 +414,16 @@ bool FTraitModel::AttachPackage(
 		return Refuse(OutError, FString::Printf(TEXT("There is no %s. Publish it first."), *DescribePackage(Issuer, PackageId)));
 	}
 
-	if (!State.Attachments.ContainsByPredicate(
-		[&](const FTraitAttachment& Entry) { return IsSame(Entry, Actor, Issuer, PackageId); }))
+	FTraitAttachment* Attachment = State.Attachments.FindByPredicate(
+		[&](const FTraitAttachment& Entry) { return IsSame(Entry, Actor, Issuer, PackageId); });
+	if (!Attachment)
 	{
-		FTraitAttachment& Attachment = State.Attachments.AddDefaulted_GetRef();
-		Attachment.Actor = Actor;
-		Attachment.Issuer = Issuer;
-		Attachment.PackageId = PackageId;
+		Attachment = &State.Attachments.AddDefaulted_GetRef();
+		Attachment->Actor = Actor;
+		Attachment->Issuer = Issuer;
+		Attachment->PackageId = PackageId;
 	}
+	Attachment->LastDay = GetLastDay(Context.Day, Days);
 	return true;
 }
 
@@ -415,6 +474,11 @@ bool FTraitModel::Validate(
 		{
 			return false;
 		}
+		if (Entry.FirstDay < 0 || Entry.LastDay < 0 || (Entry.LastDay != 0 && Entry.LastDay < Entry.FirstDay))
+		{
+			return Refuse(OutError, FString::Printf(TEXT("Trait '%s' of %s cannot last from day %d to day %d."),
+				*Entry.TraitId.ToString(), *Entry.Actor.ToString(), Entry.FirstDay, Entry.LastDay));
+		}
 		if (State.PersonalTraits.IndexOfByPredicate([&Entry](const FPersonalTrait& Other)
 			{
 				return IsSame(Other, Entry.Actor, Entry.TraitId, Entry.SourceId);
@@ -460,6 +524,11 @@ bool FTraitModel::Validate(
 		{
 			return Refuse(OutError, FString::Printf(TEXT("%s receives %s, which does not exist."),
 				*Entry.Actor.ToString(), *DescribePackage(Entry.Issuer, Entry.PackageId)));
+		}
+		if (Entry.LastDay < 0)
+		{
+			return Refuse(OutError, FString::Printf(TEXT("%s cannot receive %s until day %d."),
+				*Entry.Actor.ToString(), *DescribePackage(Entry.Issuer, Entry.PackageId), Entry.LastDay));
 		}
 		if (State.Attachments.IndexOfByPredicate([&Entry](const FTraitAttachment& Other)
 			{

@@ -536,6 +536,12 @@ namespace LivingWorldDefinitionRegistry
 
 		for (const UTraitDefinition* Trait : Registry.GetTraitDefinitions())
 		{
+			if (Trait->DurationDays < 0)
+			{
+				Invalid(Trait, Trait->TraitId, ECategory::Trait, TEXT("DurationDays"), INDEX_NONE,
+					TEXT("must be at least 0, which is without end"));
+			}
+
 			for (int32 Index = 0; Index < Trait->Effects.Num(); ++Index)
 			{
 				const FTraitEffect& Effect = Trait->Effects[Index];

@@ -20,7 +20,10 @@ public:
 
 	static FTraitActor MakeFaction(FName FactionId);
 
-	/** The factions of State are the actors that exist without being added. */
+	/**
+	 * The factions of State are the actors that exist without being added. What is given now
+	 * counts from the next simulated day on.
+	 */
 	static FTraitContext MakeContext(
 		const FLivingWorldSimulationState& State,
 		TConstArrayView<TObjectPtr<UTraitDefinition>> Traits
@@ -42,6 +45,9 @@ public:
 		FLivingWorldSimulationState& State,
 		FString& OutError
 	);
+
+	/** The morning of the day State has just reached: what has ended is gone. */
+	static void BeginDay(FLivingWorldSimulationState& State, TConstArrayView<TObjectPtr<UTraitDefinition>> Traits);
 
 	/** Whether State.Traits fits its factions and the active content. */
 	static bool Validate(

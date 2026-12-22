@@ -57,6 +57,15 @@ bool ULivingWorldSimSubsystem::SetPersonalTrait(
 		TEXT("SetPersonalTrait"), OutError);
 }
 
+bool ULivingWorldSimSubsystem::GrantTrait(
+	const FTraitActor& Actor, const FName TraitId, const FName SourceId, const float Strength, const int32 Days, FString& OutError)
+{
+	return LivingWorldTraitFacade::Report(
+		CanChangeTraits(OutError) && FTraitModel::GrantTrait(SimulationState.Traits,
+			FActorTraits::MakeContext(SimulationState, TraitDefinitions), Actor, TraitId, SourceId, Strength, Days, OutError),
+		TEXT("GrantTrait"), OutError);
+}
+
 bool ULivingWorldSimSubsystem::RemovePersonalTrait(
 	const FTraitActor& Actor, const FName TraitId, const FName SourceId, FString& OutError)
 {
@@ -98,6 +107,15 @@ bool ULivingWorldSimSubsystem::AttachTraitPackage(
 		CanChangeTraits(OutError) && FTraitModel::AttachPackage(SimulationState.Traits,
 			FActorTraits::MakeContext(SimulationState, TraitDefinitions), Actor, Issuer, PackageId, OutError),
 		TEXT("AttachTraitPackage"), OutError);
+}
+
+bool ULivingWorldSimSubsystem::AttachTraitPackageForDays(
+	const FTraitActor& Actor, const FTraitActor& Issuer, const FName PackageId, const int32 Days, FString& OutError)
+{
+	return LivingWorldTraitFacade::Report(
+		CanChangeTraits(OutError) && FTraitModel::AttachPackageForDays(SimulationState.Traits,
+			FActorTraits::MakeContext(SimulationState, TraitDefinitions), Actor, Issuer, PackageId, Days, OutError),
+		TEXT("AttachTraitPackageForDays"), OutError);
 }
 
 bool ULivingWorldSimSubsystem::DetachTraitPackage(

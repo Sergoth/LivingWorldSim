@@ -365,11 +365,20 @@ public:
 	// count from the next decision on. A refused one changes nothing, and OutError says why.
 
 	/**
-	 * Gives an actor a trait of its own, or changes its strength if SourceId already gave it.
-	 * SourceId is any name for where it comes from. Traits from different sources add up.
+	 * Gives an actor a trait of its own, or gives it afresh if SourceId already gave it. It lasts
+	 * as long as the trait's asset says. SourceId is any name for where it comes from. Traits
+	 * from different sources add up.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
 	bool SetPersonalTrait(const FTraitActor& Actor, FName TraitId, FName SourceId, float Strength, FString& OutError);
+
+	/**
+	 * The same for a number of simulated days, starting with the next one. It is gone on the
+	 * morning after the last. 0 is as long as the trait's asset says.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	bool GrantTrait(
+		const FTraitActor& Actor, FName TraitId, FName SourceId, float Strength, int32 Days, FString& OutError);
 
 	/** Takes back what one source gave. */
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
@@ -390,9 +399,17 @@ public:
 	bool PublishTraitPackageContents(
 		const FTraitActor& Issuer, FName PackageId, const TArray<FTraitGrant>& Traits, FString& OutError);
 
-	/** Lets an actor receive a published package, always as it is at the time. */
+	/** Lets an actor receive a published package, always as it is at the time and without end. */
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
 	bool AttachTraitPackage(const FTraitActor& Actor, const FTraitActor& Issuer, FName PackageId, FString& OutError);
+
+	/**
+	 * The same for a number of simulated days, starting with the next one, also for somebody who
+	 * receives it already. 0 is without end.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	bool AttachTraitPackageForDays(
+		const FTraitActor& Actor, const FTraitActor& Issuer, FName PackageId, int32 Days, FString& OutError);
 
 	/** Ends that for this one actor. */
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")

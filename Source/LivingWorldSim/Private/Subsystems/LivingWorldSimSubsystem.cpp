@@ -1,5 +1,6 @@
 ﻿#include "Subsystems/LivingWorldSimSubsystem.h"
 
+#include "Simulation/ActorTraits.h"
 #include "Simulation/DailySimulationRunner.h"
 
 const FLivingWorldSimulationState&
@@ -516,6 +517,8 @@ void ULivingWorldSimSubsystem::RunDailySimulationTick()
 		{
 			SyncDerivedStatsToFactionResources(Faction);
 		};
+	Operations.AdvanceTraits =
+		[this]() { FActorTraits::BeginDay(SimulationState, TraitDefinitions); };
 	Operations.RefreshBaseValues =
 		[this]() { RunBaseFormulas(FTraitActor()); };
 	Operations.ObserveWorld =

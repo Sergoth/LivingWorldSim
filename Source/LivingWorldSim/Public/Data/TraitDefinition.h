@@ -60,6 +60,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait|Identity", meta = (MultiLine = true))
 	FText Description;
 
+	/**
+	 * For how many simulated days an actor has it, unless whoever gives it says otherwise. 0 is
+	 * without end. Decided when it is given: changing this later concerns new ones only. While it
+	 * comes from a package, it lasts as long as the membership instead.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait|Time", meta = (ClampMin = "0", Units = "Days"))
+	int32 DurationDays = 0;
+
 	/** May be empty: other traits can still test for this one. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait|Effects")
 	TArray<FTraitEffect> Effects;

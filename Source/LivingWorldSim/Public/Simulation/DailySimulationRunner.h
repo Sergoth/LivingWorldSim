@@ -18,6 +18,7 @@ struct LIVINGWORLDSIM_API FDailySimulationOperations
 	TFunction<void(FFactionInstanceState&)> SyncDerivedStats;
 
 	/** Everybody's base values, once a day before anyone observes or acts. Optional. */
+	TFunction<void()> AdvanceTraits;
 	TFunction<void()> RefreshBaseValues;
 
 	/** All factions observe at once. Called only when knowledge is enabled. */

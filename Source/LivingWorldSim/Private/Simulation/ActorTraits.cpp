@@ -46,8 +46,8 @@ namespace LivingWorldActorTraits
 			}
 			Seen.Add(Start.Trait);
 
-			if (!FTraitModel::SetPersonalTrait(
-				State, Context, Actor, Start.Trait->TraitId, ScenarioSource, Start.Strength, OutError))
+			if (!FTraitModel::GrantTrait(
+				State, Context, Actor, Start.Trait->TraitId, ScenarioSource, Start.Strength, Start.Days, OutError))
 			{
 				return false;
 			}
@@ -71,7 +71,7 @@ namespace LivingWorldActorTraits
 			// there is still one package at revision 1.
 			if (!FTraitModel::PublishPackage(State, Context, Start.Issuer, PackageId, PackageId,
 					FTraitModel::MakeGrants(*Start.Package), OutError) ||
-				!FTraitModel::AttachPackage(State, Context, Actor, Start.Issuer, PackageId, OutError))
+				!FTraitModel::AttachPackageForDays(State, Context, Actor, Start.Issuer, PackageId, Start.Days, OutError))
 			{
 				return false;
 			}
@@ -120,6 +120,7 @@ FTraitContext FActorTraits::MakeContext(
 {
 	FTraitContext Context;
 	Context.Traits = Traits;
+	Context.Day = State.SimulatedDayCount + 1;
 	Context.ExternalActors.Reserve(State.Factions.Num());
 	for (const FFactionInstanceState& Faction : State.Factions)
 	{
@@ -191,6 +192,13 @@ bool FActorTraits::StageStart(
 		}
 	}
 	return true;
+}
+
+void FActorTraits::BeginDay(FLivingWorldSimulationState& State, TConstArrayView<TObjectPtr<UTraitDefinition>> Traits)
+{
+	FTraitContext Context = MakeContext(State, Traits);
+	Context.Day = State.SimulatedDayCount;
+	FTraitModel::AdvanceDay(State.Traits, Context);
 }
 
 bool FActorTraits::Validate(
