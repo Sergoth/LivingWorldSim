@@ -51,14 +51,17 @@ struct LIVINGWORLDSIM_API FBelievedArea
 	TArray<FName> Route;
 };
 
-/** Somebody the faction could measure one amount of. */
+/** Somebody the faction could find out one thing about: an amount, or who it is. */
 struct LIVINGWORLDSIM_API FReadingTarget
 {
-	/** None for units that were seen at SiteId without learning whose they are. */
+	/**
+	 * By the faction's own name for the group, a stand-in if it does not know who it is.
+	 * None for units it only knows to be at SiteId, because that was all it was told.
+	 */
 	FName SubjectId = NAME_None;
 	FName SiteId = NAME_None;
 
-	/** The amount. */
+	/** The amount, or Faction.Identity. */
 	FName FactId = NAME_None;
 
 	/**
@@ -68,7 +71,10 @@ struct LIVINGWORLDSIM_API FReadingTarget
 	 */
 	TArray<FBelievedArea> Areas;
 
-	/** The independent report held, if any. An announcement is none. */
+	/**
+	 * The independent report held, if any. An announcement is none. For who a group is, it
+	 * means that the name is known.
+	 */
 	bool bHasReading = false;
 	double Trust = 0.0;
 	int32 AgeDays = 0;
@@ -124,7 +130,7 @@ struct LIVINGWORLDSIM_API FExplorationNeed
 };
 
 /**
- * Everything a faction may use to plan surveys and investigations, worked out once per
+ * Everything a faction may use to plan surveys, investigations and contacts, worked out once per
  * decision from its own book and its own state. Planning shares it unchanged between
  * all imagined futures: they add completed work on top
  * (FFactionPlanningState::KnowledgeProgress), never sites, ways, owners or amounts.
@@ -143,7 +149,7 @@ struct LIVINGWORLDSIM_API FExplorationView
 	/** Sum of GetCredit(0) over Sites. */
 	double KnownCredit = 0.0;
 
-	/** Whom it could investigate, by subject, then site, then amount. */
+	/** Whom it could investigate or contact, by subject, then site, then what to find out. */
 	TArray<FReadingTarget> Targets;
 
 	/** Sites the faction holds or has units at. */
@@ -158,7 +164,7 @@ struct LIVINGWORLDSIM_API FExplorationView
 	TArray<FName> MakeRoute(int32 SiteIndex) const;
 };
 
-/** How one survey or investigation ended. For logs: factions learn only from the reports. */
+/** How one survey, investigation or contact ended. For logs: factions learn only from the reports. */
 struct LIVINGWORLDSIM_API FSurveyOutcome
 {
 	enum class EResult : uint8
@@ -170,8 +176,10 @@ struct LIVINGWORLDSIM_API FSurveyOutcome
 		RouteBroken,
 		/** The real way costs more than the method allows. */
 		TooFar,
-		/** An investigation got there, but did not find the faction it was looking for. */
-		SubjectNotFound
+		/** It got there, but did not find the group it was looking for. */
+		SubjectNotFound,
+		/** A contact found the group, but not yet who it is. The next visit continues from here. */
+		NotIdentifiedYet
 	};
 
 	FPendingObservation Survey;
@@ -191,17 +199,22 @@ struct LIVINGWORLDSIM_API FSurveyOutcome
 class LIVINGWORLDSIM_API FKnowledgeExploration
 {
 public:
-	/** Any action that finds something out: a survey or an investigation. */
+	/** Any action that finds something out: a survey, an investigation or a contact. */
 	static bool IsKnowledgeAction(const UActionDefinition* Action);
-	static bool IsInvestigation(const UActionDefinition* Action);
+
+	/** An investigation or a contact. Both go to a group, a survey goes to a site. */
+	static bool SeeksSomebody(const UActionDefinition* Action);
+
+	/** What its jobs find out about a group. None for a survey. */
+	static FName GetSoughtFact(const FKnowledgeEffect& Effect);
 	static bool IsKnowledgeNeed(const UNeedDefinition* Need);
 
 	/** The factor curiosity puts on the need's score scale. 1 for ordinary needs. */
 	static float GetScoreScaleMultiplier(const UNeedDefinition* Need, float Curiosity);
 
 	/**
-	 * What a report about a way out, an owner, a kind of faction or an amount is expected
-	 * to take. Only from what the faction can know: how guarded the fact is by default,
+	 * What a report about a way out, an owner, a kind of faction, an amount or a name is
+	 * expected to take. Only from what the faction can know: how guarded the fact is by default,
 	 * or how guarded its last report was. Never ask it about units, the ledger also holds
 	 * work on hidden ones.
 	 */
@@ -220,12 +233,11 @@ public:
 
 	/**
 	 * Follows the ways out in the faction's book from its presences. UsableActions
-	 * are the surveys and investigations it has the means for. With no survey, and
-	 * none under way, there is nothing it could do about its map, so the view has no
-	 * sites. The same goes for investigations and targets.
+	 * are the knowledge actions it has the means for. With no survey, and none under
+	 * way, there is nothing it could do about its map, so the view has no sites. The
+	 * same goes for investigations, contacts and targets.
 	 *
-	 * Of Effort only work on ways out, owners and the amounts of known factions is
-	 * used. Work on hidden units is in the same ledger and must never influence a
+	 * Of Effort only work on ways out, owners and on groups in the book is used. Work on hidden units is in the same ledger and must never influence a
 	 * decision.
 	 */
 	static FExplorationView BuildView(
@@ -261,10 +273,10 @@ public:
 	);
 
 	/**
-	 * What one more survey or investigation should look at.
+	 * What one more survey, investigation or contact should look at.
 	 *
 	 * A survey: the site that would become known furthest, then the nearest, then the
-	 * first by ID. An investigation: the subject whose reading would relieve the needs
+	 * first by ID. An investigation or a contact: the subject whose result would relieve the needs
 	 * most on the day it arrives, then the nearest, then the first by ID. Work that is
 	 * under way already is left out. False when nothing would improve any need.
 	 */
@@ -302,7 +314,7 @@ public:
 	/** True within the limit, whatever the rounding. A limit of 0 allows any distance. */
 	static bool IsWithinRouteLimit(double Cost, float MaxRouteCost);
 
-	/** Checks surveys, investigations, knowledge needs and curiosity of a scenario with knowledge on. */
+	/** Checks knowledge actions, knowledge needs and curiosity of a scenario with knowledge on. */
 	static bool ValidateSetup(
 		const UScenarioDefinition& Scenario,
 		const FScenarioStagingDefinitions& Definitions,

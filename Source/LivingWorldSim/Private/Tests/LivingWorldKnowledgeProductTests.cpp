@@ -121,6 +121,7 @@ bool FLivingWorldKnowledgeNetworkTest::RunTest(const FString& Parameters)
 	for (const bool bBroken : { false, true })
 	{
 		FWorld World({ TEXT("West"), TEXT("Middle"), TEXT("East"), TEXT("Beyond") });
+		World.bAcquainted = true;
 		World.Scenario->Knowledge.ContactCost = 1.f;
 		World.Connect(TEXT("West"), TEXT("Middle"));
 		// Every site needs a connection. A broken way is one too long to meet over.
@@ -181,6 +182,7 @@ bool FLivingWorldKnowledgeSizeTest::RunTest(const FString& Parameters)
 		SiteIds.Add(Numbered(TEXT("Site"), Index));
 	}
 	FWorld World(SiteIds);
+	World.bAcquainted = true;
 	World.SetScoutSight(static_cast<float>(SiteCount));
 	TArray<FName> Metrics = { StrengthFact };
 	TArray<TStrongObjectPtr<UResourceDefinition>> More;
@@ -320,6 +322,14 @@ bool FLivingWorldKnowledgeCrowdTest::RunTest(const FString& Parameters)
 				Announce.FactId = StrengthFact;
 				Announce.Mode = EDisclosure::Broadcast;
 				Start.Disclosure = { Announce };
+
+				// Only factions that know each other talk.
+				TArray<FName> Friends = { Numbered(TEXT("Faction"), (Index + 1) % Count), Numbered(TEXT("Faction"), (Index + Count - 1) % Count) };
+				for (int32 Other = 0; bDense && Other < Count; ++Other)
+				{
+					Friends.AddUnique(Numbered(TEXT("Faction"), Other));
+				}
+				FWorld::Introduce(Start, Friends);
 			}
 			if (!TestTrue(TEXT("The crowd stages"), World.Start()))
 			{

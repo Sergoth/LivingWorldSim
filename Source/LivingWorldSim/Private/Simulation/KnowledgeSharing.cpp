@@ -1,5 +1,6 @@
 #include "Simulation/KnowledgeSharing.h"
 
+#include "Simulation/KnowledgeIdentity.h"
 #include "Simulation/KnowledgeModel.h"
 
 namespace LivingWorldSharing
@@ -19,10 +20,20 @@ namespace LivingWorldSharing
 	/** One report a faction holds, or announces today. */
 	struct FHeldReport
 	{
+		/** With the real factions in it, so that books can be compared. */
 		const FKnowledgeReport* Report = nullptr;
+
+		/** The fact as it stands in the faction's own book. */
+		const FFactKey* OwnKey = nullptr;
 
 		/** Position of the fact in the fixed order of facts. */
 		int32 FactIndex = INDEX_NONE;
+
+		/**
+		 * Position among everything this faction holds. Follows its own names for things, or
+		 * the choice between equally useful reports would depend on who somebody really is.
+		 */
+		int32 Order = INDEX_NONE;
 
 		bool bAnnounced = false;
 	};
@@ -34,6 +45,7 @@ namespace LivingWorldSharing
 		float PathReliability = 0.f;
 		float Confidence = 0.f;
 		int32 FactIndex = INDEX_NONE;
+		int32 Order = INDEX_NONE;
 		bool bAnnounced = false;
 
 		/** Set when only these factions may be told. */
@@ -41,6 +53,13 @@ namespace LivingWorldSharing
 
 		/** The faction that needs no report about this, because it is about itself. */
 		FName AboutFactionId = NAME_None;
+
+		/** Factions the report is about, and those of them the sender cannot or may not name. */
+		TArray<FName, TInlineAllocator<2>> Groups;
+		TArray<FName, TInlineAllocator<2>> Unnamed;
+
+		/** Set when the source of the report may not be named to somebody who does not know it. */
+		bool bSecretSource = false;
 	};
 
 	struct FRankedOffer
@@ -58,16 +77,20 @@ namespace LivingWorldSharing
 		bool bFull = false;
 		float Confidence = 2.f;
 		int32 ObservedDay = MAX_int32;
-		int32 FactIndex = INDEX_NONE;
 
-		bool IsBeatenBy(const float OtherConfidence, const int32 OtherDay, const int32 OtherFact) const
+		/** In the recipient's own words, like the order in which it forgets. */
+		FFactKey Key;
+
+		bool IsBeatenBy(const float OtherConfidence, const int32 OtherDay, const FFactKey& OtherKey) const
 		{
 			if (OtherConfidence != Confidence)
 			{
 				return OtherConfidence > Confidence;
 			}
 
-			return OtherDay != ObservedDay ? OtherDay > ObservedDay : OtherFact < FactIndex;
+			return OtherDay != ObservedDay
+				? OtherDay > ObservedDay
+				: FKnowledgeModel::DescribeKey(OtherKey) < FKnowledgeModel::DescribeKey(Key);
 		}
 	};
 
@@ -89,9 +112,9 @@ namespace LivingWorldSharing
 			return Left.Offer->Confidence > Right.Offer->Confidence;
 		}
 
-		if (Left.Offer->FactIndex != Right.Offer->FactIndex)
+		if (Left.Offer->Order != Right.Offer->Order)
 		{
-			return Left.Offer->FactIndex < Right.Offer->FactIndex;
+			return Left.Offer->Order < Right.Offer->Order;
 		}
 
 		return !Left.Offer->bAnnounced && Right.Offer->bAnnounced;
@@ -155,11 +178,15 @@ namespace LivingWorldSharing
 	public:
 		FExchange(
 			TConstArrayView<FFactionInstanceState> InFactions,
+			TConstArrayView<TSet<FName>> InKnownFactions,
+			const TMap<FName, FUnknownGroups>& InUnknownGroups,
 			TConstArrayView<TSet<FName>> InOccupiedSites,
 			const FKnowledgeSettings& InSettings,
 			const int32 InDay
 		)
 			: Factions(InFactions)
+			, KnownFactions(InKnownFactions)
+			, UnknownGroups(InUnknownGroups)
 			, OccupiedSites(InOccupiedSites)
 			, Settings(InSettings)
 			, Day(InDay)
@@ -167,12 +194,21 @@ namespace LivingWorldSharing
 			for (const FFactionInstanceState& Faction : Factions)
 			{
 				Statements.Add(MakeStatements(Faction, Settings, Day));
+				IndexById.Add(Faction.FactionId, IndexById.Num());
+				FactionIds.Add(Faction.FactionId);
+			}
+
+			check(KnownFactions.Num() == Factions.Num());
+
+			for (const FFactionInstanceState& Faction : Factions)
+			{
+				HeldByFaction.Add(ReadBook(Faction));
 			}
 
 			IndexFacts();
 		}
 
-		TArray<TArray<FKnowledgeReport>> Run(TConstArrayView<FKnowledgeContact> Contacts)
+		TArray<FKnowledgeInbox> Run(TConstArrayView<FKnowledgeContact> Contacts)
 		{
 			TArray<TArray<int32>> SendersByRecipient;
 			SendersByRecipient.SetNum(Factions.Num());
@@ -201,7 +237,7 @@ namespace LivingWorldSharing
 				}
 			}
 
-			TArray<TArray<FKnowledgeReport>> Inboxes;
+			TArray<FKnowledgeInbox> Inboxes;
 			Inboxes.SetNum(Factions.Num());
 
 			for (int32 Recipient = 0; Recipient < Factions.Num(); ++Recipient)
@@ -223,6 +259,64 @@ namespace LivingWorldSharing
 		}
 
 	private:
+		/**
+		 * Everything in a book, with real factions for the faction's own words. Two books can
+		 * only be compared that way, and nothing of it reaches anybody: what is delivered is
+		 * translated for its reader before it is merged.
+		 */
+		TArray<FHeldReport> ReadBook(const FFactionInstanceState& Faction)
+		{
+			TMap<FName, FName> FactionByStandIn;
+
+			if (const FUnknownGroups* Groups = UnknownGroups.Find(Faction.FactionId))
+			{
+				for (const TPair<FName, FName>& Group : Groups->StandInByFaction)
+				{
+					FactionByStandIn.Add(Group.Value, Group.Key);
+				}
+			}
+
+			TArray<FHeldReport> Entries;
+			Entries.Reserve(Faction.Knowledge.Claims.Num() + Faction.Knowledge.Announcements.Num());
+
+			for (const TMap<FFactKey, FKnowledgeReport>* Collection :
+				{ &Faction.Knowledge.Claims, &Faction.Knowledge.Announcements })
+			{
+				for (const TPair<FFactKey, FKnowledgeReport>& Claim : *Collection)
+				{
+					FHeldReport& Entry = Entries.AddDefaulted_GetRef();
+					Entry.Report = &Claim.Value;
+					Entry.OwnKey = &Claim.Key;
+					Entry.bAnnounced = Collection == &Faction.Knowledge.Announcements;
+
+					if (FactionByStandIn.IsEmpty())
+					{
+						continue;
+					}
+
+					bool bUnknown = false;
+					FKnowledgeIdentity::ForEachGroup(Claim.Value, [&](const FName Id)
+					{
+						bUnknown |= FactionByStandIn.Contains(Id);
+					});
+
+					if (bUnknown)
+					{
+						FKnowledgeReport* Translated = new FKnowledgeReport(Claim.Value);
+						TranslatedReports.Add(Translated);
+						FKnowledgeIdentity::ForEachGroup(*Translated, [&](FName& Id)
+						{
+							const FName* Real = FactionByStandIn.Find(Id);
+							Id = Real ? *Real : Id;
+						});
+						Entry.Report = Translated;
+					}
+				}
+			}
+
+			return Entries;
+		}
+
 		/** Lists every fact anybody could mention today, in a fixed order. */
 		void IndexFacts()
 		{
@@ -230,14 +324,9 @@ namespace LivingWorldSharing
 
 			for (int32 Index = 0; Index < Factions.Num(); ++Index)
 			{
-				for (const TPair<FFactKey, FKnowledgeReport>& Claim : Factions[Index].Knowledge.Claims)
+				for (const FHeldReport& Entry : HeldByFaction[Index])
 				{
-					Keys.Add(Claim.Key);
-				}
-
-				for (const TPair<FFactKey, FKnowledgeReport>& Claim : Factions[Index].Knowledge.Announcements)
-				{
-					Keys.Add(Claim.Key);
+					Keys.Add(Entry.Report->Key);
 				}
 
 				for (const FKnowledgeReport& Statement : Statements[Index])
@@ -274,6 +363,87 @@ namespace LivingWorldSharing
 			{
 				FactIndexByKey.Add(Facts[Index].Key, Index);
 			}
+
+			for (TArray<FHeldReport>& Entries : HeldByFaction)
+			{
+				TArray<TPair<FString, FHeldReport*>> Nameless;
+
+				for (FHeldReport& Entry : Entries)
+				{
+					const int32* FactIndex = FactIndexByKey.Find(Entry.Report->Key);
+					Entry.FactIndex = Entry.Order = FactIndex ? *FactIndex : INDEX_NONE;
+
+					// The position of an unknown group in the common order would follow its
+					// real name, so these come last, in the order of the faction's own words.
+					if (FactIndex && *Entry.OwnKey != Entry.Report->Key)
+					{
+						Nameless.Emplace(FKnowledgeModel::DescribeKey(*Entry.OwnKey), &Entry);
+					}
+				}
+
+				Nameless.Sort([](const TPair<FString, FHeldReport*>& Left, const TPair<FString, FHeldReport*>& Right)
+				{
+					return Left.Key < Right.Key;
+				});
+
+				for (int32 Index = 0; Index < Nameless.Num(); ++Index)
+				{
+					Nameless[Index].Value->Order = Facts.Num() + Index;
+				}
+
+				// Facts without a policy are of no use to anybody.
+				Entries.RemoveAllSwap([](const FHeldReport& Entry) { return Entry.FactIndex == INDEX_NONE; });
+			}
+		}
+
+		/**
+		 * Whether the sender knows this name and may say it. A name is guarded like
+		 * everything else, by its owner and by how the sender came to know it. Nobody can be
+		 * authorized for a name in particular, so only one that is open to all is said.
+		 */
+		bool MayName(const int32 SenderIndex, const FName FactionId) const
+		{
+			if (FactionId == Factions[SenderIndex].FactionId)
+			{
+				return true;
+			}
+
+			const int32* Subject = IndexById.Find(FactionId);
+
+			if (!Subject || !KnownFactions[SenderIndex].Contains(FactionId))
+			{
+				return false;
+			}
+
+			EInformationControl Control = FKnowledgeModel::ResolveControl(
+				Settings, FKnowledgeModel::FactionIdentityFactId, Factions[*Subject].InformationControls);
+			FFactKey Existence;
+			Existence.Subject.Kind = FKnowledgeModel::FactionSubjectKind;
+			Existence.Subject.Id = FactionId;
+			Existence.FactId = FKnowledgeModel::FactionExistsFactId;
+
+			if (const FKnowledgeReport* Known = Factions[SenderIndex].Knowledge.Claims.Find(Existence))
+			{
+				Control = FMath::Max(Control, Known->InformationControl);
+			}
+
+			return FKnowledgeModel::GetRelayPermission(Settings, Control) == ERelayPermission::Open;
+		}
+
+		/** What the recipient will call a faction, once it was told the given names. */
+		FName NameFor(const int32 Recipient, const FName FactionId, TConstArrayView<FName> Named) const
+		{
+			const FName RecipientId = Factions[Recipient].FactionId;
+
+			if (!FactionIds.Contains(FactionId) || FactionId == RecipientId ||
+				KnownFactions[Recipient].Contains(FactionId) || Named.Contains(FactionId))
+			{
+				return FactionId;
+			}
+
+			const FUnknownGroups* Groups = UnknownGroups.Find(RecipientId);
+			const FName* StandIn = Groups ? Groups->StandInByFaction.Find(FactionId) : nullptr;
+			return StandIn ? *StandIn : FKnowledgeIdentity::MakeStandIn(Groups ? Groups->LastNumber + 1 : 1);
 		}
 
 		const TArray<FName>* FindAuthorizedRecipients(const FFactKey& Key) const
@@ -287,30 +457,11 @@ namespace LivingWorldSharing
 			return Row ? &Row->AuthorizedRecipients : nullptr;
 		}
 
-		TArray<FHeldReport> ListHeld(const FKnowledgeBook& Book) const
-		{
-			TArray<FHeldReport> Entries;
-			Entries.Reserve(Book.Claims.Num() + Book.Announcements.Num());
-
-			for (const TMap<FFactKey, FKnowledgeReport>* Collection : { &Book.Claims, &Book.Announcements })
-			{
-				for (const TPair<FFactKey, FKnowledgeReport>& Claim : *Collection)
-				{
-					if (const int32* FactIndex = FactIndexByKey.Find(Claim.Key))
-					{
-						Entries.Add({ &Claim.Value, *FactIndex, Collection == &Book.Announcements });
-					}
-				}
-			}
-
-			return Entries;
-		}
-
 		/** Everything the sender may tell at least somebody. */
 		TArray<FOffer> MakeOffers(const int32 SenderIndex) const
 		{
 			const FName SenderId = Factions[SenderIndex].FactionId;
-			TArray<FHeldReport> Sources = ListHeld(Factions[SenderIndex].Knowledge);
+			TArray<FHeldReport> Sources = HeldByFaction[SenderIndex];
 
 			// A faction speaks for itself only through its announcements, never by
 			// repeating what is said about it.
@@ -324,11 +475,21 @@ namespace LivingWorldSharing
 			{
 				if (const int32* FactIndex = FactIndexByKey.Find(Statement.Key))
 				{
-					Sources.Add({ &Statement, *FactIndex, true });
+					Sources.Add({ &Statement, &Statement.Key, *FactIndex, *FactIndex, true });
 				}
 			}
 
 			TArray<FOffer> Offers;
+			TMap<FName, bool> NameableById;
+			auto CanName = [this, SenderIndex, &NameableById](const FName FactionId)
+			{
+				if (const bool* Known = NameableById.Find(FactionId))
+				{
+					return *Known;
+				}
+
+				return NameableById.Add(FactionId, MayName(SenderIndex, FactionId));
+			};
 
 			for (const FHeldReport& Source : Sources)
 			{
@@ -346,6 +507,30 @@ namespace LivingWorldSharing
 				}
 
 				FOffer Offer;
+				FKnowledgeIdentity::ForEachGroup(Report, [&](const FName Id)
+				{
+					if (FactionIds.Contains(Id))
+					{
+						Offer.Groups.AddUnique(Id);
+
+						if (!CanName(Id))
+						{
+							Offer.Unnamed.AddUnique(Id);
+						}
+					}
+				});
+
+				// That there is somebody one cannot name says nothing. And who may be told an
+				// amount is up to its owner, so without knowing the owner nobody may be.
+				if (!Offer.Unnamed.IsEmpty() && (
+					Report.Key.FactId == FKnowledgeModel::FactionExistsFactId ||
+					(Permission == ERelayPermission::AuthorizedOnly && *Source.OwnKey != Report.Key)))
+				{
+					continue;
+				}
+
+				Offer.bSecretSource = FactionIds.Contains(Report.OriginId) && !CanName(Report.OriginId);
+				Offer.Order = Source.Order;
 				Offer.PathReliability = Report.PathReliability * Settings.RelayReliability;
 
 				// Passed on so often that nothing is left of it.
@@ -393,7 +578,7 @@ namespace LivingWorldSharing
 			Floor = FExternalFloor();
 			int32 ExternalCount = 0;
 
-			for (const FHeldReport& Entry : ListHeld(Factions[Recipient].Knowledge))
+			for (const FHeldReport& Entry : HeldByFaction[Recipient])
 			{
 				const FFactInfo& Fact = Facts[Entry.FactIndex];
 				Held[Entry.bAnnounced ? 1 : 0][Entry.FactIndex] =
@@ -405,11 +590,11 @@ namespace LivingWorldSharing
 					const float Confidence =
 						FKnowledgeModel::CalculateConfidence(*Entry.Report, Fact.HalfLifeDays, Day);
 
-					if (!Floor.IsBeatenBy(Confidence, Entry.Report->ObservedDay, Entry.FactIndex))
+					if (!Floor.IsBeatenBy(Confidence, Entry.Report->ObservedDay, *Entry.OwnKey))
 					{
 						Floor.Confidence = Confidence;
 						Floor.ObservedDay = Entry.Report->ObservedDay;
-						Floor.FactIndex = Entry.FactIndex;
+						Floor.Key = *Entry.OwnKey;
 					}
 				}
 			}
@@ -425,6 +610,8 @@ namespace LivingWorldSharing
 			if (
 				Report.OriginId == RecipientId ||
 				Offer.AboutFactionId == RecipientId ||
+				Offer.Unnamed.Contains(RecipientId) ||
+				(Offer.bSecretSource && !KnownFactions[Recipient].Contains(Report.OriginId)) ||
 				(Offer.OnlyFor && !Offer.OnlyFor->Contains(RecipientId))
 			)
 			{
@@ -436,11 +623,38 @@ namespace LivingWorldSharing
 				!OccupiedSites[Recipient].Contains(Report.Key.Subject.Id);
 		}
 
+		/**
+		 * True when the recipient would keep the offer over what it has. Two reports that are
+		 * equally good are told apart by their contents, so both are read in the recipient's
+		 * own words: the real name of an unknown group must not decide.
+		 */
+		bool WouldReplace(
+			const int32 Recipient,
+			const FOffer& Offer,
+			const FReportStanding& Incumbent,
+			TConstArrayView<FName> Named
+		) const
+		{
+			FKnowledgeReport Mine = *Incumbent.Report;
+			FKnowledgeReport Theirs = *Offer.Standing.Report;
+
+			for (FKnowledgeReport* Report : { &Mine, &Theirs })
+			{
+				FKnowledgeIdentity::ForEachGroup(*Report, [&](FName& Id) { Id = NameFor(Recipient, Id, Named); });
+			}
+
+			FReportStanding MyStanding = Incumbent;
+			FReportStanding TheirStanding = Offer.Standing;
+			MyStanding.Report = &Mine;
+			TheirStanding.Report = &Theirs;
+			return FKnowledgeModel::WouldReplace(TheirStanding, MyStanding);
+		}
+
 		/** One meeting: the most useful reports, as many as there is time for. */
 		void Deliver(
 			const int32 Recipient,
 			TConstArrayView<FOffer> Offers,
-			TArray<FKnowledgeReport>& Inbox
+			FKnowledgeInbox& Inbox
 		) const
 		{
 			// The least useful one is on top, ready to make room for a better one.
@@ -450,24 +664,51 @@ namespace LivingWorldSharing
 				return IsMoreUseful(Right, Left);
 			};
 
+			TArray<FName, TInlineAllocator<2>> Named;
+
 			for (const FOffer& Offer : Offers)
 			{
+				Named.Reset();
+
+				for (const FName& GroupId : Offer.Groups)
+				{
+					if (GroupId != Factions[Recipient].FactionId &&
+						!KnownFactions[Recipient].Contains(GroupId) && !Offer.Unnamed.Contains(GroupId))
+					{
+						Named.Add(GroupId);
+					}
+				}
+
 				const FReportStanding& Incumbent = Held[Offer.bAnnounced ? 1 : 0][Offer.FactIndex];
 				const FFactInfo& Fact = Facts[Offer.FactIndex];
 				FRankedOffer Ranked;
 				Ranked.Offer = &Offer;
-				Ranked.bMissing = Incumbent.Report == nullptr;
+
+				// Having seen a group is not the same as being told who it is.
+				Ranked.bMissing = Incumbent.Report == nullptr ||
+					(!Named.IsEmpty() && Fact.Key.FactId == FKnowledgeModel::FactionExistsFactId);
 
 				if (Ranked.bMissing)
 				{
 					// Something that would be forgotten on arrival is not worth saying.
-					if (Fact.bExternal && Floor.bFull && !Floor.IsBeatenBy(
-						Offer.Confidence, Offer.Standing.Report->ObservedDay, Offer.FactIndex))
+					if (Fact.bExternal && Floor.bFull)
 					{
-						continue;
+						FFactKey Key = Fact.Key;
+
+						if (Key.Subject.Kind == FKnowledgeModel::FactionSubjectKind)
+						{
+							Key.Subject.Id = NameFor(Recipient, Key.Subject.Id, Named);
+						}
+
+						if (!Floor.IsBeatenBy(Offer.Confidence, Offer.Standing.Report->ObservedDay, Key))
+						{
+							continue;
+						}
 					}
 				}
-				else if (FKnowledgeModel::WouldReplace(Offer.Standing, Incumbent))
+				else if (Offer.Groups.IsEmpty() || Offer.Standing.Strength != Incumbent.Strength
+					? FKnowledgeModel::WouldReplace(Offer.Standing, Incumbent)
+					: WouldReplace(Recipient, Offer, Incumbent, Named))
 				{
 					Ranked.HeldDay = Incumbent.Report->ObservedDay;
 				}
@@ -499,16 +740,50 @@ namespace LivingWorldSharing
 				Report.Hops = Ranked.Offer->Standing.Hops;
 				Report.ViaId = Ranked.Offer->Standing.ViaId;
 				Report.ReceivedDay = Day;
-				FKnowledgeModel::AppendImpliedIdentities(Report, Factions[Recipient].FactionId, Inbox);
-				Inbox.Add(MoveTemp(Report));
+				FKnowledgeModel::AppendImpliedIdentities(Report, Factions[Recipient].FactionId, Inbox.Reports);
+
+				auto IsNews = [&](const FName FactionId)
+				{
+					return FactionId != Factions[Recipient].FactionId &&
+						!KnownFactions[Recipient].Contains(FactionId) &&
+						!Ranked.Offer->Unnamed.Contains(FactionId);
+				};
+
+				for (const FName& GroupId : Ranked.Offer->Groups)
+				{
+					if (IsNews(GroupId))
+					{
+						Inbox.Named.Add(GroupId);
+					}
+				}
+
+				for (const FName& NamedId : FKnowledgeIdentity::FindIncidentalNames(
+					Report, FactionIds, !Facts[Ranked.Offer->FactIndex].bExternal))
+				{
+					if (IsNews(NamedId))
+					{
+						Inbox.Named.Add(NamedId);
+						FKnowledgeIdentity::AppendExistence(Report, NamedId, Inbox.Reports);
+					}
+				}
+
+				Inbox.Reports.Add(MoveTemp(Report));
 			}
 		}
 
 		TConstArrayView<FFactionInstanceState> Factions;
+		TConstArrayView<TSet<FName>> KnownFactions;
+		const TMap<FName, FUnknownGroups>& UnknownGroups;
 		TConstArrayView<TSet<FName>> OccupiedSites;
 		const FKnowledgeSettings& Settings;
 		const int32 Day;
 
+		TSet<FName> FactionIds;
+		TMap<FName, int32> IndexById;
+		TArray<TArray<FHeldReport>> HeldByFaction;
+
+		/** Copies of reports about unknown groups, with the real factions in them. */
+		TIndirectArray<FKnowledgeReport> TranslatedReports;
 		TArray<TArray<FKnowledgeReport>> Statements;
 		TArray<FFactInfo> Facts;
 		TMap<FFactKey, int32> FactIndexByKey;
@@ -519,8 +794,10 @@ namespace LivingWorldSharing
 	};
 }
 
-TArray<TArray<FKnowledgeReport>> FKnowledgeSharing::Exchange(
+TArray<FKnowledgeInbox> FKnowledgeSharing::Exchange(
 	TConstArrayView<FFactionInstanceState> Factions,
+	TConstArrayView<TSet<FName>> KnownFactions,
+	const TMap<FName, FUnknownGroups>& UnknownGroups,
 	TConstArrayView<TSet<FName>> OccupiedSites,
 	TConstArrayView<FKnowledgeContact> Contacts,
 	const FKnowledgeSettings& Settings,
@@ -529,10 +806,11 @@ TArray<TArray<FKnowledgeReport>> FKnowledgeSharing::Exchange(
 {
 	if (Contacts.IsEmpty() || Settings.RelayReliability <= 0.f || Settings.ReportsPerContact <= 0)
 	{
-		TArray<TArray<FKnowledgeReport>> Nothing;
+		TArray<FKnowledgeInbox> Nothing;
 		Nothing.SetNum(Factions.Num());
 		return Nothing;
 	}
 
-	return LivingWorldSharing::FExchange(Factions, OccupiedSites, Settings, Day).Run(Contacts);
+	return LivingWorldSharing::FExchange(
+		Factions, KnownFactions, UnknownGroups, OccupiedSites, Settings, Day).Run(Contacts);
 }

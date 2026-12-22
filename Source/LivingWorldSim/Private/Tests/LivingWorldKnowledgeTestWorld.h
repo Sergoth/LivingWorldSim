@@ -7,6 +7,7 @@
 #include "Data/StatDefinition.h"
 #include "Data/UnitDefinition.h"
 #include "Data/WorldGeographyDefinition.h"
+#include "Simulation/KnowledgeIdentity.h"
 #include "Simulation/KnowledgeModel.h"
 #include "Simulation/KnowledgeObservation.h"
 #include "Simulation/ScenarioModel.h"
@@ -58,6 +59,9 @@ namespace LivingWorldKnowledgeTestWorld
 		TArray<TObjectPtr<UEvaluationRuleDefinition>> Rules;
 		TArray<FLivingWorldDefinitionDiagnostic> Diagnostics;
 		FLivingWorldSimulationState State;
+
+		/** Everybody starts out knowing everybody by name. Off: they are strangers until a contact. */
+		bool bAcquainted = false;
 
 		explicit FWorld(const TArray<FName>& SiteIds)
 		{
@@ -144,9 +148,43 @@ namespace LivingWorldKnowledgeTestWorld
 			Guard(Start, FKnowledgeModel::SitePresenceFactId, Control);
 		}
 
+		/** Lets a faction know others by name from the start, the way an author does it. */
+		static void Introduce(FScenarioFactionStart& Start, const TArray<FName>& Others)
+		{
+			for (const FName& OtherId : Others)
+			{
+				if (OtherId != Start.FactionId)
+				{
+					FKnowledgeSeed Seed;
+					Seed.Key = FactionKey(OtherId, FKnowledgeModel::FactionExistsFactId);
+					Seed.Value.Kind = EFactValue::Bool;
+					Seed.Value.bValue = true;
+					Start.StartingReports.Add(Seed);
+				}
+			}
+		}
+
+		void IntroduceEverybody() const
+		{
+			TArray<FName> Ids;
+			for (const FScenarioFactionStart& Start : Scenario->FactionStarts)
+			{
+				Ids.Add(Start.FactionId);
+			}
+			for (FScenarioFactionStart& Start : Scenario->FactionStarts)
+			{
+				Introduce(Start, Ids);
+			}
+		}
+
 		/** Stages day zero. */
 		bool Start()
 		{
+			const TGuardValue<TArray<FScenarioFactionStart>> Unchanged(Scenario->FactionStarts, Scenario->FactionStarts);
+			if (bAcquainted)
+			{
+				IntroduceEverybody();
+			}
 			FScenarioStagingDefinitions Definitions;
 			Definitions.Resources = Resources;
 			Definitions.Units = Units;
@@ -168,6 +206,17 @@ namespace LivingWorldKnowledgeTestWorld
 		{
 			return *State.Factions.FindByPredicate(
 				[FactionId](const FFactionInstanceState& Candidate) { return Candidate.FactionId == FactionId; });
+		}
+
+		/** What the observer calls a faction: its name, a stand-in, or None if it never saw it. */
+		FName NameOf(FName ObserverId, FName FactionId)
+		{
+			if (KnowsFaction(ObserverId, FactionId))
+			{
+				return FactionId;
+			}
+			const FUnknownGroups* Groups = State.Knowledge.UnknownGroupsByObserver.Find(ObserverId);
+			return Groups ? Groups->StandInByFaction.FindRef(FactionId) : NAME_None;
 		}
 
 		const FKnowledgeReport* Find(FName ObserverId, const FFactKey& Key)

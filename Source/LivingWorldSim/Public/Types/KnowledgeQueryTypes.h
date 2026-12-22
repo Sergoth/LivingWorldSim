@@ -200,17 +200,24 @@ struct FKnownWhereabouts
 	TArray<FName> Route;
 };
 
-/** Somebody the faction could investigate, for one amount. */
+/** Somebody the faction could investigate for one amount, or contact to find out who it is. */
 USTRUCT(BlueprintType)
 struct FInvestigationTarget
 {
 	GENERATED_BODY()
 
-	/** None for units that were seen without learning whose they are. */
+	/**
+	 * What the faction calls the group. None for units it only knows to be at one place,
+	 * because that was all it was told.
+	 */
 	UPROPERTY(BlueprintReadOnly, Category = "Knowledge")
 	FName SubjectId = NAME_None;
 
-	/** The amount: Metric.<ResourceId>. */
+	/** The faction knows who the group is. Otherwise SubjectId is a stand-in such as Unknown.1. */
+	UPROPERTY(BlueprintReadOnly, Category = "Knowledge")
+	bool bIdentified = false;
+
+	/** What there is to find out: Metric.<ResourceId>, or Faction.Identity for who it is. */
 	UPROPERTY(BlueprintReadOnly, Category = "Knowledge")
 	FName FactId = NAME_None;
 
@@ -218,7 +225,10 @@ struct FInvestigationTarget
 	UPROPERTY(BlueprintReadOnly, Category = "Knowledge")
 	TArray<FKnownWhereabouts> Whereabouts;
 
-	/** An independent report is held. An announcement does not count as one. */
+	/**
+	 * An independent report is held. An announcement does not count as one. For
+	 * Faction.Identity the same as bIdentified.
+	 */
 	UPROPERTY(BlueprintReadOnly, Category = "Knowledge")
 	bool bHasReading = false;
 
@@ -236,7 +246,7 @@ struct FInvestigationTarget
 	int32 EffortExpected = 1;
 };
 
-/** Whom a faction could investigate. */
+/** Whom a faction could investigate or contact. */
 USTRUCT(BlueprintType)
 struct FInvestigationTargets
 {
@@ -246,7 +256,7 @@ struct FInvestigationTargets
 	UPROPERTY(BlueprintReadOnly, Category = "Knowledge")
 	EKnowledgeAnswer Answer = EKnowledgeAnswer::NoEvidence;
 
-	/** By subject, then place, then amount. */
+	/** By subject, then place, then what there is to find out. */
 	UPROPERTY(BlueprintReadOnly, Category = "Knowledge")
 	TArray<FInvestigationTarget> Targets;
 };

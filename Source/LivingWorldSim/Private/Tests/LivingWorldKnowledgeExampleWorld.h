@@ -38,6 +38,7 @@ namespace LivingWorldKnowledgeExample
 		Sharing,
 		Surveys,
 		Investigations,
+		Contacts,
 		Knowledge
 	};
 
@@ -106,6 +107,11 @@ namespace LivingWorldKnowledgeExample
 					Drop<UGoalDefinition>(Goals, { TEXT("Watch") }, &UGoalDefinition::GoalId);
 					Drop<UNeedDefinition>(Needs, { TEXT("KnowTheRivals"), TEXT("StayInformed") }, &UNeedDefinition::NeedId);
 					break;
+				case EWithout::Contacts:
+					Drop<UActionDefinition>(Actions, { TEXT("SendEnvoy") }, &UActionDefinition::ActionId);
+					Drop<UGoalDefinition>(Goals, { TEXT("Meet") }, &UGoalDefinition::GoalId);
+					Drop<UNeedDefinition>(Needs, { TEXT("KnowTheBanners") }, &UNeedDefinition::NeedId);
+					break;
 				case EWithout::Knowledge:
 					Scenario->bEnableKnowledge = false;
 					break;
@@ -140,6 +146,17 @@ namespace LivingWorldKnowledgeExample
 	{
 		return *Subsystem.GetSimulationState().Factions.FindByPredicate(
 			[FactionId](const FFactionInstanceState& Candidate) { return Candidate.FactionId == FactionId; });
+	}
+
+	/** What a faction calls another one: its name, a stand-in, or None if it never saw it. */
+	inline FName Called(const ULivingWorldSimSubsystem& Subsystem, FName ObserverId, FName FactionId)
+	{
+		if (Live(Subsystem, ObserverId).Knowledge.Claims.Contains(FactionKey(FactionId, FKnowledgeModel::FactionExistsFactId)))
+		{
+			return FactionId;
+		}
+		const FUnknownGroups* Groups = Subsystem.GetSimulationState().Knowledge.UnknownGroupsByObserver.Find(ObserverId);
+		return Groups ? Groups->StandInByFaction.FindRef(FactionId) : NAME_None;
 	}
 
 	inline float Amount(const ULivingWorldSimSubsystem& Subsystem, FName FactionId, FName ResourceId)

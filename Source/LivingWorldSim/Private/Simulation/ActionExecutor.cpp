@@ -413,7 +413,7 @@ void FActionExecutor::ExecutePlan(
 		// Checked before anything is paid. Nothing is chosen anew here.
 		if (FKnowledgeExploration::IsKnowledgeAction(ActionDef) && (
 			!PlannedAction.KnowledgeJob.IsSet() ||
-			PlannedAction.KnowledgeJob.FactId != ActionDef->KnowledgeEffect.FactId ||
+			PlannedAction.KnowledgeJob.FactId != FKnowledgeExploration::GetSoughtFact(ActionDef->KnowledgeEffect) ||
 			ActionDef->DurationDays < 1 ||
 			Faction.ActiveActions.ContainsByPredicate([&PlannedAction](const FActiveFactionAction& Active)
 			{

@@ -182,6 +182,14 @@ struct FFactionInstanceState
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	TArray<FInformationControlOverride> InformationControls;
 
+	/**
+	 * Decides in which order others number several unknown groups they first see on one
+	 * morning. Made from how the faction starts, never from its ID or its place in a list,
+	 * and hidden, because it is nobody's business. 0 unless the scenario enables knowledge.
+	 */
+	UPROPERTY()
+	uint64 BannerKey = 0;
+
 	/** What this faction announces about itself, and who may be told the rest. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	TArray<FMetricDisclosure> Disclosure;

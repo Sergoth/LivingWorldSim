@@ -338,6 +338,25 @@ public:
 	bool SubmitObservation(FName ObserverId, const FKnowledgeSeed& Seed, FString& OutError);
 
 	/**
+	 * Tells the simulation that a contact was made: a talk, a battle, a questioned prisoner,
+	 * a searched camp. This is the one place where the game's own systems do that. The next
+	 * morning ObserverId knows who TargetId is, and everything it had noted about the unknown
+	 * group belongs to that faction from then on. If the others noticed, they know ObserverId
+	 * as well.
+	 *
+	 * Takes the real faction, so it is for trusted code only: never pass on what it was
+	 * called with to anything that plays a faction. How well a name is guarded does not
+	 * matter here, that was for the calling system to decide. Nothing else follows from it:
+	 * no losses, no prisoners, no change of mood.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Knowledge")
+	bool ReportContact(FName ObserverId, FName TargetId, bool bNoticed, float Reliability, FString& OutError);
+
+	/** Whether an ID from a faction's knowledge stands for a group it cannot name. */
+	UFUNCTION(BlueprintPure, Category = "Living World Sim|Knowledge")
+	static bool IsUnknownGroup(FName SubjectId);
+
+	/**
 	 * Copies the running simulation into OutSave, to be stored with the game's own save.
 	 * Call it between days. False when no scenario is running.
 	 *

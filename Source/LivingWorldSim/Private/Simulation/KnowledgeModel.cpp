@@ -4,6 +4,7 @@
 #include "Data/ResourceDefinition.h"
 #include "Data/ScenarioDefinition.h"
 #include "Data/StatDefinition.h"
+#include "Simulation/KnowledgeIdentity.h"
 #include "Simulation/UnitModel.h"
 
 #include <cmath>
@@ -11,6 +12,7 @@
 const FName FKnowledgeModel::FactionSubjectKind(TEXT("Faction"));
 const FName FKnowledgeModel::FactionExistsFactId(TEXT("Faction.Exists"));
 const FName FKnowledgeModel::FactionTagsFactId(TEXT("Faction.Tags"));
+const FName FKnowledgeModel::FactionIdentityFactId(TEXT("Faction.Identity"));
 const FName FKnowledgeModel::FactionSightingFactId(TEXT("Faction.Sighting"));
 const FName FKnowledgeModel::SiteSubjectKind(TEXT("Site"));
 const FName FKnowledgeModel::SiteExistsFactId(TEXT("Site.Exists"));
@@ -206,7 +208,8 @@ namespace LivingWorldKnowledge
 		return Report.Hops == 0 && (
 			Report.Method == EObservationMethod::Local ||
 			Report.Method == EObservationMethod::Survey ||
-			Report.Method == EObservationMethod::Investigation);
+			Report.Method == EObservationMethod::Investigation ||
+			Report.Method == EObservationMethod::Contact);
 	}
 
 	/** Judged by the standing: a first-hand report is no longer one once relayed. */
@@ -536,6 +539,12 @@ namespace LivingWorldKnowledge
 			return false;
 		}
 
+		if (!IsControlLevel(Settings.IdentityControl))
+		{
+			OutError = TEXT("Knowledge.IdentityControl is an unknown level.");
+			return false;
+		}
+
 		if (Settings.ReportsPerContact < 0 || Settings.MaxExternalKeysPerObserver < 0)
 		{
 			OutError = TEXT("Knowledge.ReportsPerContact and MaxExternalKeysPerObserver must be at least 0.");
@@ -569,11 +578,12 @@ namespace LivingWorldKnowledge
 
 			if (
 				Override.FactId != FKnowledgeModel::SitePresenceFactId &&
+				Override.FactId != FKnowledgeModel::FactionIdentityFactId &&
 				!MetricFactIds.Contains(Override.FactId)
 			)
 			{
 				OutError = FString::Printf(
-					TEXT("cannot guard '%s'. Use Site.Presence or the metric of an active Resource."), *FactName);
+					TEXT("cannot guard '%s'. Use Site.Presence, Faction.Identity or the metric of an active Resource."), *FactName);
 				return false;
 			}
 
@@ -1005,6 +1015,11 @@ EInformationControl FKnowledgeModel::ResolveControl(
 		}
 	}
 
+	if (FactId == FactionIdentityFactId)
+	{
+		return Settings.IdentityControl;
+	}
+
 	FKnowledgeFactPolicy Policy;
 	FindFactPolicy(Settings, FactId, Policy);
 	return Policy.InformationControl;
@@ -1317,9 +1332,10 @@ FEvaluationEvidence FKnowledgeModel::EvaluateRule(
 	FKnowledgeFactPolicy MetricPolicy;
 	FindFactPolicy(Settings, MetricFactId, MetricPolicy);
 
-	// Only subjects the observer has heard of are considered. A strict rule
-	// also needs the subject to be positively identified, so a report about
-	// somebody never met does not count.
+	// Only subjects the observer has heard of are considered. A strict rule also needs to
+	// be sure that there is such a group, so an amount reported about somebody the observer
+	// has no other word of does not count. Who the group is makes no difference: an unknown
+	// army is an army.
 	TArray<FName> Subjects;
 
 	if (!Rule.bOnlyKnownEntities)
@@ -1342,10 +1358,10 @@ FEvaluationEvidence FKnowledgeModel::EvaluateRule(
 			continue;
 		}
 
-		const bool bIdentified = Key.FactId == FactionExistsFactId && Claim.Value.Value.bValue;
+		const bool bConfirmed = Key.FactId == FactionExistsFactId && Claim.Value.Value.bValue;
 		const bool bReported = !Rule.bOnlyKnownEntities && Key.FactId == MetricFactId;
 
-		if (bIdentified || bReported)
+		if (bConfirmed || bReported)
 		{
 			Subjects.AddUnique(Key.Subject.Id);
 		}
@@ -1535,6 +1551,14 @@ bool FKnowledgeModel::InitializeWorld(
 	for (const FScenarioFactionStart& Start : Scenario.FactionStarts)
 	{
 		FactionIds.Add(Start.FactionId);
+
+		if (FKnowledgeIdentity::IsStandIn(Start.FactionId))
+		{
+			OutError = FString::Printf(
+				TEXT("FactionStart '%s' has an ID like the ones that stand for unknown groups. Knowledge needs another one."),
+				*Start.FactionId.ToString());
+			return false;
+		}
 	}
 
 	TSet<FName> SiteIds;
@@ -1573,6 +1597,7 @@ bool FKnowledgeModel::InitializeWorld(
 
 		Faction->EntityTags = Start.EntityTags;
 		Faction->InformationControls = Start.InformationControls;
+		Faction->BannerKey = FKnowledgeIdentity::MakeBannerKey(Start);
 
 		if (!ValidateDisclosure(Start.Disclosure, FactionIds, MetricFactIds, ControlError))
 		{
@@ -1607,6 +1632,18 @@ bool FKnowledgeModel::InitializeWorld(
 			Report.Method = EObservationMethod::Seed;
 			Report.InformationControl = ResolveSeedControl(Scenario, Seed.Key);
 			AppendImpliedIdentities(Report, Start.FactionId, Reports);
+			FKnowledgeFactPolicy Policy;
+			FindFactPolicy(Scenario.Knowledge, Seed.Key.FactId, Policy);
+
+			for (const FName& NamedId :
+				FKnowledgeIdentity::FindIncidentalNames(Report, FactionIds, Policy.bBuiltIn))
+			{
+				if (NamedId != Start.FactionId)
+				{
+					FKnowledgeIdentity::AppendExistence(Report, NamedId, Reports);
+				}
+			}
+
 			Reports.Add(MoveTemp(Report));
 		}
 

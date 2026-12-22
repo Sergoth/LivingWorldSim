@@ -42,9 +42,9 @@ namespace LivingWorldKnowledgeQueryTests
 				Keys.Add(SiteKey(SiteId, FactId));
 			}
 		}
-		for (const TCHAR* FactionId : { Guild, League, Clan, Hermits, TEXT("Nobody") })
+		for (const TCHAR* FactionId : { Guild, League, Clan, Hermits, TEXT("Nobody"), TEXT("Unknown.1"), TEXT("Unknown.2") })
 		{
-			for (const FName& FactId : { FKnowledgeModel::FactionExistsFactId, FKnowledgeModel::FactionTagsFactId,
+			for (const FName& FactId : { FKnowledgeModel::FactionExistsFactId, FKnowledgeModel::FactionTagsFactId, FKnowledgeModel::FactionIdentityFactId,
 				FKnowledgeModel::FactionSightingFactId, FName(StrengthFact), FName(TEXT("Metric.Supplies")) })
 			{
 				Keys.Add(FactionKey(FactionId, FactId));
@@ -72,7 +72,7 @@ namespace LivingWorldKnowledgeQueryTests
 			All += Export(Belief);
 		}
 		Answers.Add(TEXT("everything"), All);
-		for (const TCHAR* NeedId : { TEXT("KnowTheLand"), TEXT("KnowTheRivals"), TEXT("StayInformed"), TEXT("Supply") })
+		for (const TCHAR* NeedId : { TEXT("KnowTheLand"), TEXT("KnowTheRivals"), TEXT("KnowTheBanners"), TEXT("StayInformed"), TEXT("Supply") })
 		{
 			Answers.Add(FString(TEXT("coverage ")) + NeedId, Export(Subsystem.GetKnowledgeCoverage(ObserverId, NeedId)));
 		}
@@ -315,7 +315,7 @@ bool FLivingWorldKnowledgeProgressTest::RunTest(const FString& Parameters)
 		{
 			TestEqual(TEXT("Four in all, the level everybody expects"), Progress.EffortExpected, 4);
 			const FInvestigationTarget* Target = Example.Subsystem->GetInvestigationTargets(Guild).Targets.FindByPredicate(
-				[](const FInvestigationTarget& Candidate) { return Candidate.SubjectId == League; });
+				[](const FInvestigationTarget& Candidate) { return Candidate.SubjectId == League && Candidate.FactId == StrengthFact; });
 			TestTrue(TEXT("The list of targets says the same"),
 				Target && Target->EffortSpent == 2 && Target->EffortExpected == 4);
 		}
@@ -449,7 +449,7 @@ bool FLivingWorldKnowledgeBlueprintTest::RunTest(const FString& Parameters)
 {
 	for (const TCHAR* Name : { TEXT("TryGetBelief"), TEXT("GetBeliefs"), TEXT("GetMetricEvidence"), TEXT("GetEvaluationEvidence"),
 		TEXT("GetKnowledgeCoverage"), TEXT("GetKnownFrontier"), TEXT("GetInvestigationTargets"), TEXT("GetDiscoveryProgress"),
-		TEXT("SubmitObservation"), TEXT("SaveSimulation"), TEXT("RestoreSimulation") })
+		TEXT("SubmitObservation"), TEXT("ReportContact"), TEXT("IsUnknownGroup"), TEXT("SaveSimulation"), TEXT("RestoreSimulation") })
 	{
 		const UFunction* Function = ULivingWorldSimSubsystem::StaticClass()->FindFunctionByName(Name);
 		TestTrue(*FString::Printf(TEXT("%s can be called"), Name), Function && Function->HasAnyFunctionFlags(FUNC_BlueprintCallable));

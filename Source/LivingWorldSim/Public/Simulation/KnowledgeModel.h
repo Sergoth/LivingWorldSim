@@ -90,7 +90,13 @@ public:
 	static const FName FactionExistsFactId;
 	static const FName FactionTagsFactId;
 
-	/** Site at which the observer last recognised the faction's units. */
+	/**
+	 * Who a group is. Nobody holds a report about it: knowing it means having the name in
+	 * the book. The ID says how guarded a faction's name is and what a contact works on.
+	 */
+	static const FName FactionIdentityFactId;
+
+	/** Site at which the observer last saw the group's units, whoever they are. */
 	static const FName FactionSightingFactId;
 
 	static const FName SiteSubjectKind;

@@ -8,6 +8,7 @@
 #include "Data/ScenarioDefinition.h"
 #include "Data/SimulationRuleDefinition.h"
 #include "Data/StatDefinition.h"
+#include "Simulation/KnowledgeIdentity.h"
 #include "Simulation/KnowledgeModel.h"
 #include "Simulation/ScenarioModel.h"
 
@@ -380,7 +381,7 @@ namespace LivingWorldExploration
 		return FKnowledgeExploration::IsWithinRouteLimit(Cost, MaxRouteCost);
 	}
 
-	/** Traces of others in one book: where each might be, and who was never recognised. */
+	/** Traces of others in one book: where each might be, and units nobody had a word for. */
 	struct FTraces
 	{
 		TMap<FName, TSet<FName>> AreasByFaction;
@@ -485,7 +486,13 @@ namespace LivingWorldExploration
 		Key.Subject.Id = Target.SubjectId;
 		Key.FactId = Target.FactId;
 
-		if (const FKnowledgeReport* Reading = Self.Knowledge.Claims.Find(Key))
+		if (Target.FactId == FKnowledgeModel::FactionIdentityFactId)
+		{
+			// Once known, a name neither ages nor gets lost.
+			Target.bHasReading = !FKnowledgeIdentity::IsStandIn(Target.SubjectId);
+			Target.Trust = Target.bHasReading ? 1.0 : 0.0;
+		}
+		else if (const FKnowledgeReport* Reading = Self.Knowledge.Claims.Find(Key))
 		{
 			Target.bHasReading = true;
 			Target.Trust = static_cast<double>(Reading->SourceReliability) * Reading->PathReliability;
@@ -514,7 +521,7 @@ namespace LivingWorldExploration
 
 		for (const UActionDefinition* Method : Usable)
 		{
-			FactIds.Add(Method->KnowledgeEffect.FactId);
+			FactIds.Add(FKnowledgeExploration::GetSoughtFact(Method->KnowledgeEffect));
 		}
 
 		TArray<FReadingTarget> Found;
@@ -539,6 +546,12 @@ namespace LivingWorldExploration
 		{
 			for (const FName& FactId : FactIds)
 			{
+				// A contact needs a group to look for. Going there and looking comes first.
+				if (Somebody.SubjectId.IsNone() && FactId == FKnowledgeModel::FactionIdentityFactId)
+				{
+					continue;
+				}
+
 				FReadingTarget Target = Somebody;
 				Target.FactId = FactId;
 				bool bCanStart = false;
@@ -547,7 +560,7 @@ namespace LivingWorldExploration
 				{
 					const FKnowledgeEffect& Effect = Method->KnowledgeEffect;
 
-					if (Effect.FactId == FactId && Target.Areas.ContainsByPredicate(
+					if (FKnowledgeExploration::GetSoughtFact(Effect) == FactId && Target.Areas.ContainsByPredicate(
 						[&Effect](const FBelievedArea& Area) { return CanLookAt(Area, Effect); }))
 					{
 						bCanStart = true;
@@ -567,7 +580,7 @@ namespace LivingWorldExploration
 		for (const FActiveFactionAction& Active : Self.ActiveActions)
 		{
 			const FKnowledgeJob& Job = Active.KnowledgeJob;
-			const UActionDefinition* Method = Job.IsInvestigation() ? FindAction(Actions, Active.ActionId) : nullptr;
+			const UActionDefinition* Method = Job.SeeksSomebody() ? FindAction(Actions, Active.ActionId) : nullptr;
 
 			if (!Method || (Job.SubjectId.IsNone() && !Traces.UnidentifiedAt.Contains(Job.SiteId)))
 			{
@@ -742,9 +755,10 @@ namespace LivingWorldExploration
 	{
 		const FKnowledgeEffect& Effect = Action.KnowledgeEffect;
 		const bool bInvestigation = Effect.Mode == EKnowledgeMode::Investigate;
+		const bool bSurvey = Effect.Mode == EKnowledgeMode::Survey;
 		const bool bRemote = Effect.Access == EScoutAccess::Remote;
 
-		if (Effect.Mode > EKnowledgeMode::Investigate || Effect.Access > EScoutAccess::Remote)
+		if (Effect.Mode > EKnowledgeMode::Contact || Effect.Access > EScoutAccess::Remote)
 		{
 			OutError = TEXT("has an unknown KnowledgeEffect.Mode or Access.");
 		}
@@ -772,11 +786,11 @@ namespace LivingWorldExploration
 		{
 			OutError = bInvestigation
 				? TEXT("needs a KnowledgeEffect.FactId of the form Metric.<ResourceId>, for an active resource.")
-				: TEXT("has a KnowledgeEffect.FactId, but a survey measures nothing.");
+				: TEXT("has a KnowledgeEffect.FactId, but only an investigation measures something.");
 		}
-		else if (bRemote && (!bInvestigation || Effect.MaxRouteCost > 0.f || !HasPrice(Action)))
+		else if (bRemote && (bSurvey || Effect.MaxRouteCost > 0.f || !HasPrice(Action)))
 		{
-			OutError = TEXT("has KnowledgeEffect.Access Remote. That is for investigations, with a MaxRouteCost of 0 and units, a cost or a reservation as its price.");
+			OutError = TEXT("has KnowledgeEffect.Access Remote. That is for investigations and contacts, with a MaxRouteCost of 0 and units, a cost or a reservation as its price.");
 		}
 
 		return OutError.IsEmpty();
@@ -795,16 +809,17 @@ namespace LivingWorldExploration
 		{
 			const TPair<ECoverageMode, FName> Kind(Term.Mode, Term.FactId);
 			const bool bSites = Term.Mode == ECoverageMode::Surveyed;
+			const bool bNames = Term.Mode == ECoverageMode::Identified;
 
-			if (Term.Mode > ECoverageMode::Freshness || Seen.Contains(Kind))
+			if (Term.Mode > ECoverageMode::Identified || Seen.Contains(Kind))
 			{
 				OutError = TEXT("has an unknown or repeated KnowledgeTerms entry.");
 				return false;
 			}
 
-			if (bSites ? !Term.FactId.IsNone() : !IsActiveMetric(Term.FactId, Definitions))
+			if (bSites || bNames ? !Term.FactId.IsNone() : !IsActiveMetric(Term.FactId, Definitions))
 			{
-				OutError = TEXT("needs a FactId of the form Metric.<ResourceId>, for an active resource, in every KnowledgeTerms entry except Surveyed.");
+				OutError = TEXT("needs a FactId of the form Metric.<ResourceId>, for an active resource, in every KnowledgeTerms entry except Surveyed and Identified, which need none.");
 				return false;
 			}
 
@@ -816,16 +831,21 @@ namespace LivingWorldExploration
 
 			Seen.Add(Kind);
 
+			const EKnowledgeMode Method = bSites ? EKnowledgeMode::Survey
+				: bNames ? EKnowledgeMode::Contact : EKnowledgeMode::Investigate;
+
 			if (!Definitions.Actions.ContainsByPredicate([&](const UActionDefinition* Action)
 			{
 				return Action &&
-					Action->KnowledgeEffect.Mode == (bSites ? EKnowledgeMode::Survey : EKnowledgeMode::Investigate) &&
+					Action->KnowledgeEffect.Mode == Method &&
 					Action->KnowledgeEffect.FactId == Term.FactId &&
 					Serves(*Action, Need, Definitions.Goals);
 			}))
 			{
 				OutError = bSites
 					? FString(TEXT("counts surveyed sites, but no survey action serves an active goal with this need."))
+					: bNames
+					? FString(TEXT("counts groups it knows by name, but no contact action serves an active goal with this need."))
 					: FString::Printf(TEXT("counts readings of '%s', but no investigation of it serves an active goal with this need."),
 						*Term.FactId.ToString());
 				return false;
@@ -910,9 +930,19 @@ bool FKnowledgeExploration::IsKnowledgeAction(const UActionDefinition* Action)
 	return Action && Action->KnowledgeEffect.Mode != EKnowledgeMode::None;
 }
 
-bool FKnowledgeExploration::IsInvestigation(const UActionDefinition* Action)
+bool FKnowledgeExploration::SeeksSomebody(const UActionDefinition* Action)
 {
-	return Action && Action->KnowledgeEffect.Mode == EKnowledgeMode::Investigate;
+	return Action && !GetSoughtFact(Action->KnowledgeEffect).IsNone();
+}
+
+FName FKnowledgeExploration::GetSoughtFact(const FKnowledgeEffect& Effect)
+{
+	switch (Effect.Mode)
+	{
+	case EKnowledgeMode::Investigate: return Effect.FactId;
+	case EKnowledgeMode::Contact: return FKnowledgeModel::FactionIdentityFactId;
+	default: return NAME_None;
+	}
 }
 
 bool FKnowledgeExploration::IsKnowledgeNeed(const UNeedDefinition* Need)
@@ -975,7 +1005,12 @@ FEffortEstimate FKnowledgeExploration::EstimateEffort(
 	FDiscoveryEffortKey EffortKey;
 	EffortKey.Fact = Key;
 
-	if (FKnowledgeModel::IsMetricFact(Key.FactId))
+	if (Key.FactId == FKnowledgeModel::FactionIdentityFactId)
+	{
+		// The usual guard. How well this very group keeps its name shows only by trying.
+		EffortKey.ControllerId = Key.Subject.Id;
+	}
+	else if (FKnowledgeModel::IsMetricFact(Key.FactId))
 	{
 		// Every faction guards its own amounts.
 		EffortKey.ControllerId = Key.Subject.Id;
@@ -1034,7 +1069,10 @@ FExplorationView FKnowledgeExploration::BuildView(
 
 		for (const FCoverageTerm& Term : Need->KnowledgeTerms)
 		{
-			Entry.Terms.Add({ Term.Mode, Term.FactId, Term.Weight });
+			Entry.Terms.Add({
+				Term.Mode,
+				Term.Mode == ECoverageMode::Identified ? FKnowledgeModel::FactionIdentityFactId : Term.FactId,
+				Term.Weight });
 		}
 	}
 
@@ -1046,22 +1084,22 @@ FExplorationView FKnowledgeExploration::BuildView(
 	// A survey under way counts as a method too: the faction is doing something
 	// about the need, even if it could not start another one today.
 	TArray<const UActionDefinition*> Surveys;
-	TArray<const UActionDefinition*> Investigations;
-	bool bInvestigating = false;
+	TArray<const UActionDefinition*> Visits;
+	bool bVisiting = false;
 
 	for (const UActionDefinition* Action : UsableActions)
 	{
-		(IsInvestigation(Action) ? Investigations : Surveys).Add(Action);
+		(SeeksSomebody(Action) ? Visits : Surveys).Add(Action);
 	}
 
 	for (const FActiveFactionAction& Active : Self.ActiveActions)
 	{
 		const UActionDefinition* Action = Active.KnowledgeJob.IsSet() ? FindAction(Actions, Active.ActionId) : nullptr;
 
-		if (Action && IsInvestigation(Action))
+		if (Action && SeeksSomebody(Action))
 		{
 			// Counted for its own subject only, see FindTargets.
-			bInvestigating = true;
+			bVisiting = true;
 		}
 		else if (Action)
 		{
@@ -1069,9 +1107,9 @@ FExplorationView FKnowledgeExploration::BuildView(
 		}
 	}
 
-	bInvestigating |= !Investigations.IsEmpty();
+	bVisiting |= !Visits.IsEmpty();
 
-	if (Surveys.IsEmpty() && !bInvestigating)
+	if (Surveys.IsEmpty() && !bVisiting)
 	{
 		return View;
 	}
@@ -1095,7 +1133,7 @@ FExplorationView FKnowledgeExploration::BuildView(
 
 	// One search serves both. A shorter reach finds the same ways, only fewer.
 	const TOptional<float> SurveyReach = GetReach(Surveys, {});
-	const TOptional<float> LongestReach = GetReach(Investigations, SurveyReach);
+	const TOptional<float> LongestReach = GetReach(Visits, SurveyReach);
 	const FRouteSearch Search(
 		Self.Knowledge, LongestReach ? Presences : TSet<FName>(), LongestReach.Get(0.f));
 	View.Presences = Presences;
@@ -1117,9 +1155,9 @@ FExplorationView FKnowledgeExploration::BuildView(
 		}
 	}
 
-	if (bInvestigating)
+	if (bVisiting)
 	{
-		View.Targets = FindTargets(Self, Effort, Settings, Day, Actions, Investigations, Search);
+		View.Targets = FindTargets(Self, Effort, Settings, Day, Actions, Visits, Search);
 	}
 
 	View.Sites.Sort([](const FFrontierSite& Left, const FFrontierSite& Right)
@@ -1134,7 +1172,7 @@ FExplorationView FKnowledgeExploration::BuildView(
 
 	for (const FActiveFactionAction& Active : Self.ActiveActions)
 	{
-		if (Active.KnowledgeJob.IsSet() && !Active.KnowledgeJob.IsInvestigation() &&
+		if (Active.KnowledgeJob.IsSet() && !Active.KnowledgeJob.SeeksSomebody() &&
 			View.FindSite(Active.KnowledgeJob.SiteId) == INDEX_NONE)
 		{
 			LostTargets.AddUnique(Active.KnowledgeJob.SiteId);
@@ -1215,7 +1253,7 @@ void FKnowledgeExploration::GetCoverage(
 
 			const FOutlook Outlook = GetOutlook(Target, FindExpected(Progress, Index), ForecastDay);
 
-			if (Term.Mode == ECoverageMode::FirstReading)
+			if (Term.Mode != ECoverageMode::Freshness)
 			{
 				OutKnown += Term.Weight * (Outlook.bHasReading ? 1.0 : Outlook.PartDone);
 				OutReachable += Term.Weight;
@@ -1325,7 +1363,7 @@ namespace LivingWorldExploration
 	}
 
 	/** What the job would relieve on the morning it reports, beyond all other work under way. */
-	static double GetInvestigationGain(
+	static double GetVisitGain(
 		const FExplorationView& View,
 		const FProjectedKnowledge& Completed,
 		const int32 ForecastDay,
@@ -1339,7 +1377,7 @@ namespace LivingWorldExploration
 		return GetPressure(View, Completed, ReportDay) - GetPressure(View, After, ReportDay);
 	}
 
-	static bool ChooseInvestigation(
+	static bool ChooseVisit(
 		const FExplorationView& View,
 		const FProjectedKnowledge& Completed,
 		const int32 ForecastDay,
@@ -1356,7 +1394,7 @@ namespace LivingWorldExploration
 		for (const FReadingTarget& Target : View.Targets)
 		{
 			// Areas are sorted too, so the first one is the nearest.
-			const FBelievedArea* Area = Target.FactId == Effect.FactId
+			const FBelievedArea* Area = Target.FactId == FKnowledgeExploration::GetSoughtFact(Effect)
 				? Target.Areas.FindByPredicate(
 					[&Effect](const FBelievedArea& Candidate) { return CanLookAt(Candidate, Effect); })
 				: nullptr;
@@ -1376,7 +1414,7 @@ namespace LivingWorldExploration
 				continue;
 			}
 
-			const double Gain = GetInvestigationGain(View, Completed, ForecastDay, Action, Job);
+			const double Gain = GetVisitGain(View, Completed, ForecastDay, Action, Job);
 			const double Cost = Effect.Access == EScoutAccess::Remote ? 0.0 : Area->RouteCost;
 
 			if (Gain > BestGain + (bFound ? SmallCredit : 0.0) ||
@@ -1408,14 +1446,14 @@ bool FKnowledgeExploration::ChooseJob(
 
 	OutJob = FKnowledgeJob();
 
-	if (IsInvestigation(&Action) ? View.Targets.IsEmpty() : View.OpenSites.IsEmpty())
+	if (SeeksSomebody(&Action) ? View.Targets.IsEmpty() : View.OpenSites.IsEmpty())
 	{
 		return false;
 	}
 
 	const FProjectedKnowledge Completed = CompleteActiveWork(View, Progress, ForecastDay, ActiveActions, Actions);
-	return IsInvestigation(&Action)
-		? ChooseInvestigation(View, Completed, ForecastDay, ActiveActions, Action, OutJob)
+	return SeeksSomebody(&Action)
+		? ChooseVisit(View, Completed, ForecastDay, ActiveActions, Action, OutJob)
 		: ChooseSurvey(View, Completed, ForecastDay, ActiveActions, Action.KnowledgeEffect, OutJob);
 }
 
@@ -1435,7 +1473,7 @@ bool FKnowledgeExploration::IsJobUseful(
 	const FString SiteName = Job.SiteId.ToString();
 	const FKnowledgeEffect& Effect = Action.KnowledgeEffect;
 
-	if (!Job.IsSet() || Job.Route.IsEmpty() || Job.Route.Last() != Job.SiteId || Job.FactId != Effect.FactId)
+	if (!Job.IsSet() || Job.Route.IsEmpty() || Job.Route.Last() != Job.SiteId || Job.FactId != GetSoughtFact(Effect))
 	{
 		OutReason = TEXT("it has nothing to look at");
 		return false;
@@ -1444,15 +1482,17 @@ bool FKnowledgeExploration::IsJobUseful(
 	const FString SubjectName = Job.SubjectId.IsNone()
 		? FString::Printf(TEXT("whoever is at %s"), *SiteName) : Job.SubjectId.ToString();
 
+	const bool bContact = Effect.Mode == EKnowledgeMode::Contact;
+
 	if (IsBooked(ActiveActions, Job))
 	{
-		OutReason = Job.IsInvestigation()
-			? FString::Printf(TEXT("%s is already being investigated"), *SubjectName)
+		OutReason = Job.SeeksSomebody()
+			? FString::Printf(TEXT("%s is already being %s"), *SubjectName, bContact ? TEXT("contacted") : TEXT("investigated"))
 			: FString::Printf(TEXT("%s is already being surveyed"), *SiteName);
 		return false;
 	}
 
-	if (Job.IsInvestigation())
+	if (Job.SeeksSomebody())
 	{
 		const int32 TargetIndex = FindTarget(View, Job);
 
@@ -1466,7 +1506,7 @@ bool FKnowledgeExploration::IsJobUseful(
 
 	const int32 SiteIndex = View.FindSite(Job.SiteId);
 
-	if ((!Job.IsInvestigation() && SiteIndex == INDEX_NONE) ||
+	if ((!Job.SeeksSomebody() && SiteIndex == INDEX_NONE) ||
 		(Effect.Access == EScoutAccess::Route && !IsRouteBelieved(View, Job, Effect.MaxRouteCost)))
 	{
 		OutReason = FString::Printf(TEXT("the planned way to %s is no longer open as far as is known"), *SiteName);
@@ -1475,11 +1515,12 @@ bool FKnowledgeExploration::IsJobUseful(
 
 	const FProjectedKnowledge Completed = CompleteActiveWork(View, Progress, ForecastDay, ActiveActions, Actions);
 
-	if (Job.IsInvestigation())
+	if (Job.SeeksSomebody())
 	{
-		if (GetInvestigationGain(View, Completed, ForecastDay, Action, Job) <= SmallCredit)
+		if (GetVisitGain(View, Completed, ForecastDay, Action, Job) <= SmallCredit)
 		{
-			OutReason = FString::Printf(TEXT("there is nothing left to learn from investigating %s"), *SubjectName);
+			OutReason = FString::Printf(TEXT("there is nothing left to learn from %s %s"),
+				bContact ? TEXT("contacting") : TEXT("investigating"), *SubjectName);
 			return false;
 		}
 	}
@@ -1507,7 +1548,7 @@ void FKnowledgeExploration::AddProgress(
 
 	const FKnowledgeEffect& Effect = Action.KnowledgeEffect;
 
-	if (!Job.IsInvestigation())
+	if (!Job.SeeksSomebody())
 	{
 		const int32 SiteIndex = View.FindSite(Job.SiteId);
 

@@ -83,6 +83,7 @@ namespace LivingWorldBookLog
 		case EObservationMethod::Investigation: return TEXT("Investigation");
 		case EObservationMethod::Broadcast: return TEXT("Broadcast");
 		case EObservationMethod::External: return TEXT("External");
+		case EObservationMethod::Contact: return TEXT("Contact");
 		}
 
 		return TEXT("unknown");

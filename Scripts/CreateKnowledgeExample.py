@@ -11,8 +11,10 @@ to the values below, so change values here rather than in the editor if you want
 the script useful. No other asset is read or changed.
 
 The story: the River Guild has a scout, the Harbor League has ears. The scout maps the
-valley and finds out how strong the Highland Clan is. The guild tells the league. Both
-train guards against a clan that neither of them could name on the first day.
+valley and finds a fortress under a banner nobody knows. It counts the guards there, the
+guild tells the league, and both train guards against a group they cannot name. Then the
+guild sends the scout as an envoy. From that day it knows that this is the Highland Clan,
+everything it knew about the banner stands under that name, and the league is told.
 """
 
 import unreal
@@ -78,6 +80,8 @@ measured = resource("ExampleMeasuredRivals", "MeasuredRivals", "Rivals measured"
 measurable = resource("ExampleMeasurableRivals", "MeasurableRivals", "Rivals to measure")
 fresh = resource("ExampleFreshReports", "FreshReports", "Fresh reports on rivals")
 refreshable = resource("ExampleRefreshableReports", "RefreshableReports", "Reports to keep fresh")
+identified = resource("ExampleIdentifiedGroups", "IdentifiedGroups", "Groups known by name")
+identifiable = resource("ExampleIdentifiableGroups", "IdentifiableGroups", "Groups to know by name")
 
 # --- Stats and units -------------------------------------------------------------------
 
@@ -140,6 +144,9 @@ rival_need = need("ExampleKnowTheRivals", "KnowTheRivals", "Know the rivals", me
                   1.0, 20.0, 0.25, [term(unreal.CoverageMode.FIRST_READING, STRENGTH_FACT)], 1.0)
 fresh_need = need("ExampleStayInformed", "StayInformed", "Stay informed", fresh, refreshable,
                   0.65, 8.0, 0.1, [term(unreal.CoverageMode.FRESHNESS, STRENGTH_FACT)])
+# Less urgent than knowing how strong somebody is: an unknown army is a threat either way.
+name_need = need("ExampleKnowTheBanners", "KnowTheBanners", "Know who they are", identified, identifiable,
+                 1.0, 12.0, 0.25, [term(unreal.CoverageMode.IDENTIFIED)], 1.0)
 
 
 def goal(name, goal_id, display, *needs):
@@ -151,6 +158,7 @@ provide = goal("ExampleProvide", "Provide", "Provide", supply_need)
 defend = goal("ExampleDefend", "Defend", "Defend", safety_need)
 explore = goal("ExampleExplore", "Explore", "Explore", map_need)
 watch = goal("ExampleWatch", "Watch", "Watch the rivals", rival_need, fresh_need)
+meet = goal("ExampleMeet", "Meet", "Get in contact", name_need)
 
 # --- Actions ---------------------------------------------------------------------------
 
@@ -170,12 +178,19 @@ gather = action("ExampleGather", "Gather", "Gather supplies", provide, (labor, 2
 train = action("ExampleTrainGuard", "TrainGuard", "Train a guard", defend,
                resource_costs=[make(unreal.ResourceAmount, resource=supplies, amount=6.0)],
                unit_conversions=[make(unreal.UnitConversionAmount, from_unit=villager, to_unit=guard, count=1.0)])
-# Both need the same ranger, so a faction with one of them has to choose.
+# All three need the same ranger, so a faction with one of them has to choose.
 survey = action("ExampleSurvey", "Survey", "Survey a site", explore, (scouting, 1.0),
                 knowledge_effect=make(unreal.KnowledgeEffect, mode=unreal.KnowledgeMode.SURVEY))
 investigate = action("ExampleInvestigate", "Investigate", "Investigate a rival", watch, (scouting, 1.0), 2,
                      knowledge_effect=make(unreal.KnowledgeEffect, mode=unreal.KnowledgeMode.INVESTIGATE,
                                            fact_id=STRENGTH_FACT, discovery_effort=2, reliability=0.95))
+# Talks to them openly and brings a gift, so both sides know each other afterwards. A
+# prisoner, a raid or a search of their camp would be further actions with the same effect,
+# other costs and crews, and noticed or not as the author sees fit.
+envoy = action("ExampleSendEnvoy", "SendEnvoy", "Send an envoy", meet, (scouting, 1.0), 2,
+               resource_costs=[make(unreal.ResourceAmount, resource=supplies, amount=5.0)],
+               knowledge_effect=make(unreal.KnowledgeEffect, mode=unreal.KnowledgeMode.CONTACT,
+                                     noticed=True, discovery_effort=1, reliability=1.0))
 
 # --- Rules -----------------------------------------------------------------------------
 
@@ -230,12 +245,12 @@ content = asset("ContentSets", "DA_ContentSet_KnowledgeExample", unreal.LivingWo
                 display_name="Knowledge Example",
                 description="Everything the knowledge example needs. Uses nothing from other sets.",
                 resources=soft([supplies, mouths, strength, threat, known_sites, reachable_sites,
-                                measured, measurable, fresh, refreshable]),
+                                measured, measurable, fresh, refreshable, identified, identifiable]),
                 stats=soft([labor, scouting, sight, might, appetite, strength_stat, mouths_stat]),
                 units=soft([villager, guard, ranger]),
-                needs=soft([supply_need, safety_need, map_need, rival_need, fresh_need]),
-                goals=soft([provide, defend, explore, watch]),
-                actions=soft([gather, train, survey, investigate]),
+                needs=soft([supply_need, safety_need, map_need, rival_need, fresh_need, name_need]),
+                goals=soft([provide, defend, explore, watch, meet]),
+                actions=soft([gather, train, survey, investigate, envoy]),
                 simulation_rules=soft([meals]), evaluation_rules=soft([strongest]))
 
 
@@ -258,6 +273,13 @@ def fact_key(kind, subject, fact):
 toll = make(unreal.KnowledgeSeed, key=fact_key("Site", "Harbor", TOLL_FACT),
             value=make(unreal.FactValue, number=5.0))
 
+
+def knows(faction_id):
+    """An old acquaintance. Whoever is not introduced like this is a stranger."""
+    return make(unreal.KnowledgeSeed, key=fact_key("Faction", faction_id, "Faction.Exists"),
+                value=make(unreal.FactValue, kind=unreal.FactValueKind.BOOL, value=True))
+
+
 knowledge = make(unreal.KnowledgeSettings, sight_stat=sight, facts=[
     # Public, so that neighbours may pass it on. A row replaces the half-life as well,
     # which is 4 days for every amount unless it is written here.
@@ -269,10 +291,11 @@ knowledge = make(unreal.KnowledgeSettings, sight_stat=sight, facts=[
 scenario = asset("Scenarios", "DA_Scenario_KnowledgeExample", unreal.ScenarioDefinition,
                  scenario_id="Scenario.KnowledgeExample", authored_geography=geography, content_sets=soft([content]),
                  enable_knowledge=True, knowledge=knowledge, faction_starts=[
-                     start("RiverGuild", "Guild", "River Guild", "Crossing", 8, 2, 1, curiosity=1.0),
+                     start("RiverGuild", "Guild", "River Guild", "Crossing", 8, 2, 1, curiosity=1.0,
+                           starting_reports=[knows("HarborLeague")]),
                      # No ranger: all it ever learns about the valley, it is told. It
                      # announces its own strength for everybody to hear.
-                     start("HarborLeague", "League", "Harbor League", "Harbor", 8, 2, 0, starting_reports=[toll],
+                     start("HarborLeague", "League", "Harbor League", "Harbor", 8, 2, 0, starting_reports=[toll, knows("RiverGuild")],
                            disclosure=[make(unreal.MetricDisclosure, fact_id=STRENGTH_FACT,
                                             mode=unreal.Disclosure.BROADCAST)]),
                      start("HighlandClan", "Clan", "Highland Clan", "Fortress", 14, 12, 0),

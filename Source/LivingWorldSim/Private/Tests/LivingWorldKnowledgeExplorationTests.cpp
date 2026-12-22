@@ -119,9 +119,12 @@ bool FLivingWorldExplorationReportTest::RunTest(const FString& Parameters)
 	Look(TEXT("Village"), {}, true, 1, [this](FWorld& World)
 	{
 		const FKnowledgeReport* Owner = World.Find(Explorer, SiteKey(TEXT("Village"), FKnowledgeModel::SiteOwnerFactId));
-		TestTrue(TEXT("The owner is identified"), Owner && Owner->Value.Entity.Id == TEXT("Settlers"));
+		const FName Banner = World.NameOf(Explorer, TEXT("Settlers"));
+		TestTrue(TEXT("The owner is somebody unknown"),
+			Owner && FKnowledgeIdentity::IsStandIn(Banner) && Owner->Value.Entity.Id == Banner);
 		TestTrue(TEXT("...by a survey"), Owner && Owner->Method == EObservationMethod::Survey);
-		TestTrue(TEXT("...and so known to exist"), World.KnowsFaction(Explorer, TEXT("Settlers")));
+		TestTrue(TEXT("...who is known to exist, but not by name"),
+			World.KnowsFaction(Explorer, Banner) && !World.KnowsFaction(Explorer, TEXT("Settlers")));
 		TestTrue(TEXT("Finished surveys are cleared"), World.State.Knowledge.PendingObservations.IsEmpty());
 	});
 
@@ -139,6 +142,8 @@ bool FLivingWorldExplorationReportTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("...but somebody is there"), Presence && Presence->Value.bValue);
 		TestFalse(TEXT("...and who it is stays unknown"), World.KnowsFaction(Explorer, TEXT("Nomads")));
 		TestEqual(TEXT("...with no sighting"), World.SightedAt(Explorer, TEXT("Nomads")), FName(NAME_None));
+		TestEqual(TEXT("...except of an unknown banner"),
+			World.SightedAt(Explorer, World.NameOf(Explorer, TEXT("Nomads"))), FName(TEXT("Glade")));
 	});
 	Look(TEXT("Glade"), {}, false, 1, [&](FWorld& World)
 	{

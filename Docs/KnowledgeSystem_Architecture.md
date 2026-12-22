@@ -1,6 +1,6 @@
 # Living World Sim | How the knowledge system is built
 
-**Describes:** the code on 22 December 2026, steps 1 to 7. Steps 1 to 3 are committed as `402bd2f` and `5f11d4b`, step 4 as `fd9dae4`, step 5, exploration, as `7ba6fa5`, and step 6, investigation, as `851277c`. Step 7, questions from Blueprints, saving and an example scenario, is `bf0d526`. The corrected income forecast in section 10 is `aa22f45`. The fix for visits that never ended, in section 5b, and the planning-length measurement in section 10 were committed together with this version of the document.
+**Describes:** the code on 22 December 2026, steps 1 to 7. Steps 1 to 3 are committed as `402bd2f` and `5f11d4b`, step 4 as `fd9dae4`, step 5, exploration, as `7ba6fa5`, and step 6, investigation, as `851277c`. Step 7, questions from Blueprints, saving and an example scenario, is `bf0d526`. The corrected income forecast in section 10 is `aa22f45`. The fix for visits that never ended, in section 5b, and the planning-length measurement in section 10 are `2a40e24`. Contacts, in section 5c, separate seeing a group from knowing who it is. They are built on top of `2a40e24` and were committed together with this version of the document.
 
 **Companion:** [KnowledgeSystem_Design.md](KnowledgeSystem_Design.md) says what was intended. This document says what exists. Section 12 lists where they differ.
 
@@ -18,6 +18,7 @@ How firmly the code enforces that varies:
 |---|---|
 | Evaluation and forecast | **Structure.** `FKnowledgeModel::EvaluateRule` and `BuildForecast` receive one book, the settings and a day. They have no world to read. |
 | One faction's observation | **Mostly structure.** `FObserver` works from a frozen copy of the world, not the live state. That copy does contain hidden units, so the class itself must hold them back. Tests check this. |
+| Names of unknown groups | **Structure, at one gate.** Observation and sharing work with real factions. `FKnowledgeIdentity::Admit` replaces every name a faction does not know before anything reaches its book, and during a run nothing else adds reports to a book. The list that connects stand-ins with real factions is hidden from Blueprints. |
 | Planner and other factions' reports | **Structure.** The planner receives predicted amounts, not reports or sources. |
 | Planning surveys and investigations | **Structure.** `FKnowledgeExploration::BuildView` receives one faction's own record, its presences and its own unfinished work. It has no world to read. The planner gets the resulting list of believed sites and factions. It can only add "work done" and "a report is expected on day X" to it, never sites, ways, owners or amounts. |
 | Planner and other factions' units | **Convention.** `FPlanningData::UnitGroups` holds every faction's units. `FPlanningModel::CreateState` keeps only the faction's own. No test targets this. |
@@ -29,7 +30,7 @@ How firmly the code enforces that varies:
 
 ## 2. The pieces
 
-**Five services do the work, and the subsystem only connects them.** A service here is a plain C++ class with no stored state. Three more do no simulation work: `FKnowledgeBookLog` describes a book as text, `FKnowledgeQueries` answers questions about one, and `FSimulationSaveModel` prepares a state for saving.
+**Six services do the work, and the subsystem only connects them.** A service here is a plain C++ class with no stored state. Three more do no simulation work: `FKnowledgeBookLog` describes a book as text, `FKnowledgeQueries` answers questions about one, and `FSimulationSaveModel` prepares a state for saving.
 
 ```mermaid
 flowchart TD
@@ -40,7 +41,8 @@ flowchart TD
     W[(Real world state)] --> KO
     KO -->|who met whom| KS[FKnowledgeSharing]
     KS -->|incoming reports| KO
-    KO -->|all reports of the day| KM
+    KO -->|all reports of the day, with real names| KI[FKnowledgeIdentity]
+    KI -->|in the words of each faction| KM
     KM <-->|merge and read| B[("Book of each faction")]
     B --> KS
     B --> KE[FKnowledgeExploration]
@@ -51,14 +53,15 @@ flowchart TD
     N --> P
     P --> X[Action execution]
     X --> W
-    X -->|finished surveys and investigations, for tomorrow| KO
+    X -->|finished surveys, investigations and contacts, for tomorrow| KO
 ```
 
 | Piece | Files | Owns | Must not know |
 |---|---|---|---|
 | Data types | `Types/KnowledgeTypes.h` | The shape of reports, books and settings | Any rules |
 | `FKnowledgeModel` | `Simulation/KnowledgeModel` | Trust, merging, evaluation, forecast, setup checks | The world, except during setup |
-| `FKnowledgeObservation` | `Simulation/KnowledgeObservation` | Sight, meetings, discovery effort, what surveys and investigations find, the order of the daily pass | What anybody will do with it |
+| `FKnowledgeIdentity` | `Simulation/KnowledgeIdentity` | Who knows whom, stand-ins for unknown groups, moving everything to the real name after a contact | How a contact came about |
+| `FKnowledgeObservation` | `Simulation/KnowledgeObservation` | Sight, who is near whom, discovery effort, what surveys, investigations and contacts find, the order of the daily pass | What anybody will do with it |
 | `FKnowledgeSharing` | `Simulation/KnowledgeSharing` | What is passed on, to whom, and the permission check | The map, and how a meeting came about |
 | `FKnowledgeBookLog` | `Simulation/KnowledgeBookLog` | The wording of the readable book log | The world, and where the lines are printed |
 | `FKnowledgeExploration` | `Simulation/KnowledgeExploration` | Which sites and factions a faction believes it can look at, how much of that it knows, which one is next, setup checks | The world, and what a look will find |
@@ -94,17 +97,24 @@ These facts are built in:
 | `Site.Presence` (somebody's units are here) | 2 | Public |
 | `Faction.Exists` | never ages | Public |
 | `Faction.Tags` | never ages | Restricted |
-| `Faction.Sighting` (the site where that faction was recognised) | 2 | Restricted |
+| `Faction.Sighting` (the site where that group was last seen) | 2 | Restricted |
 | `Metric.<ResourceId>` | 4 | Restricted |
 
-*Half-life* is the number of days until a report counts half as much. A *sighting* is an ordinary report whose value is a site. It is stored only when units are both in view and met. Units that are seen but not met produce only the anonymous `Site.Presence`. Two values take a report back: a presence of "no", and a sighting without a site. Only investigations create them.
+*Half-life* is the number of days until a report counts half as much. A *sighting* is an ordinary report whose value is a site. It is stored whenever units are in view, under the name of the group or under its stand-in. `Site.Presence` says only that somebody is there. Two values take a report back: a presence of "no", and a sighting without a site. Only investigations create them.
+
+**An unknown group has a stand-in, such as `Unknown.1`.** It is this faction's own word for one banner it does not recognise. The same group has the same stand-in at every site and after any time out of sight. Two groups have two. Another faction's `Unknown.1` may be somebody else. A stand-in appears wherever a faction's ID could: as the subject of a report and as the owner of a site. "Nobody owns it" stays a separate answer.
+
+**A faction knows another one when that name stands in its book,** from a starting report, from a contact, or because somebody said it. There is no separate list of acquaintances. Nobody knows anybody by default.
+
+`Faction.Identity` is the question who a group is. It is the target of a contact and can be guarded, but no report about it is ever stored: the answer is the name itself.
 
 **Where things live:**
 
 - **The book** (`FKnowledgeBook`) is on each faction, in `FFactionInstanceState::Knowledge`. `Claims` holds independent evidence. `Announcements` holds what factions say about themselves. Each keeps one winning report per fact, with no history. They are separate so that a statement cannot overwrite a measurement.
 - **Unfinished discoveries** are in `FLivingWorldSimulationState::Knowledge.EffortByObserver`, outside the book. An entry such as "3 of 4 days spent on hidden units at Woods" would itself reveal the hidden units. Units at a site have two entries there, one for watching and one for visits (`bVisit`). Section 5b says why.
-- **Finished surveys and investigations that have not reported yet** are in `State.Knowledge.PendingObservations`. An entry says who looks at which site, for which faction and amount, by which way and with what method. It never says what is there. The next morning's observation reads it and clears it.
-- **Reports the game handed in** are in `State.Knowledge.SubmittedReports` until the next morning. Section 11 describes them.
+- **Which stand-in means which faction** is in `State.Knowledge.UnknownGroupsByObserver`, outside the book. Only identity, observation and sharing read it. An entry goes away with a contact, and its number is never used again.
+- **Finished surveys, investigations and contacts that have not reported yet** are in `State.Knowledge.PendingObservations`. An entry says who looks at which site, for which faction and amount, by which way and with what method. It never says what is there. The next morning's observation reads it and clears it.
+- **Reports the game handed in** are in `State.Knowledge.SubmittedReports` until the next morning, and contacts it reported in `State.Knowledge.ReportedContacts`. Section 11 describes both.
 - **The truth about a faction**, meaning its real tags, guard levels and announcement choices, is on the faction but outside its book. Others learn it only through reports.
 - **Belief results** are stored as ordinary resource amounts on the faction, such as `LargestPerceivedThreatLevel`. That is why needs and plans required little change.
 
@@ -122,9 +132,11 @@ sequenceDiagram
     R->>R: Day +1, regenerate sites, sync stats
     R->>O: ObserveWorldForAllFactions, ObserveDay
     O->>O: FreezeWorld (snapshot)
-    O->>O: FObserver::Resolve (finished surveys and investigations) and Observe, per faction
+    O->>O: FObserver::Resolve (finished surveys, investigations, contacts) and Observe, per faction
+    O->>O: ApplyContacts (who learned whose name)
     O->>S: ExchangeReports, Exchange (yesterday's books)
-    S-->>O: Incoming reports
+    S-->>O: Incoming reports, and names that were told
+    O->>O: FKnowledgeIdentity::Admit, per faction
     O->>M: MergeReports, per faction
     O->>O: DropAnsweredEffort, LimitExternalKeys
     loop Each faction in turn
@@ -139,10 +151,10 @@ sequenceDiagram
 ```
 
 1. **Snapshot.** `FreezeWorld` copies owners, usable exits, unit locations and who is close enough to meet. Units busy with an action still count at their site.
-2. **Report surveys and investigations.** For each one that ended yesterday, `FObserver::Resolve` follows its planned way on the snapshot and reports what it finds. The snapshot holds real amounts only of the resources that somebody measures today. Sections 5a and 5b describe this.
-3. **Observe.** A faction is *present* where it owns a site or has units. It sees that site, plus sites further along the exits if its units have sight. Guarded facts need several days of effort, supplied at 1 per day.
-4. **Share.** Two factions talk only if each noticed the other. The speaker must also be able to reach the listener within `ContactCost`. They speak from yesterday's books, so news travels one meeting per day. What a survey or investigation found this morning is therefore told to others tomorrow at the earliest. Announcements are the exception: they are made fresh from the speaker's real amounts. Reports the game handed in since yesterday arrive in the same step.
-5. **Merge.** `MergeReports` picks one winner per fact.
+2. **Report surveys, investigations and contacts.** For each one that ended yesterday, `FObserver::Resolve` follows its planned way on the snapshot and reports what it finds. The snapshot holds real amounts only of the resources that somebody measures today. Sections 5a to 5c describe this.
+3. **Observe.** A faction is *present* where it owns a site or has units. It sees that site, plus sites further along the exits if its units have sight. Guarded facts need several days of effort, supplied at 1 per day. Seeing a group never says who it is, however near it is and however long it stays.
+4. **Share.** Two factions talk only if both knew each other's name yesterday evening, and each noticed the other today. The speaker must also be able to reach the listener within `ContactCost`. They speak from yesterday's books, so news travels one meeting per day. What a survey or investigation found this morning is therefore told to others tomorrow at the earliest. Announcements are the exception: they are made fresh from the speaker's real amounts. Reports the game handed in since yesterday arrive in the same step.
+5. **Translate and merge.** `Admit` puts the reports into the faction's own words: known names stay, unknown ones become stand-ins. Where it learned a name today, everything under the stand-in moves to the name first. Then `MergeReports` picks one winner per fact.
 6. **Evaluate.** `EvaluateRule` turns the book into an amount, which overwrites the output resource for the day. `UpdateExplorationNeeds` then writes, for each knowledge need, how much the faction knows and how much it could.
 7. **Forecast and plan.** `BuildForecast` repeats the evaluation for each coming day, assuming no news. `FPlanningModel::AdvanceForecastOneTick` applies those amounts as the planner imagines each day, and counts the surveys and investigations the plan would have finished. Each imagined morning also decides whether income is stable, with the same function as the real morning, `FPlanningModel::UpdateIncomeHistory`.
 8. **Execute.** Actions change the real world. Others can notice from tomorrow morning. A survey or investigation that ends today is only noted down for tomorrow.
@@ -206,7 +218,7 @@ It cannot go below 0. The cost per day of living with a shortfall (deficit expos
 
 | What it meets | What the faction learns |
 |---|---|
-| It arrives | The site's ways out, its owner, and that units are there, if any are in the open. Not whose they are |
+| It arrives | The site's ways out, its owner, and which groups have units there in the open. A group it does not know is named by its stand-in |
 | A way on the route does not exist | The true ways out of the last site it got to. Nothing about the target |
 | The real way costs more than `MaxRouteCost` | The true ways out of every site it passed. Nothing about the target |
 | Nobody of the faction is left where it set out | Nothing |
@@ -227,9 +239,9 @@ It cannot go below 0. The cost per day of living with a shortfall (deficit expos
 
 ## 5b. Investigating, from choice to report
 
-**An investigation sends people to where another faction is believed to be, and measures one amount of it.** It uses the same path as a survey: the same kind of job, the same planning and commitment, the same execution, and a report the next morning. Only the choice of target and the report differ.
+**An investigation sends people to where another group is believed to be, and measures one amount of it. It never says who an unknown group is.** It uses the same path as a survey: the same kind of job, the same planning and commitment, the same execution, and a report the next morning. Only the choice of target and the report differ.
 
-**1. Whom it could look at.** `BuildView` lists every faction the book connects with a place: a site it is said to own, or its latest sighting. A name or an announcement alone gives no place, so nobody can be sent. Units seen at a site that no known faction explains count as one more target, "whoever is there". A target counts only if some investigation the faction has the means for can get there, by a known way within `MaxRouteCost`, or from afar.
+**1. Whom it could look at.** `BuildView` lists every group the book connects with a place, known or not: a site it is said to own, or its latest sighting. A name or an announcement alone gives no place, so nobody can be sent. If the book only says that somebody is at a site, and no group in it explains that, there is one more target, "whoever is there". That happens when others passed on no more than that. A target counts only if some investigation the faction has the means for can get there, by a known way within `MaxRouteCost`, or from afar.
 
 **2. The need.** There are two new ways to count, beside Surveyed:
 
@@ -247,10 +259,10 @@ The formula is the one in section 5a. With `Freshness` and a `DesiredCoverageRat
 **5. The report.** The next morning `FObserver::Investigate` looks at the real site:
 
 - **The owner** is reported, as on a survey. Holding a site is done openly, so an owner counts as found.
-- **Units** are found if the effort covers the guard on their presence. Being found counts as contact, so it says who they are. It does not count as a meeting for exchanging reports.
-- **The amount and the tags** of the faction it was sent for are measured, each if enough effort has been spent. The value is the real one that morning, never zero for "none". If it was sent for "whoever is there", it measures everybody it found.
+- **Units** are found if the effort covers the guard on their presence. Being found shows which group it is, by name only if the name was known before.
+- **The amount** of the group it was sent for is measured if enough effort has been spent. An unknown group's amount is kept under its stand-in, so an unknown army is a threat like any other: `EvaluateRule` counts it, also with `bOnlyKnownEntities`. **Tags** are found the same way, but only for a faction known by name. Rules that filter on tags therefore ignore unknown groups. The value is the real one that morning, never zero for "none". If it was sent for "whoever is there", it measures everybody it found.
 - **Guards cost effort, never more.** Effort adds up over visits. With 2 effort per investigation, the five levels take 1, 1, 2, 2 and 3 visits. For an amount, the faction knows that it is not done yet. For hidden units it knows nothing, see step 6.
-- **Watching helps a visit and never costs it anything.** Units a faction can see, or is close enough to meet, also get 1 effort a day from watching. Watching from next door shows only that somebody is there. A visit also says who, and measures them. So hidden units have two counts:
+- **Watching helps a visit and never costs it anything.** Units a faction can see, or is close enough to meet, also get 1 effort a day from watching. Watching from next door shows which group is there. A visit also measures it. So hidden units have two counts:
 
   | Count | Grows by | Starts again at zero when |
   |---|---|---|
@@ -282,6 +294,42 @@ The expected value already contains aging and the work under way, so neither tri
 
 `41.67 = 100 × (1 − 70/120)`. With a real strength of 30 the same faction investigates too and never fortifies. Without the investigation it never fortifies, even against 120.
 
+## 5c. Contact, from unknown banner to name
+
+**A contact is the only kind of action that finds out who a group is.** It is a knowledge effect of its own beside Survey and Investigate, and uses the same path: the planner chooses the target, the action runs, and the result is there the next morning.
+
+**1. What makes a contact.** The code knows no diplomacy, attack, interrogation or stealth. An author makes them as separate actions with the mode `Contact`, which differ in costs, crew, duration, effort, reliability, tags and `bNoticed`. The rules never ask which one it was.
+
+**2. The need.** The coverage mode `Identified` counts each group with a known place: 1 if its name is known, and before that the share of the effort already spent. Such a need competes with food and defence by the normal score. The plan expects "we will know who they are on day X", never who.
+
+**3. The target** is one group from the book, by its stand-in. "Whoever is there" cannot be contacted. Only one contact at a time goes to the same group, whichever action makes it.
+
+**4. The visit.** The group must be found first, like on an investigation, so hidden units can be missed. Then the visit spends `DiscoveryEffort` on the name. The name's guard is `IdentityControl` on the scenario, or the faction's own entry for `Faction.Identity`. Effort adds up over visits, so guarded names take several and none is out of reach. A visit that does not succeed yet tells the others nothing about the visitor.
+
+**5. Noticed or not.** If the contact is noticed, both sides learn each other's name. If not, only the side that made it does. A noticed visitor is known afterwards even if it guards its own name.
+
+**6. What happens to the notes.** `Admit` moves everything under the stand-in to the real name: reports with their dates and trust, unfinished effort, running jobs, and the subsystem does the same for the plan. If the faction already held or was told something about that name, both reports go through the normal choice of a winner, and one is left. The army is counted once.
+
+**7. Hearing it from a third faction.** Someone who knows the name can say whose banner it is, as part of a report, under the usual rules: both must know each other and be within reach. A name is passed on only if it is open to everyone (guard Public, with the default rules), because nobody can be authorised for one name. Otherwise the report is passed on about "somebody", and the listener files it under its own stand-in. If the amount in it is guarded and the speaker does not know whose it is, it is not passed on, because the speaker cannot know whom the owner allows. Amounts are guarded by default, so by default the strength of an unknown army stays with whoever measured it. The example makes strength Public. Being told about somebody is not contact with them.
+
+**8. No leaks.** The numbers of stand-ins follow the order of discovery. Several groups first seen on one morning are ordered by `BannerKey`, a scrambled value made from how each faction starts, without its ID. Only between factions that start exactly alike, in the same place, does the ID decide. `Contact.TheRealIdShowsNowhere` runs two worlds that differ only in the strangers' IDs, in both orders of registration, and compares every answer, need, plan and score for 12 days.
+
+**One example, traced.** This is the knowledge example at 3 days of planning.
+
+| Day | River Guild | Harbor League |
+|---:|---|---|
+| 8 | A survey reaches the fortress. The book says `Site.Owner` = `Unknown.2`. (`Unknown.1` are the hermits) | |
+| 10 | Sends its ranger to look into the fortress | |
+| 12 | `Unknown.2`, `Metric.Strength` 120, day 12, trust 0.95. The believed threat rises from 20 to 115, and it trains two guards | |
+| 13 | Tells the league | Files it as its own `Unknown.1`: 120, day 12, trust 0.64. Trains two guards |
+| 15 | Sends the ranger as an envoy | |
+| 17 | `Unknown.2` is `HighlandClan`: 120, still day 12, trust 0.40. The clan knows the guild too | |
+| 18 | | Is told the name. `HighlandClan`: 120, still day 12, trust 0.27 |
+
+The believed threat on day 17 is 60, as aging alone gives. Learning the name changed no number.
+
+**Not there yet.** There is no combat, no prisoners and no diplomacy. An action called "attack" with a contact effect would find out a name and cost what its author set. It would cause no losses, no anger and no war. A later system does its own work and then calls `ReportContact`, see section 11.
+
 ## 6. When reports conflict
 
 **The most trusted report wins and the others are discarded. Reports are never averaged.** The comparison is in `IsPreferred`, used by `SelectWinner`, in this order:
@@ -311,10 +359,10 @@ An 80 trusted at 0.5 therefore beats a newer 150 trusted at 0.4. A fresh direct 
 | `EvaluateFactionEvaluationRules` | The original evaluation runs |
 | `MakeBeliefForecast` | Returns nothing, so plans hold beliefs constant |
 | `MakeExplorationView` | Returns nothing |
-| `FScenarioModel::BuildFactions` | Factions get no knowledge needs and no survey or investigation actions |
-| `MakeHorizonPlannerInput` | Survey and investigation actions are removed, so their duration cannot stretch the days a plan is judged over |
+| `FScenarioModel::BuildFactions` | Factions get no knowledge needs and no survey, investigation or contact actions |
+| `MakeHorizonPlannerInput` | Those actions are removed, so their duration cannot stretch the days a plan is judged over |
 | `ObserveWorldForAllFactions`, `LogKnowledgeBook` | The daily book log prints nothing. Asked directly, it says in one line that knowledge is off |
-| Every Blueprint question, `SubmitObservation` | The answer is `KnowledgeOff`, or an empty list. A report is refused |
+| Every Blueprint question, `SubmitObservation`, `ReportContact` | The answer is `KnowledgeOff`, or an empty list. A report or contact is refused |
 
 The day counter, the empty data fields and the planner's forecast-day counter still exist when it is off.
 
@@ -335,7 +383,8 @@ The day counter, the empty data fields and the planner's forecast-day counter st
 | `Knowledge.Facts` | empty | New facts, or changes to built-in ones |
 | `Knowledge.ControlRules` | effort 1, 2, 3, 4, 5 | Days of passive effort for Public, Restricted, Confidential, Secret, TopSecret. `Relay` is Open for Public and AuthorizedOnly for the rest |
 | `Knowledge.SightStat` | none | Unit stat that says how many connections a unit sees. None means its own site only |
-| `Knowledge.ContactCost` | 1 | Highest travel cost at which factions meet. 0 means the same site |
+| `Knowledge.ContactCost` | 1 | Highest travel cost at which factions that know each other exchange reports. 0 means the same site. Being this near identifies nobody |
+| `Knowledge.IdentityControl` | Public | How guarded names are. It sets the effort a contact takes, and whether others may pass a name on |
 | `Knowledge.RelayReliability` | 0.8 | Trust kept per retelling. 0 turns sharing off |
 | `Knowledge.ReportsPerContact` | 8 | Reports one faction gives another per day. 0 turns sharing off |
 | `Knowledge.MaxExternalKeysPerObserver` | 1024 | Limit on designer facts per faction. Built-in facts do not count |
@@ -348,9 +397,9 @@ Each row in `Facts` has `FactId`, `SubjectKind`, `ValueKind` (Number), `HalfLife
 
 | Field | Default | Effect |
 |---|---|---|
-| `StartingReports` | empty | What it believes at the start. Each has `Key`, `Value`, `AgeDays` (0), `Reliability` (1) and `SourceId` (none, meaning itself). They may be wrong on purpose |
+| `StartingReports` | empty | What it believes at the start. Each has `Key`, `Value`, `AgeDays` (0), `Reliability` (1) and `SourceId` (none, meaning itself). They may be wrong on purpose. **Factions that know each other from the start need a `Faction.Exists` report, set to true, on each side.** Any other report that names a faction does the same |
 | `EntityTags` | empty | What kind of faction it really is |
-| `InformationControls` | empty | Its own guard level per metric. On `Site.Presence`, a higher level hides its units |
+| `InformationControls` | empty | Its own guard level per metric. On `Site.Presence`, a higher level hides its units. On `Faction.Identity`, it guards the name |
 | `Disclosure` | empty | Per metric: `Mode` (Private, or Broadcast to announce it) and `AuthorizedRecipients`, who others may tell while it is guarded |
 | `Curiosity` | 0 | How much more than others it wants to know, from 0 to 1. Only needs with a `CuriosityWeight` respond |
 
@@ -360,8 +409,8 @@ Each row in `Facts` has `FactId`, `SubjectKind`, `ValueKind` (Number), `HalfLife
 |---|---|---|
 | `OutputResource`, `MetricDefinition` | none | The belief written, and the resource it is about |
 | `AggregationMode` | Max | How several factions combine: Max, Min, Sum or Average |
-| `bOnlyKnownEntities` | off | On counts only factions known to exist. Off also counts a report about a faction never identified |
-| `RequiredEntityTags`, `ExcludedEntityTags` | empty | Filter on observed tags. Unknown tags fail either filter |
+| `bOnlyKnownEntities` | off | On counts only groups the book says exist, with or without a name. Off also counts an amount reported about somebody the book says nothing else of |
+| `RequiredEntityTags`, `ExcludedEntityTags` | empty | Filter on observed tags. Unknown tags fail either filter, so a group without a name never passes one |
 | `RequiredRelationshipTags`, `ExcludedRelationshipTags` | empty | Not supported. The scenario is refused if either is set |
 | `UnknownMetricPrior` | 0 | What fading reports drift towards |
 | `bUsePriorWhenEmpty` | off | With no reports, use the prior instead of the floor |
@@ -370,28 +419,29 @@ Each row in `Facts` has `FactId`, `SubjectKind`, `ValueKind` (Number), `HalfLife
 
 The entity filters, `bOnlyKnownEntities` and the prior settings do nothing when knowledge is off.
 
-**Exploration and investigation.** Five assets are needed for either: a need, two resources for it, an action, and a goal that connects need and action. The knowledge example has all of them.
+**Exploration, investigation and contact.** Five assets are needed for each: a need, two resources for it, an action, and a goal that connects need and action. The knowledge example has all of them.
 
 *On the need* (`UNeedDefinition`):
 
 | Field | Default | Effect |
 |---|---|---|
-| `KnowledgeTerms` | empty | At least one entry makes it a knowledge need. `Mode` is Surveyed, FirstReading or Freshness. `FactId` is `Metric.<ResourceId>` for the last two, and empty for Surveyed. `Weight` (1) balances several entries |
+| `KnowledgeTerms` | empty | At least one entry makes it a knowledge need. `Mode` is Surveyed, FirstReading, Freshness or Identified. `FactId` is `Metric.<ResourceId>` for FirstReading and Freshness, and empty for the others. `Weight` (1) balances several entries |
 | `CuriosityWeight` | 0 | 0 means every faction cares the same. 1 means the most curious care twice as much |
 | `TrackedResource`, `BaselineResource` | none | Two resources used for nothing else. They receive "known" and "reachable" |
-| `DesiredCoverageRatio` | 3 | **Must be changed.** At most 1. 0.5 means content with half. The tests use 1 for Surveyed and FirstReading, 0.65 for Freshness |
+| `DesiredCoverageRatio` | 3 | **Must be changed.** At most 1. 0.5 means content with half. The tests use 1 for Surveyed, FirstReading and Identified, 0.65 for Freshness |
 | `NeedScoreScale` | 100 | How much knowing matters against other needs. The tests use 20, and 8 for Freshness |
 
 *On the action* (`UActionDefinition`), under `KnowledgeEffect`:
 
 | Field | Default | Effect |
 |---|---|---|
-| `Mode` | None | Survey maps a site. Investigate measures a faction |
-| `FactId` | none | What an investigation measures: `Metric.<ResourceId>`, required. Leave empty on a survey |
-| `Access` | Route | Remote looks from afar and needs no way, only a place the book names. Investigations only. It needs a price (units, a cost or a reservation) and `MaxRouteCost` 0 |
-| `Reliability` | 1 | Trust in the result. For the faction's own map see section 6. On an investigation it applies to the amount and the tags |
+| `Mode` | None | Survey maps a site. Investigate measures a group. Contact finds out who a group is |
+| `FactId` | none | What an investigation measures: `Metric.<ResourceId>`, required. Leave empty on the others |
+| `bNoticed` | on | Contacts only. On: both sides know each other afterwards. Off: only the one who made it |
+| `Access` | Route | Remote works from afar and needs no way, only a place the book names. Not for surveys. It needs a price (units, a cost or a reservation) and `MaxRouteCost` 0 |
+| `Reliability` | 1 | Trust in the result. For the faction's own map see section 6. On an investigation it applies to the amount and the tags. On a contact it is the trust in knowing who they are. It never gives a wrong name, and no rule uses it yet |
 | `MaxRouteCost` | 0 | Farthest site by travel cost. 0 means any distance |
-| `DiscoveryEffort` | 1 | Effort per survey for each fact. More helps against guarded facts. Hidden units are found only by investigations. The tests use 2 for those, enough for the default guard on amounts |
+| `DiscoveryEffort` | 1 | Effort per survey for each fact. More helps against guarded facts. On a contact it counts against the guard on the name. Hidden units are found only by investigations and contacts. The tests use 2 for those, enough for the default guard on amounts |
 
 What a survey costs, whom it needs and how long it takes are the action's normal settings. `DurationDays` must be at least 1. Leave `TargetMode` at None, because the planner chooses the site and the faction. Set `MinimumPlanScore` to 0: its default of 1 would stop a faction before the last few sites, which are worth little each.
 
@@ -409,9 +459,10 @@ A scenario with knowledge on is refused if any of this is inconsistent, for exam
 |---|---|---|
 | `Knowledge Book \| Day` | Book log | Per faction: every report, then every belief and what decided it |
 | `Observation \| Day` | Evaluation details | Per faction: counts of known facts, reports learned today, announcements held |
-| `Survey \| Day`, `Investigation \| Day` | Evaluation details | A finished survey or investigation: the site, whom it looked for, the way, and how it ended. This is for you. The faction sees only its reports |
-| `Investigation target \| Day` | Evaluation details | Each faction it could investigate: where, how old and trusted its report is, effort spent and expected |
-| `Exploration \| Day` | Evaluation details | Per knowledge need: how much is known and could be, open sites, factions to investigate, curiosity, and whether the means are missing |
+| `Identified \| Day` | Evaluation details | A faction learned who one of its unknown groups is. For you only: it shows both names |
+| `Survey \| Day`, `Investigation \| Day`, `Contact \| Day` | Evaluation details | A finished survey, investigation or contact: the site, whom it looked for, the way, and how it ended. This is for you. The faction sees only its reports |
+| `Investigation target \| Day` | Evaluation details | Each group it could investigate or contact: what for, where, how old and trusted its report is, effort spent and expected |
+| `Exploration \| Day` | Evaluation details | Per knowledge need: how much is known and could be, open sites, groups to look into, curiosity, and whether the means are missing |
 | `Belief Evaluation \| Day` | Evaluation details | Old and new amount, readings used, whether the fallback or floor applied |
 | `Need Eval` | Evaluation details | How the belief became a need |
 | `Pre-Planning Threat Diagnostic` | Planning summary | Threat, strength and top action |
@@ -441,9 +492,14 @@ Tests are under `LivingWorldSim.Knowledge`:
 | What if they moved away? | `Investigation.ARivalWhoMovedOrVanishedIsNotMeasured` |
 | When does a faction investigate, and whom? | `Investigation.HungerComesFirstAndFreshReportsAreLeftAlone`, `Investigation.TheMostUsefulSubjectIsChosen` |
 | What counts as a surprise? | `Investigation.OnlyARealSurpriseCausesANewPlan` |
+| Does seeing somebody ever say who it is? | `Contact.SeeingNeverSaysWho`, `Contact.OneBannerIsOneGroupAndTwoAreTwo` |
+| Does the real name leak? | `Contact.TheRealIdShowsNowhere` |
+| What does a contact change? | `Contact.WhatWasKnownCarriesOver`, `Contact.NoticedTellsBothUnnoticedOne`, `Contact.UnknownGroupsSurviveASave` |
+| When does a faction make contact, and does it stop? | `Contact.AContactCompetesWithUrgentNeeds`, `Contact.NobodyTriesForever` |
+| Who talks to whom, and who may say a name? | `Contact.OnlyAcquaintancesExchangeReports`, `Contact.AThirdFactionSaysWhoseBannerItIs` |
 | How does news travel? | `Sharing.ReportsTravelOneMeetingADay`, `Sharing.ReportsFollowTheRoads` |
 | Who may be told? | `Sharing.GuardedReportsNeedPermissionAtEveryStep`, `Investigation.ResultsAreSharedOnlyWithinPermission` |
-| Does order matter? | `Sharing.ThirtyDaysInAnyOrder`, `Observation.FiveRegionThirtyDaysInAnyOrder`, `Exploration.FiveRegionThirtyDaysInAnyOrder`, `Investigation.FiveRegionThirtyDaysInAnyOrder`, `Exploration.LessTrustedSurveysDoNotDependOnArrival` |
+| Does order matter? | `Sharing.ThirtyDaysInAnyOrder`, `Observation.FiveRegionThirtyDaysInAnyOrder`, `Exploration.FiveRegionThirtyDaysInAnyOrder`, `Investigation.FiveRegionThirtyDaysInAnyOrder`, `Contact.OrderDoesNotMatterForThirtyDays`, `Exploration.LessTrustedSurveysDoNotDependOnArrival` |
 | Is the book log right, and harmless? | `BookLog.EveryReportIsOneReadableLine`, `BookLog.BeliefsNameTheReportsBehindThem`, `BookLog.LoggingChangesNothing` |
 | Do Blueprint answers match, and do they leak? | `Queries.AnswersMatchTheBook`, `Queries.NothingHiddenShows`, `Queries.OwnProgressIsTold`, `Queries.BlueprintsCanUseAllOfIt` |
 | What can the game report? | `Queries.TheGameCanReportDesignerFacts`, `Queries.WrongFactsAreNamedAndKeepTheOldWorld` |
@@ -451,7 +507,7 @@ Tests are under `LivingWorldSim.Knowledge`:
 | Does it hold at the size the spec asks for? | The four `Product` tests |
 | Does a loaded game go on the same? | `LivingWorldSim.Save.AContinuedRunMatchesAnUninterruptedOne`, and two more under `LivingWorldSim.Save` |
 | Do plans unfold as imagined? | `LivingWorldSim.Planning.Forecast.PlansUnfoldAsImagined`, `Planning.Forecast.RealSurprisesStillCount`, `Planning.Forecast.DifferentPastsAreNotMerged`, `Planning.Forecast.FiveRegionReview` |
-| Why was my setup refused? | The five `InvalidSetup…` tests list the refused cases |
+| Why was my setup refused? | The five `InvalidSetup…` tests and `Contact.WrongSetupsAreNamed` list the refused cases |
 
 **To inspect a book, read the book log.** Two Blueprint functions on the subsystem, under Living World Sim, Logging, print it. Python scripts in a headless run can call them too, as `set_knowledge_book_logging(True)` and `log_knowledge_book("Human1")`.
 
@@ -475,6 +531,9 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
 
 **Behaviour to expect:**
 
+- Knowing who somebody is changes little by itself so far. It allows talking, finding out tags, and passing the name on. Nothing makes a faction friendlier or more hostile.
+- Switching knowledge on in an existing scenario now makes everybody strangers. Without starting reports or a contact action, nobody exchanges reports, and announcements reach nobody. Only the knowledge example has knowledge on, and there the guild and the league are introduced to each other.
+- A name once known is never lost or doubted, and a faction cannot pretend to be somebody else.
 - Units do not travel, so meetings change only when units are created or lost, or when ownership or connections change.
 - At the default relay trust, a second-hand map report never replaces a first-hand one, even a newer one, because it is less trusted and maps do not age. If a road closes out of sight, a faction that once saw it open must look again itself.
 - Forecasts assume no news. If a neighbour announces every day, plans still expect that belief to fade, so they underestimate it.
@@ -497,15 +556,17 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
 
 - Two pairs of rules must stay in agreement. `SelectWinner` and `WouldReplace` both decide who wins, and `FirstHandObservationsWinTies` compares them over many pairs. `LimitExternalKeys` and `FExternalFloor` both decide what is forgotten.
 - **Fixed in step 5:** for facts that never age, the winner could depend on arrival order, once a faction's own look was less than fully trusted. Surveys can be, so this mattered now. The cause was a separate rule that threw out everything older than the own look, even when the better report it had beaten was already gone. That rule is replaced by the one in section 6. `LessTrustedSurveysDoNotDependOnArrival` tries every order of four such reports.
-- `KnowledgeModel.cpp` is about 1,620 lines and mixes four jobs: fact policies, merging, evaluation and setup validation.
+- `KnowledgeModel.cpp` is about 1,660 lines and mixes four jobs: fact policies, merging, evaluation and setup validation.
 - Facts are identified by text names, and policies are looked up by comparing text, often. With 50 factions all in contact, the last test runs averaged 19 to 23 ms per day for the knowledge pass, in an editor build.
 - **At the largest size in the spec, memory is fine, and a crowd where everybody meets everybody is slow.** Measured in an editor build. These are medians of two runs for the knowledge pass alone, without planning:
 
   | World | Knowledge pass per day |
   |---|---:|
-  | 50 factions, 1,000 sites, everybody sees and knows everything | 186 to 205 ms |
-  | 200 factions, each meets two neighbours | 10 to 11 ms, or 3 ms with sharing off |
-  | 200 factions, everybody meets everybody | 440 to 486 ms, or 77 to 80 ms with sharing off |
+  | 50 factions, 1,000 sites, everybody sees and knows everything | 186 to 205 ms, with contacts 133 ms |
+  | 200 factions, each meets two neighbours | 10 to 11 ms, or 3 ms with sharing off. With contacts 7 ms, or 2 ms |
+  | 200 factions, everybody meets everybody | 440 to 486 ms, or 77 to 80 ms with sharing off. With contacts 572 ms, or 35 ms |
+
+  The values with contacts come from one later run, with everybody introduced beforehand. The older code was not measured again on that day, so the differences are not a clean comparison.
 
   The first world holds 152,450 site reports, 22,050 faction reports and 200,000 ways in 50 MiB, about 1 MiB for each faction. The spec's 19 MiB was an estimate of the bare contents. One report takes 176 bytes.
 - Any further action makes planning slower, because the search has more to compare. FiveRegionTest, run alone in an editor build on one machine, before and after the corrected income forecast:
@@ -531,7 +592,7 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
 
   With knowledge off, the gain at 7 days disappears when the search compares more plans. It is also gone over 90 days, where 7 days was worse in 4 of 5 starts. With investigations it was worse in 5 of 7 starts. With knowledge on, 6 and 7 days help a little and reliably, but the needs are nearly met anyway. This is one map with one set of content, and each timing comes from one start on one machine. `LivingWorldSim.Measurement.PlanningLength` repeats the measurement. It does nothing unless started with `-LivingWorldMeasure=<name>`.
 - **The forecast still leaves out three things.** None matters for the current content. It does not refill a daily capacity that is not derived from units, it does not apply rules set to End Of Day, and it does not apply a resource's own minimum and maximum to upkeep. With knowledge off, it also assumes that threats stay as they are.
-- All 218 tests pass, and all 155 lines of the 30-day record match. Four tests are new for the visits that never ended, and one is the planning-length measurement, which skips itself. The suite ran as five groups, each in its own process, not as one run.
+- All 230 tests pass, and all 155 lines of the 30-day record match. Twelve tests are new for contacts. One is the planning-length measurement, which skips itself. The suite ran in groups, each in its own process, not as one run.
 
 | Easy to change later | Hard to change later |
 |---|---|
@@ -557,10 +618,11 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
 | `GetEvaluationEvidence` | What a rule concludes today, and each reading that counted |
 | `GetKnowledgeCoverage` | How much of what a knowledge need counts is known, and how much could be |
 | `GetKnownFrontier` | The sites it knows a way to, what is still unknown there, and the way |
-| `GetInvestigationTargets` | Whom it could investigate, where it would look, what it holds already, effort spent and expected |
-| `GetDiscoveryProgress` | Unfinished work on one fact |
+| `GetInvestigationTargets` | Whom it could investigate or contact, where it would look, what it holds already, effort spent and expected. `FactId` is `Faction.Identity` for a contact, and `bIdentified` says whether the name is known |
+| `GetDiscoveryProgress` | Unfinished work on one fact, or on `Faction.Identity` |
+| `IsUnknownGroup` | Whether an ID from any answer is a stand-in |
 
-A fact is asked for by subject kind (`Site` or `Faction`), subject ID and fact ID, such as `Faction`, `HighlandClan`, `Metric.Strength`.
+A fact is asked for by subject kind (`Site` or `Faction`), subject ID and fact ID, such as `Faction`, `HighlandClan`, `Metric.Strength`. For an unknown group the ID is its stand-in, such as `Unknown.2`. Asking with the real ID of a group the faction cannot name finds nothing, so an interface should show what the answers contain and not look anything up itself.
 
 **"Nothing known" is not zero.** Every answer except the list from `GetBeliefs` says which it is: `Found`, `NoEvidence`, `KnowledgeOff`, `UnknownFaction`, `UnknownDefinition` for a fact, need or rule that does not exist, or `NotTold`.
 
@@ -578,6 +640,12 @@ A faction never retells reports about itself, so make a toll a fact about a site
 
 Built-in facts are refused. A second source for owners or strengths could contradict the simulation. This function is the game speaking, so call it from trusted code only.
 
+### Contacts from the game
+
+**`ReportContact(ObserverId, TargetId, bNoticed, Reliability)` is the one place where a game system says that a contact was made.** Combat, diplomacy, prisoners or a searched camp would all call it when they are built. It takes the real factions. The next morning the observer knows who the target is, everything under the stand-in belongs to that faction, and if the contact was noticed the target knows the observer. They can exchange reports from the day after.
+
+It does nothing else, and guards do not matter to it: whether a prisoner talks is for the calling system to decide. It refuses unknown IDs, a faction meeting itself, and a reliability that is not above 0 and at most 1. Call it from trusted code only, and never show a player what it was called with.
+
 ### Saving
 
 **`SaveSimulation` copies the whole running simulation into one struct, and `RestoreSimulation` continues it exactly.** The project had no save system, and this is not a complete one. It is the part only this plugin can do.
@@ -590,18 +658,18 @@ Built-in facts are refused. A second source for owners or strengths could contra
 | Saved | Not saved |
 |---|---|
 | Day, map, units, resources, needs and their histories, running actions with their jobs | The definitions themselves. The save names them by ID |
-| Books, unfinished effort, finished work and submitted reports waiting for the morning | Planner and logging settings, which the game sets |
+| Books, stand-ins and what they mean, unfinished effort, finished work, submitted reports and reported contacts waiting for the morning | Planner and logging settings, which the game sets |
 | Each faction's current plan and its memory of recent unit conversions | |
 
 Plans and conversion memory belong to the planner, and the spec calls saving them separate work. They are included because exact continuation needs them: without the plans, 8 of 11 continued test runs made a different decision.
 
 **A save that does not fit is refused, and the running game stays as it was.** That covers an empty save, another version, another scenario, and an ID the content no longer has, which the message names. Added definitions are fine, and the old game does not use them. Changed numbers in a definition are not noticed: the game goes on with the new ones.
 
-**What a real save game still needs:** slots and menus, the state of the rest of the game, a way to convert saves when `CurrentSchemaVersion` rises, and compression if size matters. The example takes about 237 KB. A save from before the fix in section 5b still loads. Its visits to hidden units only start counting again.
+**What a real save game still needs:** slots and menus, the state of the rest of the game, a way to convert saves when `CurrentSchemaVersion` rises, and compression if size matters. The example took about 237 KB before contacts existed. A save from before the fix in section 5b should still load, with its visits to hidden units counting from the start. In a save from before contacts, factions keep the names they had learned by the old rule, and the order in which they number new groups seen on one morning can follow the real IDs. That was not tested.
 
 ### The example scenario
 
-**`DA_Scenario_KnowledgeExample` shows two factions preparing for a rival that neither could name on the first day.** It uses only its own 38 assets. They are in a `KnowledgeExample` folder below each type's folder, because the Asset Manager looks for each type in one place.
+**`DA_Scenario_KnowledgeExample` shows two factions preparing for a rival under an unknown banner, and then finding out who it is.** It uses only its own 43 assets. They are in a `KnowledgeExample` folder below each type's folder, because the Asset Manager looks for each type in one place.
 
 ```text
 Harbor --1-- Crossing --2-- Hills --2-- Pass --2-- Fortress
@@ -611,8 +679,8 @@ Harbor --1-- Crossing --2-- Hills --2-- Pass --2-- Fortress
 
 | Faction | Site | Role |
 |---|---|---|
-| River Guild | Crossing | Curious, with one ranger. The ranger surveys or investigates, never both at once |
-| Harbor League | Harbor | Nobody to send. Near enough to the guild to talk, and announces its own strength |
+| River Guild | Crossing | Curious, with one ranger, who surveys, investigates or goes as an envoy, one at a time. Knows the league from the start |
+| Harbor League | Harbor | Nobody to send. Near enough to the guild to talk, knows it from the start, and announces its own strength |
 | Highland Clan | Fortress | Strength 120, too far away for anybody to notice |
 | Hermits | Ruins | Hidden next door to the guild |
 
@@ -622,11 +690,15 @@ What happens:
 |---:|---|
 | 1 | The guild sees its surroundings and hears the league's announcement. It sends its ranger to check that |
 | 3 | The league's strength is measured. Surveys begin |
-| 5 | The hermits have been noticed, and the ranger looks into it. They are measured on day 7 |
-| 8 | A survey finds the fortress and its owner. The ranger sets out to measure the clan |
-| 10 | Strength 120. The believed threat jumps from 20 to 115, and the guild trains three guards |
-| 11 | The guild has told the league, which believes 84 and trains three guards too |
-| 12 to 30 | The report fades, and the guild refreshes it every four to six days. Each new report reaches the league a day later |
+| 5 | The hermits have been noticed as an unknown group, and the ranger looks into it. They are measured on day 7 |
+| 8 | A survey finds the fortress under a banner nobody knows. The ranger first goes to the hermits as an envoy and learns their name by day 10 |
+| 12 | The unknown group at the fortress has strength 120. The believed threat jumps from 20 to 115, and the guild trains two guards |
+| 13 | The guild has told the league, which believes 84 and trains two guards too. Neither knows whom they are arming against |
+| 17 | The envoy is back: it is the Highland Clan. The report from day 12 now stands under that name |
+| 18 | The guild has told the league the name |
+| 19 to 30 | The report fades, and the guild refreshes it from time to time. Each new report reaches the league a day later |
+
+`SendEnvoy` is a noticed contact that takes the ranger two days and costs 5 supplies. In 30 days the guild sends two envoys and makes ten investigations. Section 5c traces the reports.
 
 **Each part matters.** The test repeats the run with one part missing:
 
@@ -634,12 +706,13 @@ What happens:
 |---|---|
 | Sharing | The guild trains, the league never does |
 | Surveys | Nobody finds the clan, and nobody trains against it |
-| Investigations | The clan is found on day 4, but nobody learns that it is strong, and nobody trains against it |
+| Investigations | The clan is found on day 6 and named on day 8, but nobody learns that it is strong, and nobody trains against it |
+| Contacts | Both train on days 10 and 11, two days earlier because the ranger has less to do. Nobody ever learns whom they are arming against |
 | Knowledge | Everybody knows everything. Both train from day 1, and so do the hermits, who then have no supplies on 23 of 30 days |
 
 With knowledge on, the hermits train one guard on day 1 in every version. They start with one, and the floor of the threat rule asks for two.
 
-**It also holds for longer plans.** With 4 to 7 days of planning, the ranger looks into the hermits first and surveys from day 5 instead of day 3. The clan is still found on day 8 and measured on day 10, and each part still changes a decision. `TheStoryHoldsForLongerPlans` checks this.
+**It also holds for longer plans.** With 4 to 7 days of planning, the clan is found on day 10, measured on day 12 or 14, and named between days 12 and 16. At 6 days it is named before it is measured. Each part still changes a decision. `TheStoryHoldsForLongerPlans` checks this.
 
 **To run it without the editor,** in PowerShell:
 
@@ -647,11 +720,11 @@ With knowledge on, the hermits train one guard on day 1 in every version. They s
 & "U:\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "U:\UE5Projects\LivingWorldSim_5_9\LivingWorldSim.uproject" -ExecCmds="Automation RunTests LivingWorldSim.Knowledge.Example.EveryPartChangesADecision; Quit" -unattended -nullrhi -nosplash
 ```
 
-It takes about half a minute and writes `Saved/LivingWorldSim/KnowledgeExample.txt`: a summary of the five versions, then one line per faction and day.
+It takes about half a minute and writes `Saved/LivingWorldSim/KnowledgeExample.txt`: a summary of the six versions, then one line per faction and day.
 
 **In the editor,** `BP_SimRunner` has a `Scenario` and a `DaysToSim` variable. Choose `DA_Scenario_KnowledgeExample` and 30 on the runner in the level. This way was not tested, because no editor was opened for this work.
 
-**To change it,** edit the values in `Scripts/CreateKnowledgeExample.py` and run the script as its first lines describe. It brings all 38 assets back to its values, so changes made to them in the editor are lost.
+**To change it,** edit the values in `Scripts/CreateKnowledgeExample.py` and run the script as its first lines describe. It brings all 43 assets back to its values, so changes made to them in the editor are lost.
 
 ## 12. Differences from the design spec
 
@@ -663,13 +736,16 @@ It takes about half a minute and writes `Saved/LivingWorldSim/KnowledgeExample.t
 | Remove other factions' units before planning | The planner receives all, then filters |
 | Tags are learned by investigation | Also learned by sharing a site, after 2 days by default |
 | A full tie is decided by names | A faction's own observation comes first, then names |
-| No anonymous presence fact | `Site.Presence` added, and units are anonymous until met |
+| No anonymous presence fact | `Site.Presence` added |
+| Nearby factions learn who the other is | Being near or in view never says who. Only a contact, a starting report or somebody else does. Trevor decided this |
+| No stand-ins for unknown groups | Each faction has its own, and amounts and owners are kept under them |
+| An unidentified group is not measured | It is, and counts as a threat. Trevor decided this |
 | Unfinished effort is inside the book | Kept outside it, so it cannot reveal anything |
 | Guard override is part of `FMetricDisclosure` | A separate `InformationControls` list, which also covers hiding units |
-| Nearby factions exchange reports | Both must also have noticed each other |
-| A survey reports ways out and the owner | It also reports that units in the open are there, without saying whose. Trevor decided this |
+| Nearby factions exchange reports | Both must also know each other and have noticed each other |
+| A survey reports ways out and the owner | It also reports which groups have units there in the open, by stand-in if they are unknown. That units are reported was Trevor's decision |
 | A survey can target an area, or be done from afar | One known site per survey, always by a known way. Only investigations can be done from afar |
-| Investigations need an identified subject | They can also go to units nobody has recognised, and identify them. This is a reading of Trevor's rule about contact, not yet confirmed |
+| Investigations need an identified subject | They can also go to unknown groups, and measure them without identifying them |
 | Hidden units: not described for investigations | They take effort like any guarded fact, and leave no hint until found |
 | An absent subject invalidates the ownership at once | The ordinary owner report replaces it, so a guarded owner can take several visits |
 | Clear a sighting that proved wrong | A dated report says so, or a neighbour's old story would bring it back |

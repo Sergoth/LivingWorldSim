@@ -103,6 +103,17 @@ namespace LivingWorldKnowledgeInvestigationTests
 			return Live(ObserverId).Knowledge.Claims.Find(FactionKey(SubjectId, StrengthFact));
 		}
 
+		/** What the observer calls a faction: its name, a stand-in, or None if it never saw it. */
+		FName Called(FName FactionId, FName ObserverId = Explorer) const
+		{
+			if (Live(ObserverId).Knowledge.Claims.Contains(FactionKey(FactionId, FKnowledgeModel::FactionExistsFactId)))
+			{
+				return FactionId;
+			}
+			const FUnknownGroups* Groups = Truth().Knowledge.UnknownGroupsByObserver.Find(ObserverId);
+			return Groups ? Groups->StandInByFaction.FindRef(FactionId) : NAME_None;
+		}
+
 		float Amount(FName ResourceId) const
 		{
 			return Live().Resources.FindByPredicate(
@@ -360,6 +371,7 @@ bool FLivingWorldInvestigationHiddenTest::RunTest(const FString& Parameters)
 		}
 		TestTrue(TEXT("The trace is not followed twice"), Hiding->NeedValue(TEXT("Discovery")) == 0.f);
 		TestTrue(TEXT("Nothing was measured"), Hiding->Reading(TEXT("Nomads")) == nullptr);
+		TestTrue(TEXT("...and no banner was seen"), bNamed || Hiding->Called(TEXT("Nomads")).IsNone());
 
 		// The work is not lost: another two units, for whatever reason, find them.
 		Queue(Hiding->Truth(), { TEXT("Camp"), TEXT("Glade") }, NAME_None);
@@ -367,22 +379,25 @@ bool FLivingWorldInvestigationHiddenTest::RunTest(const FString& Parameters)
 		Hiding->Tick();
 		Gone->Tick();
 		TestTrue(TEXT("Enough effort finds who is hiding"),
-			Hiding->Live().Knowledge.Claims.Contains(FactionKey(TEXT("Nomads"), FKnowledgeModel::FactionExistsFactId)) &&
-			Hiding->Live().Knowledge.Claims.FindRef(FactionKey(TEXT("Nomads"), FKnowledgeModel::FactionSightingFactId)).Value.Entity.Id == TEXT("Glade"));
-		TestTrue(TEXT("...and measures them"), Hiding->Reading(TEXT("Nomads")) && Hiding->Reading(TEXT("Nomads"))->Value.Number == 55.f);
-		TestTrue(TEXT("...as guarded as they are themselves"),
-			Hiding->Reading(TEXT("Nomads")) && Hiding->Reading(TEXT("Nomads"))->InformationControl == EInformationControl::Secret);
-		TestTrue(TEXT("Nobody is found where nobody is"), Gone->Reading(TEXT("Nomads")) == nullptr);
+			Hiding->Live().Knowledge.Claims.Contains(FactionKey(Hiding->Called(TEXT("Nomads")), FKnowledgeModel::FactionExistsFactId)) &&
+			Hiding->Live().Knowledge.Claims.FindRef(FactionKey(Hiding->Called(TEXT("Nomads")), FKnowledgeModel::FactionSightingFactId)).Value.Entity.Id == TEXT("Glade"));
+		TestEqual(TEXT("...under their name only if it was known before"), FKnowledgeIdentity::IsStandIn(Hiding->Called(TEXT("Nomads"))), !bNamed);
+		const FKnowledgeReport* Reading = Hiding->Reading(Hiding->Called(TEXT("Nomads")));
+		TestTrue(TEXT("...and measures them"), Reading && Reading->Value.Number == 55.f);
+		TestTrue(TEXT("...as guarded as they are themselves"), Reading && Reading->InformationControl == EInformationControl::Secret);
+		TestTrue(TEXT("Nobody is found where nobody is"), Gone->Reading(TEXT("Nomads")) == nullptr && (bNamed || Gone->Called(TEXT("Nomads")).IsNone()));
 	}
 
-	// Units in the open that nobody recognised: one look says who they are.
+	// Units in the open that nobody recognised: a closer look says how strong they are, never who.
 	TUniquePtr<FInvestigatingWorld> Open = Make(true, EInformationControl::Public, false);
 	TestTrue(TEXT("Scenario loads"), Open->Load());
 	Open->Tick();
 	TestFalse(TEXT("Seen is not recognised"), Open->Live().Knowledge.Claims.Contains(FactionKey(TEXT("Nomads"), FKnowledgeModel::FactionExistsFactId)));
 	TestTrue(TEXT("...and worth a closer look"), Open->NeedValue(TEXT("Discovery")) > 0.f);
 	Open->Tick();
-	TestTrue(TEXT("A closer look recognises and measures them"), Open->Reading(TEXT("Nomads")) && Open->Reading(TEXT("Nomads"))->Value.Number == 55.f);
+	const FKnowledgeReport* Measured = Open->Reading(Open->Called(TEXT("Nomads")));
+	TestTrue(TEXT("A closer look measures them"), Measured && Measured->Value.Number == 55.f);
+	TestTrue(TEXT("...and they stay unknown"), FKnowledgeIdentity::IsStandIn(Open->Called(TEXT("Nomads"))));
 	return true;
 }
 
@@ -413,7 +428,9 @@ bool FLivingWorldInvestigationWatchedTest::RunTest(const FString& Parameters)
 					World->Connect(TEXT("Camp"), TEXT("Glade"));
 					World->SetScoutSight(Watch == EWatch::None ? 0.f : 1.f);
 					World->Scenario->Knowledge.ContactCost = Watch == EWatch::Meeting ? 1.f : 0.f;
-					World->AddFaction(Explorer, TEXT("Camp"), true, World->Scout.Get());
+					// Whom one looks for by name one has to know.
+					FWorld::Introduce(World->AddFaction(Explorer, TEXT("Camp"), true, World->Scout.Get()),
+						SubjectId.IsNone() ? TArray<FName>() : TArray<FName>{ SubjectId });
 					FScenarioFactionStart& Nomads = World->AddFaction(TEXT("Nomads"), TEXT("Glade"), false, World->Crew.Get());
 					FWorld::Hide(Nomads, static_cast<EInformationControl>(Level));
 					FInvestigatingWorld::Give(Nomads, World->Strength.Get(), 55.f);
@@ -448,7 +465,7 @@ bool FLivingWorldInvestigationWatchedTest::RunTest(const FString& Parameters)
 					}
 					World->NextDay();
 					Reversed->NextDay();
-					const FKnowledgeReport* Reading = World->Find(Explorer, FactionKey(TEXT("Nomads"), StrengthFact));
+					const FKnowledgeReport* Reading = World->Find(Explorer, FactionKey(World->NameOf(Explorer, TEXT("Nomads")), StrengthFact));
 					MostInARow = FMath::Max(MostInARow, SinceFound);
 					if (Reading && Reading->ObservedDay == Day)
 					{
@@ -529,7 +546,7 @@ bool FLivingWorldInvestigationEndsTest::RunTest(const FString& Parameters)
 			if (Found == 0)
 			{
 				Visits += World->Finished().IsEmpty() ? 0 : 1;
-				Found = World->Reading(TEXT("Nomads")) ? Day : 0;
+				Found = World->Reading(World->Called(TEXT("Nomads"))) ? Day : 0;
 			}
 			if (FirstHint == 0 && World->DescribeMind() != Gone->DescribeMind())
 			{
@@ -600,7 +617,7 @@ bool FLivingWorldInvestigationGuardedTwiceTest::RunTest(const FString& Parameter
 			return false;
 		}
 		int32 Visits = 0;
-		for (int32 Day = 1; Day <= 60 && !World.Find(Explorer, FactionKey(TEXT("Nomads"), StrengthFact)); ++Day)
+		for (int32 Day = 1; Day <= 60 && !World.Find(Explorer, FactionKey(World.NameOf(Explorer, TEXT("Nomads")), StrengthFact)); ++Day)
 		{
 			if (Day % Period == 0)
 			{
@@ -612,7 +629,7 @@ bool FLivingWorldInvestigationGuardedTwiceTest::RunTest(const FString& Parameter
 		const int32 Limit = FMath::DivideAndRoundUp(Hiding + 1, 2) * FMath::DivideAndRoundUp(Guarded + 1, 2);
 		TestTrue(*FString::Printf(TEXT("%s, hiding %d, amount guarded %d, every %d days: measured after %d visits, at most %d"),
 			bWatch ? TEXT("Watched") : TEXT("Not watched"), Hiding, Guarded, Period, Visits, Limit),
-			Visits <= Limit && World.Find(Explorer, FactionKey(TEXT("Nomads"), StrengthFact)) != nullptr);
+			Visits <= Limit && World.Find(Explorer, FactionKey(World.NameOf(Explorer, TEXT("Nomads")), StrengthFact)) != nullptr);
 		Most = FMath::Max(Most, Visits);
 	}
 	AddInfo(FString::Printf(TEXT("Most visits needed: %d"), Most));
@@ -708,7 +725,7 @@ bool FLivingWorldInvestigationVanishedTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Nobody goes there again"), World->Started().IsEmpty());
 	}
 
-	// A fort that changed hands: the new owner is recognised, the old one is not measured.
+	// A fort that changed hands: somebody else's banner is seen, the old owner is not measured.
 	for (const bool bGuestStays : { false, true })
 	{
 		FWorld Fort({ TEXT("Camp"), TEXT("Fort") });
@@ -720,8 +737,10 @@ bool FLivingWorldInvestigationVanishedTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Scenario stages"), Fort.Start());
 		Queue(Fort.State, { TEXT("Camp"), TEXT("Fort") }, Rival);
 		Fort.NextDay();
-		TestEqual(TEXT("The new owner is known"), Fort.Find(Explorer, SiteKey(TEXT("Fort"), FKnowledgeModel::SiteOwnerFactId))->Value.Entity.Id, FName(TEXT("Heirs")));
-		TestFalse(TEXT("...but not measured, that was not the task"), Fort.KnowsFaction(Explorer, TEXT("Heirs"), StrengthFact));
+		const FName Banner = Fort.NameOf(Explorer, TEXT("Heirs"));
+		TestTrue(TEXT("The new owner is somebody unknown"), FKnowledgeIdentity::IsStandIn(Banner));
+		TestEqual(TEXT("...whose banner is seen"), Fort.Find(Explorer, SiteKey(TEXT("Fort"), FKnowledgeModel::SiteOwnerFactId))->Value.Entity.Id, Banner);
+		TestFalse(TEXT("...but not measured, that was not the task"), Fort.KnowsFaction(Explorer, Banner, StrengthFact));
 		TestEqual(TEXT("The old one is measured only if its units are still there"), Fort.KnowsFaction(Explorer, Rival, StrengthFact), bGuestStays);
 	}
 	return true;
@@ -846,6 +865,7 @@ bool FLivingWorldInvestigationSharingTest::RunTest(const FString& Parameters)
 	auto Run = [this](EInformationControl Control, bool bAuthorized)
 	{
 		TUniquePtr<FWorld> World = MakeUnique<FWorld>(TArray<FName>{ TEXT("Camp"), TEXT("Fort") });
+		World->bAcquainted = true;
 		World->Connect(TEXT("Camp"), TEXT("Fort"));
 		World->AddFaction(Explorer, TEXT("Camp"), true, World->Crew.Get());
 		World->AddFaction(TEXT("Friends"), TEXT("Camp"), false, World->Crew.Get());
@@ -1374,7 +1394,7 @@ bool FLivingWorldInvestigationThirtyDaysTest::RunTest(const FString& Parameters)
 		CountReplans(*Forward, ForwardExpected, ForwardReplans);
 		for (const FPendingObservation& Pending : Forward->GetSimulationState().Knowledge.PendingObservations)
 		{
-			Investigations += Pending.Job.IsInvestigation() ? 1 : 0;
+			Investigations += Pending.Job.SeeksSomebody() ? 1 : 0;
 		}
 		for (const FFactionInstanceState& Faction : Forward->GetSimulationState().Factions)
 		{

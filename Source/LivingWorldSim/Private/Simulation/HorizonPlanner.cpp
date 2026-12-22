@@ -45,7 +45,7 @@ namespace LivingWorldHorizonPlanner
 			return ActionId.ToString();
 		}
 
-		return Job.IsInvestigation()
+		return Job.SeeksSomebody()
 			? FString::Printf(TEXT("%s (%s at %s)"), *ActionId.ToString(),
 				Job.SubjectId.IsNone() ? TEXT("whoever is") : *Job.SubjectId.ToString(), *Job.SiteId.ToString())
 			: FString::Printf(TEXT("%s (%s)"), *ActionId.ToString(), *Job.SiteId.ToString());

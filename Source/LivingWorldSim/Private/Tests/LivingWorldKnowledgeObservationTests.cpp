@@ -62,8 +62,10 @@ bool FLivingWorldKnowledgePassiveObservationTest::RunTest(const FString& Paramet
 	const FKnowledgeReport* Exits = World.Find(Nomads, SiteKey(TEXT("Camp"), FKnowledgeModel::SiteExitsFactId));
 	TestTrue(TEXT("Routes carry their cost"), Exits && Exits->Value.Routes.Num() == 2 && Exits->Value.Routes[1].Cost == 2.f);
 	const FKnowledgeReport* NearOwner = World.Find(Nomads, SiteKey(TEXT("Near"), FKnowledgeModel::SiteOwnerFactId));
-	TestTrue(TEXT("An owner in view is identified"), NearOwner && NearOwner->Value.Entity.Id == TEXT("Settlers"));
-	TestTrue(TEXT("...and so known to exist"), World.KnowsFaction(Nomads, TEXT("Settlers")));
+	const FName Banner = World.NameOf(Nomads, TEXT("Settlers"));
+	TestTrue(TEXT("An owner in view is somebody"), NearOwner && !NearOwner->Value.Entity.Id.IsNone() && NearOwner->Value.Entity.Id == Banner);
+	TestTrue(TEXT("...but not somebody with a name"), FKnowledgeIdentity::IsStandIn(Banner) && !World.KnowsFaction(Nomads, TEXT("Settlers")));
+	TestTrue(TEXT("...and known to exist under the banner"), World.KnowsFaction(Nomads, Banner));
 
 	TestTrue(TEXT("Two steps away exists, because a route leads there"), World.KnowsSite(Nomads, TEXT("Far"), FKnowledgeModel::SiteExistsFactId));
 	TestEqual(TEXT("...but it was not looked at"), World.Exits(Nomads, TEXT("Far")), FString(TEXT("?")));
@@ -150,10 +152,26 @@ bool FLivingWorldKnowledgeContactTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("The strangers cannot see the tower"),
 			World.KnowsSite(Strangers, TEXT("Tower"), FKnowledgeModel::SiteOwnerFactId));
 
-		// The road improves, so the two now meet.
+		const FName Banner = World.NameOf(Watchers, Strangers);
+		TestTrue(TEXT("The group in view has a stand-in at its place"),
+			FKnowledgeIdentity::IsStandIn(Banner) && World.SightedAt(Watchers, Banner) == TEXT("Ford"));
+
+		// The road improves, so the two are now within reach of each other. That alone says nothing.
 		World.State.SiteConnections[0].TravelCost = 1.f;
 		World.NextDay();
+		TestFalse(TEXT("Being near a group does not identify it"), World.KnowsFaction(Watchers, Strangers));
+		TestFalse(TEXT("...for neither side"), World.KnowsFaction(Strangers, Watchers));
+		TestTrue(TEXT("...and nothing is noted about somebody out of view"), World.NameOf(Strangers, Watchers).IsNone());
+
+		// Somebody talks to them.
+		FReportedContact Talk;
+		FString Error;
+		TestTrue(TEXT("A contact can be reported"), FKnowledgeIdentity::MakeReportedContact(
+			World.State, Watchers, Strangers, true, 1.f, Talk, Error));
+		World.State.Knowledge.ReportedContacts.Add(Talk);
+		World.NextDay();
 		TestTrue(TEXT("Contact identifies the group"), World.KnowsFaction(Watchers, Strangers));
+		TestFalse(TEXT("...and the stand-in is gone"), World.KnowsFaction(Watchers, Banner));
 		TestEqual(TEXT("...and turns the sighting into a known location"), World.SightedAt(Watchers, Strangers), FName(TEXT("Ford")));
 		TestTrue(TEXT("The other side learns who it met"), World.KnowsFaction(Strangers, Watchers));
 		TestTrue(TEXT("...but not where from, because it cannot see there"), World.SightedAt(Strangers, Watchers).IsNone());
@@ -171,15 +189,32 @@ bool FLivingWorldKnowledgeContactTest::RunTest(const FString& Parameters)
 		World.AddFaction(TEXT("Second"), TEXT("D"), true);
 		World.AddFaction(TEXT("Third"), TEXT("E"), true);
 		World.Scenario->Knowledge.ContactCost = 0.3f;
-		if (!TestTrue(TEXT("Chain stages"), World.Start()))
+		FFactDefinition Rumour;
+		Rumour.FactId = TEXT("Tale.Told");
+		Rumour.SubjectKind = TEXT("Tale");
+		Rumour.bOverrideInformationControl = true;
+		Rumour.InformationControl = EInformationControl::Public;
+		World.Scenario->Knowledge.Facts = { Rumour };
+		FKnowledgeSeed Tale;
+		Tale.Key.Subject.Kind = TEXT("Tale");
+		Tale.Key.Subject.Id = TEXT("Dragon");
+		Tale.Key.FactId = TEXT("Tale.Told");
+		World.Scenario->FactionStarts[0].StartingReports = { Tale };
+		for (const bool bAcquainted : { false, true })
 		{
-			return false;
+			// Whoever is near enough can exchange reports, but only with somebody it knows.
+			World.bAcquainted = bAcquainted;
+			if (!TestTrue(TEXT("Chain stages"), World.Start()))
+			{
+				return false;
+			}
+			World.NextDay();
+			TestEqual(TEXT("Exactly at the limit is near enough"), World.Find(TEXT("Second"), Tale.Key) != nullptr, bAcquainted);
+			TestNull(TEXT("Beyond the limit is not"), World.Find(TEXT("Third"), Tale.Key));
+			TestEqual(TEXT("Being near names nobody"), World.KnowsFaction(TEXT("First"), TEXT("Second")), bAcquainted);
+			TestEqual(TEXT("...on neither side"), World.KnowsFaction(TEXT("Second"), TEXT("First")), bAcquainted);
+			TestFalse(TEXT("Being near gives no map"), World.KnowsSite(TEXT("First"), TEXT("D"), FKnowledgeModel::SiteExistsFactId));
 		}
-		TestTrue(TEXT("Contact exactly at the limit counts"), World.KnowsFaction(TEXT("First"), TEXT("Second")));
-		TestTrue(TEXT("A one-way meeting has two sides"), World.KnowsFaction(TEXT("Second"), TEXT("First")));
-		TestFalse(TEXT("Beyond the limit is no contact"), World.KnowsFaction(TEXT("First"), TEXT("Third")));
-		TestFalse(TEXT("Contact is not passed on"), World.KnowsFaction(TEXT("Third"), TEXT("First")));
-		TestFalse(TEXT("Contact gives no map"), World.KnowsSite(TEXT("First"), TEXT("D"), FKnowledgeModel::SiteExistsFactId));
 	}
 	return true;
 }
@@ -223,8 +258,9 @@ bool FLivingWorldKnowledgeHiddenPresenceTest::RunTest(const FString& Parameters)
 		}
 		TestTrue(*FString::Printf(TEXT("%s: units in the open are noticed at once"), SiteId),
 			Open->KnowsSite(Watchers, SiteId, FKnowledgeModel::SitePresenceFactId));
-		TestTrue(*FString::Printf(TEXT("%s: and are identified only on contact"), SiteId),
-			Open->KnowsFaction(Watchers, Raiders) == bSameSite);
+		TestTrue(*FString::Printf(TEXT("%s: as a group with a banner, not with a name"), SiteId),
+			FKnowledgeIdentity::IsStandIn(Open->NameOf(Watchers, Raiders)) && !Open->KnowsFaction(Watchers, Raiders) &&
+			Open->SightedAt(Watchers, Open->NameOf(Watchers, Raiders)) == SiteId);
 
 		// Secret takes 4 days of effort: day zero to day 3. Until the last one
 		// the watchers' book must equal the book of a world without raiders.
@@ -238,9 +274,9 @@ bool FLivingWorldKnowledgeHiddenPresenceTest::RunTest(const FString& Parameters)
 		TestTrue(*FString::Printf(TEXT("%s: patience finds hidden units"), SiteId),
 			Hidden->KnowsSite(Watchers, SiteId, FKnowledgeModel::SitePresenceFactId));
 		TestTrue(*FString::Printf(TEXT("%s: finding them is not yet knowing them"), SiteId),
-			Hidden->KnowsFaction(Watchers, Raiders) == bSameSite);
-		TestTrue(*FString::Printf(TEXT("%s: the hiding side always knew its neighbour if they shared a site"), SiteId),
-			Hidden->KnowsFaction(Raiders, Watchers) == bSameSite);
+			FKnowledgeIdentity::IsStandIn(Hidden->NameOf(Watchers, Raiders)) && !Hidden->KnowsFaction(Watchers, Raiders));
+		TestTrue(*FString::Printf(TEXT("%s: the hiding side always saw its neighbour if they shared a site"), SiteId),
+			FKnowledgeIdentity::IsStandIn(Hidden->NameOf(Raiders, Watchers)) == bSameSite && !Hidden->KnowsFaction(Raiders, Watchers));
 
 		// Staying hidden, they have to be found again: the report ages meanwhile.
 		Hidden->NextDay();
@@ -272,7 +308,7 @@ bool FLivingWorldKnowledgeHiddenPresenceTest::RunTest(const FString& Parameters)
 		const TUniquePtr<FWorld> With = MakeMixed(true);
 		const TUniquePtr<FWorld> Without = MakeMixed(false);
 		TestTrue(TEXT("Mixed worlds stage"), With->Start() && Without->Start());
-		TestEqual(TEXT("The open group is recognised"), With->SightedAt(Watchers, TEXT("Traders")), FName(TEXT("Woods")));
+		TestEqual(TEXT("The open group is seen"), With->SightedAt(Watchers, With->NameOf(Watchers, TEXT("Traders"))), FName(TEXT("Woods")));
 		for (int32 Day = 0; Day < 3; ++Day)
 		{
 			TestEqual(*FString::Printf(TEXT("Only the open group shows on day %d"), Day),
@@ -280,7 +316,10 @@ bool FLivingWorldKnowledgeHiddenPresenceTest::RunTest(const FString& Parameters)
 			With->NextDay();
 			Without->NextDay();
 		}
-		TestEqual(TEXT("Then contact identifies the hidden group too"), With->SightedAt(Watchers, Raiders), FName(TEXT("Woods")));
+		TestEqual(TEXT("Then the hidden group is seen too"), With->SightedAt(Watchers, With->NameOf(Watchers, Raiders)), FName(TEXT("Woods")));
+		TestTrue(TEXT("...as a second group"), With->NameOf(Watchers, Raiders) != With->NameOf(Watchers, TEXT("Traders")));
+		TestFalse(TEXT("...and nobody has a name"),
+			With->KnowsFaction(Watchers, Raiders) || With->KnowsFaction(Watchers, TEXT("Traders")));
 	}
 
 	// Holding a site is public: hiding covers the units, not the flag.
@@ -290,7 +329,9 @@ bool FLivingWorldKnowledgeHiddenPresenceTest::RunTest(const FString& Parameters)
 		World.AddFaction(Watchers, TEXT("Camp"), true, World.Scout.Get());
 		FWorld::Hide(World.AddFaction(Raiders, TEXT("Keep"), true, World.Crew.Get()), EInformationControl::Secret);
 		TestTrue(TEXT("Keep stages"), World.Start());
-		TestTrue(TEXT("The owner is identified"), World.KnowsFaction(Watchers, Raiders));
+		const FKnowledgeReport* Owner = World.Find(Watchers, SiteKey(TEXT("Keep"), FKnowledgeModel::SiteOwnerFactId));
+		TestTrue(TEXT("The banner over it is seen"), Owner &&
+			FKnowledgeIdentity::IsStandIn(Owner->Value.Entity.Id) && Owner->Value.Entity.Id == World.NameOf(Watchers, Raiders));
 		TestFalse(TEXT("Its hidden garrison is not reported"), World.KnowsSite(Watchers, TEXT("Keep"), FKnowledgeModel::SitePresenceFactId));
 	}
 	return true;
@@ -375,6 +416,18 @@ bool FLivingWorldKnowledgeTagEvidenceTest::RunTest(const FString& Parameters)
 	World.AddFaction(Visitors, TEXT("Hall"), false, World.Scout.Get());
 	World.AddFaction(Neighbours, TEXT("Next"), true, World.Crew.Get()).EntityTags.AddTag(Military);
 	World.Scenario->Knowledge.ContactCost = 1.f;
+
+	// Between strangers nothing of the kind is ever noted, however long they share a site.
+	TestTrue(TEXT("Scenario stages"), World.Start());
+	for (int32 Day = 0; Day < 5; ++Day)
+	{
+		World.NextDay();
+	}
+	const FName Banner = World.NameOf(Visitors, Hosts);
+	TestTrue(TEXT("The hosts are seen"), FKnowledgeIdentity::IsStandIn(Banner) && World.KnowsFaction(Visitors, Banner));
+	TestFalse(TEXT("...but what they are goes with who they are"), World.KnowsFaction(Visitors, Banner, FKnowledgeModel::FactionTagsFactId));
+
+	World.bAcquainted = true;
 	if (!TestTrue(TEXT("Scenario stages"), World.Start()))
 	{
 		return false;
@@ -387,7 +440,7 @@ bool FLivingWorldKnowledgeTagEvidenceTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The second day shows the authored tags"), Tags && Tags->Value.Tags.HasTagExact(Military) && Tags->Value.Tags.Num() == 1);
 	const FKnowledgeReport* None = World.Find(Hosts, FactionKey(Visitors, FKnowledgeModel::FactionTagsFactId));
 	TestTrue(TEXT("Having no tags is a known answer"), None && None->Value.Tags.IsEmpty());
-	TestTrue(TEXT("A neighbour in contact and in view is identified"), World.KnowsFaction(Visitors, Neighbours));
+	TestTrue(TEXT("A neighbour in view is known too"), World.KnowsFaction(Visitors, Neighbours));
 	TestFalse(TEXT("...but not classified from a distance"), World.KnowsFaction(Visitors, Neighbours, FKnowledgeModel::FactionTagsFactId));
 
 	// The evidence is what evaluation rules filter by.

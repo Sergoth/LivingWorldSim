@@ -35,6 +35,7 @@ namespace LivingWorldObservation
 	{
 		FGameplayTagContainer EntityTags;
 		EInformationControl PresenceControl = EInformationControl::Public;
+		EInformationControl IdentityControl = EInformationControl::Public;
 
 		/** Every site the faction is present at, with how many steps it sees from there. */
 		TMap<FName, int32> SightByPresence;
@@ -59,13 +60,29 @@ namespace LivingWorldObservation
 		TMap<FName, TSet<FName>> ReachableSites;
 	};
 
-	/** What one faction took away from today. */
+	/** One faction found out who another one is, or met one it knew. */
+	struct FContactMade
+	{
+		FName OtherId = NAME_None;
+		bool bNoticed = true;
+		float Reliability = 1.f;
+
+		/** How guarded the circumstances were. The name itself may be guarded more. */
+		EInformationControl Guard = EInformationControl::Public;
+	};
+
+	/** What one faction took away from today. Names real factions, known to it or not. */
 	struct FObservedDay
 	{
 		TArray<FKnowledgeReport> Reports;
 
-		/** Whom it noticed close enough to meet, and at which sites. */
+		/** Whom it noticed close enough to talk to, and at which sites. */
 		TMap<FName, TSet<FName>> Met;
+
+		TArray<FContactMade> Contacts;
+
+		/** Factions whose name it learned today. */
+		TSet<FName> Told;
 	};
 
 	static void AddExit(FWorldSnapshot& Snapshot, const FName From, const FName To, const float Cost)
@@ -168,6 +185,8 @@ namespace LivingWorldObservation
 			Frozen.EntityTags = Faction.EntityTags;
 			Frozen.PresenceControl = FKnowledgeModel::ResolveControl(
 				Settings, FKnowledgeModel::SitePresenceFactId, Faction.InformationControls);
+			Frozen.IdentityControl = FKnowledgeModel::ResolveControl(
+				Settings, FKnowledgeModel::FactionIdentityFactId, Faction.InformationControls);
 
 			if (MeasuredFactIds.IsEmpty())
 			{
@@ -340,6 +359,8 @@ namespace LivingWorldObservation
 			const FKnowledgeSettings& InSettings,
 			const FName InObserverId,
 			const int32 InDay,
+			const TSet<FName>& InKnown,
+			const FUnknownGroups* InGroups,
 			const FKnowledgeBook& InBook,
 			FDiscoveryLedger& InLedger
 		)
@@ -347,6 +368,8 @@ namespace LivingWorldObservation
 			, Settings(InSettings)
 			, ObserverId(InObserverId)
 			, Day(InDay)
+			, Known(InKnown)
+			, Groups(InGroups)
 			, Book(InBook)
 			, Ledger(InLedger)
 		{
@@ -361,12 +384,6 @@ namespace LivingWorldObservation
 			for (const TPair<FName, int32>& Presence : Self.SightByPresence)
 			{
 				InContact.Append(Snapshot.ContactSites[Presence.Key]);
-
-				// A site is held openly, whatever its garrison does.
-				if (Snapshot.Sites[Presence.Key].OwnerId == ObserverId)
-				{
-					InOpenContact.Append(Snapshot.ContactSites[Presence.Key]);
-				}
 			}
 
 			for (const FName& SiteId : InView)
@@ -400,7 +417,6 @@ namespace LivingWorldObservation
 			FSurveyOutcome Outcome;
 			Outcome.Survey = Survey;
 			const TArray<FName>& Route = Survey.Job.Route;
-			const bool bInvestigation = Survey.Effect.Mode == EKnowledgeMode::Investigate;
 
 			if (Survey.Effect.Access == EScoutAccess::Remote)
 			{
@@ -412,7 +428,7 @@ namespace LivingWorldObservation
 				}
 
 				Outcome.LastSiteId = Survey.Job.SiteId;
-				Investigate(Survey, Outcome);
+				SeekSomebody(Survey, Outcome);
 				return Outcome;
 			}
 
@@ -451,9 +467,9 @@ namespace LivingWorldObservation
 				Outcome.LastSiteId = Route[Leg];
 			}
 
-			if (bInvestigation)
+			if (Survey.Effect.Mode != EKnowledgeMode::Survey)
 			{
-				Investigate(Survey, Outcome);
+				SeekSomebody(Survey, Outcome);
 				return Outcome;
 			}
 
@@ -466,13 +482,14 @@ namespace LivingWorldObservation
 
 	private:
 		/**
-		 * One fact about a place. An investigation's Reliability is about what it
-		 * measures: who holds a place is plain to see, and a correction that is trusted
-		 * less than the old mistake would send people out again and again.
+		 * One fact about a place. The Reliability of an investigation or a contact is about
+		 * what it was sent to find out. That a place is held, and under which banner, is
+		 * plain to see, and a correction that is trusted less than the old mistake would send
+		 * people out again and again.
 		 */
 		void LookAt(const FName SiteId, const FName FactId, const FKnowledgeEffect& Effect)
 		{
-			const bool bInvestigation = Effect.Mode == EKnowledgeMode::Investigate;
+			const bool bCloseLook = Effect.Mode != EKnowledgeMode::Survey;
 			const EInformationControl Control = FKnowledgeModel::ResolveControl(Settings, FactId, {});
 
 			if (Spend(FKnowledgeModel::SiteSubjectKind, SiteId, FactId, NAME_None, Control, Effect.DiscoveryEffort))
@@ -480,22 +497,22 @@ namespace LivingWorldObservation
 				Report(
 					FKnowledgeModel::SiteSubjectKind, SiteId, FactId, ReadSiteFact(SiteId, FactId),
 					GetSiteControl(SiteId, FactId),
-					bInvestigation ? EObservationMethod::Investigation : EObservationMethod::Survey,
-					bInvestigation ? 1.f : Effect.Reliability);
+					bCloseLook ? EObservationMethod::Investigation : EObservationMethod::Survey,
+					bCloseLook ? 1.f : Effect.Reliability);
 			}
 		}
 
 		/**
-		 * A close look at who is at a site. It counts as meeting those it finds, so it
-		 * says who they are, but nobody stops to talk: reports are exchanged only
-		 * between factions that stay near each other.
+		 * A close look at the groups at a site, and then what the work was sent for. The
+		 * look itself never says who a group is, and nobody stops to talk: reports are
+		 * exchanged only between factions that know each other and stay near each other.
 		 *
 		 * Units that hide take as much effort as their guard asks for. Until it is
 		 * spent, every step below treats them exactly like units that are not there,
 		 * the corrections included. The only trace is the unfinished work under their
 		 * own faction's name, which nothing that decides or reports ever reads.
 		 */
-		void Investigate(const FPendingObservation& Work, FSurveyOutcome& Outcome)
+		void SeekSomebody(const FPendingObservation& Work, FSurveyOutcome& Outcome)
 		{
 			const FName SiteId = Outcome.LastSiteId;
 			const FKnowledgeEffect& Effect = Work.Effect;
@@ -514,7 +531,6 @@ namespace LivingWorldObservation
 			if (Site.OwnerId != ObserverId && Snapshot.Factions.Contains(Site.OwnerId))
 			{
 				AddNeighbour(Found, Site.OwnerId, ViewGuard);
-				ReportExistence(Site.OwnerId, ViewGuard, Method);
 			}
 
 			for (const FName& UnitOwnerId : Site.UnitOwnerIds)
@@ -534,26 +550,69 @@ namespace LivingWorldObservation
 				{
 					FoundUnits.Add(UnitOwnerId);
 					AddNeighbour(Found, UnitOwnerId, Guard);
-					ReportExistence(UnitOwnerId, Guard, Method);
 					ReportSighting(UnitOwnerId, SiteId, Guard, Method);
 				}
 			}
 
 			CorrectTraces(SiteId, bSomebody, FoundUnits, ViewGuard);
 
-			if (!Work.Job.SubjectId.IsNone() && !Found.Contains(Work.Job.SubjectId))
+			const FName SubjectId = FKnowledgeIdentity::FindFaction(Groups, Work.Job.SubjectId);
+			const EInformationControl* SubjectGuard = Found.Find(SubjectId);
+
+			if (Effect.Mode == EKnowledgeMode::Contact ? !SubjectGuard : !SubjectId.IsNone() && !SubjectGuard)
 			{
 				Outcome.Result = FSurveyOutcome::EResult::SubjectNotFound;
 				return;
 			}
 
+			if (Effect.Mode == EKnowledgeMode::Contact)
+			{
+				if (!MakeContact(SubjectId, Effect, *SubjectGuard))
+				{
+					Outcome.Result = FSurveyOutcome::EResult::NotIdentifiedYet;
+				}
+
+				return;
+			}
+
 			for (const TPair<FName, EInformationControl>& Other : Found)
 			{
-				if (Work.Job.SubjectId.IsNone() || Work.Job.SubjectId == Other.Key)
+				if (SubjectId.IsNone() || SubjectId == Other.Key)
 				{
 					Measure(Other.Key, Effect, Other.Value);
 				}
 			}
+		}
+
+		/**
+		 * Finds out who a group is, over as many visits as its name is guarded for. Meeting
+		 * somebody who got a name while the visit was under way still counts: that side may
+		 * not know the visitor yet.
+		 */
+		bool MakeContact(const FName FactionId, const FKnowledgeEffect& Effect, const EInformationControl Guard)
+		{
+			const FName Name = CallFaction(FactionId);
+
+			if (!Known.Contains(FactionId) && !Spend(
+				FKnowledgeModel::FactionSubjectKind, Name, FKnowledgeModel::FactionIdentityFactId, Name,
+				Snapshot.Factions[FactionId].IdentityControl, Effect.DiscoveryEffort))
+			{
+				return false;
+			}
+
+			Result.Contacts.Add({ FactionId, Effect.bNoticed, Effect.Reliability, Guard });
+			return true;
+		}
+
+		/**
+		 * What unfinished work about a faction is filed under: the same name as in the
+		 * observer's book, so that the ledger can be compared with it. A group without any
+		 * name yet gets one this very morning, and its work moves along.
+		 */
+		FName CallFaction(const FName FactionId) const
+		{
+			const FName* StandIn = Groups ? Groups->StandInByFaction.Find(FactionId) : nullptr;
+			return StandIn ? *StandIn : FactionId;
 		}
 
 		/** Takes back what the book says about units here that the investigation did not find. */
@@ -578,20 +637,28 @@ namespace LivingWorldObservation
 			for (const TPair<FFactKey, FKnowledgeReport>& Claim : Book.Claims)
 			{
 				if (
-					Claim.Key.FactId == FKnowledgeModel::FactionSightingFactId &&
-					Claim.Value.Value.Entity.Id == SiteId &&
-					!FoundUnits.Contains(Claim.Key.Subject.Id)
+					Claim.Key.FactId != FKnowledgeModel::FactionSightingFactId ||
+					Claim.Value.Value.Entity.Id != SiteId
 				)
+				{
+					continue;
+				}
+
+				const FName FactionId = FKnowledgeIdentity::FindFaction(Groups, Claim.Key.Subject.Id);
+
+				if (!FoundUnits.Contains(FactionId))
 				{
 					// A dated report rather than a deletion, so that somebody else's old
 					// story cannot bring the mistake back tomorrow.
-					ReportSighting(
-						Claim.Key.Subject.Id, NAME_None, ViewGuard, EObservationMethod::Investigation);
+					ReportSighting(FactionId, NAME_None, ViewGuard, EObservationMethod::Investigation);
 				}
 			}
 		}
 
-		/** The amount and the kind of one faction that was found. Each takes its own effort. */
+		/**
+		 * The amount of one group that was found, and its kind if the observer knows who it
+		 * is. Each takes its own effort.
+		 */
 		void Measure(const FName FactionId, const FKnowledgeEffect& Effect, const EInformationControl Guard)
 		{
 			const FFrozenFaction& Subject = Snapshot.Factions[FactionId];
@@ -599,9 +666,11 @@ namespace LivingWorldObservation
 			// No such amount, no report. Zero would be a claim.
 			if (const FFrozenMetric* Metric = Subject.Metrics.Find(Effect.FactId))
 			{
+				const FName Name = CallFaction(FactionId);
+
 				if (Spend(
-					FKnowledgeModel::FactionSubjectKind, FactionId, Effect.FactId,
-					FactionId, Metric->Control, Effect.DiscoveryEffort))
+					FKnowledgeModel::FactionSubjectKind, Name, Effect.FactId,
+					Name, Metric->Control, Effect.DiscoveryEffort))
 				{
 					FFactValue Amount;
 					Amount.Kind = EFactValue::Number;
@@ -617,9 +686,9 @@ namespace LivingWorldObservation
 		}
 
 		/**
-		 * That somebody is there, never who: recognising them takes a meeting. Units
-		 * that hide are skipped entirely. Nothing records that they were missed, not
-		 * even the unfinished work, so the result is that of an empty site.
+		 * Which groups have units there. Units that hide are skipped entirely. Nothing records
+		 * that they were missed, not even the unfinished work, so the result is that of an
+		 * empty site.
 		 */
 		void SurveyPresence(const FName SiteId, const FKnowledgeEffect& Effect)
 		{
@@ -634,6 +703,12 @@ namespace LivingWorldObservation
 				)
 				{
 					ReportPresence(SiteId, true, GuardOfView(SiteId), EObservationMethod::Survey, Effect.Reliability);
+
+					if (Snapshot.Factions.Contains(UnitOwnerId))
+					{
+						ReportSighting(
+							UnitOwnerId, SiteId, GuardOfView(SiteId), EObservationMethod::Survey, Effect.Reliability);
+					}
 				}
 			}
 		}
@@ -684,13 +759,6 @@ namespace LivingWorldObservation
 		EInformationControl GuardOfView(const FName SiteId) const
 		{
 			return Snapshot.Sites[SiteId].OwnerId == ObserverId
-				? EInformationControl::Public
-				: Snapshot.Factions[ObserverId].PresenceControl;
-		}
-
-		EInformationControl GuardOfMeeting(const FName SiteId) const
-		{
-			return InOpenContact.Contains(SiteId)
 				? EInformationControl::Public
 				: Snapshot.Factions[ObserverId].PresenceControl;
 		}
@@ -751,7 +819,7 @@ namespace LivingWorldObservation
 			{
 				if (bInContact)
 				{
-					Identify(Site.OwnerId, SiteId, GuardOfMeeting(SiteId));
+					Result.Met.FindOrAdd(Site.OwnerId).Add(SiteId);
 				}
 
 				if (bSharingSite)
@@ -767,7 +835,6 @@ namespace LivingWorldObservation
 					continue;
 				}
 
-				const FFrozenFaction* UnitOwner = Snapshot.Factions.Find(UnitOwnerId);
 				const EInformationControl Control = GetPresenceControl(UnitOwnerId);
 
 				if (!WatchUnits(SiteId, UnitOwnerId, Control, PassiveEffortPerDay))
@@ -780,19 +847,21 @@ namespace LivingWorldObservation
 					ReportPresence(SiteId, true, FMath::Max(Control, GuardOfView(SiteId)));
 				}
 
-				if (!bInContact || !UnitOwner)
+				if (!Snapshot.Factions.Contains(UnitOwnerId))
 				{
 					continue;
 				}
 
-				// Meeting somebody says who they are, not where they live. Only a
-				// group that is also in view gets a place.
-				const EInformationControl MeetingGuard = FMath::Max(Control, GuardOfMeeting(SiteId));
-				Identify(UnitOwnerId, SiteId, MeetingGuard);
+				// Being near a group that is out of view says nothing the observer could
+				// write down. It only decides who can talk to whom.
+				if (bInContact)
+				{
+					Result.Met.FindOrAdd(UnitOwnerId).Add(SiteId);
+				}
 
 				if (bInView)
 				{
-					ReportSighting(UnitOwnerId, SiteId, FMath::Max(MeetingGuard, GuardOfView(SiteId)));
+					ReportSighting(UnitOwnerId, SiteId, FMath::Max(Control, GuardOfView(SiteId)));
 				}
 
 				if (bSharingSite)
@@ -802,7 +871,10 @@ namespace LivingWorldObservation
 			}
 		}
 
-		/** What kind of faction it is. */
+		/**
+		 * What kind of faction it is. Nothing about a group the observer cannot name: its
+		 * kind is part of who it is, and noting work on it would be of no use to anybody.
+		 */
 		void ObserveClassification(
 			const FName FactionId,
 			const EInformationControl Guard,
@@ -814,7 +886,7 @@ namespace LivingWorldObservation
 			const EInformationControl Control =
 				FKnowledgeModel::ResolveControl(Settings, FKnowledgeModel::FactionTagsFactId, {});
 
-			if (Spend(
+			if (Known.Contains(FactionId) && Spend(
 				FKnowledgeModel::FactionSubjectKind, FactionId,
 				FKnowledgeModel::FactionTagsFactId, NAME_None, Control, Effort))
 			{
@@ -825,27 +897,6 @@ namespace LivingWorldObservation
 					FKnowledgeModel::FactionSubjectKind, FactionId, FKnowledgeModel::FactionTagsFactId, Tags,
 					FMath::Max(Control, Guard), Method, Reliability);
 			}
-		}
-
-		/** Someone met at a site. The name is as guarded as the meeting was. */
-		void Identify(const FName FactionId, const FName SiteId, const EInformationControl Guard)
-		{
-			Result.Met.FindOrAdd(FactionId).Add(SiteId);
-			ReportExistence(FactionId, Guard);
-		}
-
-		void ReportExistence(
-			const FName FactionId,
-			const EInformationControl Guard,
-			const EObservationMethod Method = EObservationMethod::Local
-		)
-		{
-			FFactValue Exists;
-			Exists.Kind = EFactValue::Bool;
-			Exists.bValue = true;
-			Report(
-				FKnowledgeModel::FactionSubjectKind, FactionId, FKnowledgeModel::FactionExistsFactId, Exists,
-				Guard, Method);
 		}
 
 		void ReportPresence(
@@ -869,7 +920,8 @@ namespace LivingWorldObservation
 			const FName FactionId,
 			const FName SiteId,
 			const EInformationControl Guard,
-			const EObservationMethod Method = EObservationMethod::Local
+			const EObservationMethod Method = EObservationMethod::Local,
+			const float Reliability = 1.f
 		)
 		{
 			FFactValue Sighting;
@@ -884,7 +936,7 @@ namespace LivingWorldObservation
 			Report(
 				FKnowledgeModel::FactionSubjectKind, FactionId, FKnowledgeModel::FactionSightingFactId, Sighting,
 				FMath::Max(FKnowledgeModel::ResolveControl(Settings, FKnowledgeModel::FactionSightingFactId, {}), Guard),
-				Method);
+				Method, Reliability);
 		}
 
 		bool SpendOnSite(const FName SiteId, const FName FactId)
@@ -995,19 +1047,21 @@ namespace LivingWorldObservation
 		const FName ObserverId;
 		const int32 Day;
 
+		/** Factions the observer knew by name yesterday evening, and its words for the others. */
+		const TSet<FName>& Known;
+		const FUnknownGroups* Groups;
+
 		/** As it was yesterday evening. Only to correct what turns out to be wrong. */
 		const FKnowledgeBook& Book;
 		FDiscoveryLedger& Ledger;
 		FObservedDay Result;
-
-		/** Sites in contact with one the observer holds openly. */
-		TSet<FName> InOpenContact;
 	};
 
 	/** Everything factions tell each other today, by recipient. */
-	static TArray<TArray<FKnowledgeReport>> ExchangeReports(
+	static TArray<FKnowledgeInbox> ExchangeReports(
 		const FWorldSnapshot& Snapshot,
 		const TArray<FObservedDay>& Days,
+		const TArray<TSet<FName>>& KnownFactions,
 		const FLivingWorldSimulationState& State
 	)
 	{
@@ -1038,8 +1092,16 @@ namespace LivingWorldObservation
 			for (const TPair<FName, TSet<FName>>& Other : Days[Sender].Met)
 			{
 				const int32 Recipient = IndexById[Other.Key];
+				const FName SenderId = State.Factions[Sender].FactionId;
+
+				// Nobody opens the archive to strangers. One contact later they are none.
+				if (!KnownFactions[Sender].Contains(Other.Key) || !KnownFactions[Recipient].Contains(SenderId))
+				{
+					continue;
+				}
+
 				const TSet<FName>* SenderSites =
-					Days[Recipient].Met.Find(State.Factions[Sender].FactionId);
+					Days[Recipient].Met.Find(SenderId);
 
 				// Speaking to somebody shows that one is there. Only places where
 				// each side noticed the other count, in the sender's direction.
@@ -1059,7 +1121,87 @@ namespace LivingWorldObservation
 		}
 
 		return FKnowledgeSharing::Exchange(
-			State.Factions, OccupiedSites, Contacts, State.Knowledge.Settings, State.SimulatedDayCount);
+			State.Factions, KnownFactions, State.Knowledge.UnknownGroupsByObserver,
+			OccupiedSites, Contacts, State.Knowledge.Settings, State.SimulatedDayCount);
+	}
+
+	/** One faction learns who another one is. */
+	static void Introduce(
+		FObservedDay& Learner,
+		const FName LearnerId,
+		const FName OtherId,
+		const float Reliability,
+		const EInformationControl Guard,
+		const int32 ObservedDay,
+		const int32 Day
+	)
+	{
+		FKnowledgeReport Contact;
+		Contact.OriginId = LearnerId;
+		Contact.ObservedDay = ObservedDay;
+		Contact.ReceivedDay = Day;
+		Contact.SourceReliability = Reliability;
+		Contact.Method = EObservationMethod::Contact;
+		Contact.InformationControl = Guard;
+		FKnowledgeIdentity::AppendExistence(Contact, OtherId, Learner.Reports);
+		Learner.Told.Add(OtherId);
+	}
+
+	/** Everybody who found out today who somebody is, by their own doing or because the other side came. */
+	static void ApplyContacts(
+		const FWorldSnapshot& Snapshot,
+		FLivingWorldSimulationState& State,
+		TArray<FObservedDay>& Days
+	)
+	{
+		const int32 Day = State.SimulatedDayCount;
+		TMap<FName, int32> IndexById;
+
+		for (int32 Index = 0; Index < State.Factions.Num(); ++Index)
+		{
+			IndexById.Add(State.Factions[Index].FactionId, Index);
+		}
+
+		auto Apply = [&](const FName ObserverId, const FContactMade& Contact, const int32 ObservedDay)
+		{
+			const int32* Observer = IndexById.Find(ObserverId);
+			const int32* Other = IndexById.Find(Contact.OtherId);
+
+			if (!Observer || !Other)
+			{
+				return;
+			}
+
+			Introduce(Days[*Observer], ObserverId, Contact.OtherId, Contact.Reliability,
+				FMath::Max(Contact.Guard, Snapshot.Factions[Contact.OtherId].IdentityControl), ObservedDay, Day);
+
+			if (Contact.bNoticed)
+			{
+				Introduce(Days[*Other], Contact.OtherId, ObserverId, Contact.Reliability,
+					FMath::Max(Contact.Guard, Snapshot.Factions[ObserverId].IdentityControl), ObservedDay, Day);
+			}
+		};
+
+		for (int32 Index = 0; Index < Days.Num(); ++Index)
+		{
+			// Copied, because being noticed writes into other days while this one is read.
+			for (const FContactMade& Contact : TArray<FContactMade>(Days[Index].Contacts))
+			{
+				Apply(State.Factions[Index].FactionId, Contact, Day);
+			}
+		}
+
+		for (const FReportedContact& Reported : State.Knowledge.ReportedContacts)
+		{
+			if (Reported.DueDay <= Day)
+			{
+				Apply(Reported.ObserverId, { Reported.TargetId, Reported.bNoticed, Reported.Reliability },
+					Reported.ObservedDay);
+			}
+		}
+
+		State.Knowledge.ReportedContacts.RemoveAll(
+			[Day](const FReportedContact& Reported) { return Reported.DueDay <= Day; });
 	}
 
 	static void ObserveEverybody(
@@ -1068,7 +1210,8 @@ namespace LivingWorldObservation
 		const TMap<FName, FName>& StartingSites,
 		const bool bExchange,
 		FLivingWorldSimulationState& State,
-		TArray<FSurveyOutcome>* OutSurveys
+		TArray<FSurveyOutcome>* OutSurveys,
+		TArray<FIdentification>* OutIdentified
 	)
 	{
 		if (!State.Knowledge.bEnabled)
@@ -1111,11 +1254,23 @@ namespace LivingWorldObservation
 		}
 
 		const FWorldSnapshot Snapshot = FreezeWorld(Units, Stats, MeasuredFactIds, State);
+		TSet<FName> FactionIds;
+		Snapshot.Factions.GetKeys(FactionIds);
+		TArray<TSet<FName>> KnownFactions;
 
 		for (const FFactionInstanceState& Faction : State.Factions)
 		{
+			KnownFactions.Add(FKnowledgeIdentity::FindKnownFactions(
+				Faction.Knowledge, FactionIds, Faction.FactionId));
+		}
+
+		for (int32 FactionIndex = 0; FactionIndex < State.Factions.Num(); ++FactionIndex)
+		{
+			const FFactionInstanceState& Faction = State.Factions[FactionIndex];
 			FDiscoveryLedger& Ledger = State.Knowledge.EffortByObserver.FindOrAdd(Faction.FactionId);
-			FObserver Observer(Snapshot, Settings, Faction.FactionId, Day, Faction.Knowledge, Ledger);
+			FObserver Observer(
+				Snapshot, Settings, Faction.FactionId, Day, KnownFactions[FactionIndex],
+				State.Knowledge.UnknownGroupsByObserver.Find(Faction.FactionId), Faction.Knowledge, Ledger);
 
 			for (const FPendingObservation& Survey : Surveys)
 			{
@@ -1133,14 +1288,18 @@ namespace LivingWorldObservation
 			Days.Add(Observer.Observe(StartingSites.FindRef(Faction.FactionId)));
 		}
 
-		// Books have not changed yet, so everybody still speaks from yesterday's.
+		ApplyContacts(Snapshot, State, Days);
+
+		// Books have not changed yet, so everybody still speaks from yesterday's. Those who
+		// got to know each other this morning talk from tomorrow on.
 		if (bExchange)
 		{
-			TArray<TArray<FKnowledgeReport>> Received = ExchangeReports(Snapshot, Days, State);
+			TArray<FKnowledgeInbox> Received = ExchangeReports(Snapshot, Days, KnownFactions, State);
 
 			for (int32 Index = 0; Index < Days.Num(); ++Index)
 			{
-				Days[Index].Reports.Append(MoveTemp(Received[Index]));
+				Days[Index].Reports.Append(MoveTemp(Received[Index].Reports));
+				Days[Index].Told.Append(Received[Index].Named);
 			}
 		}
 
@@ -1156,7 +1315,20 @@ namespace LivingWorldObservation
 
 			if (Index != INDEX_NONE)
 			{
-				Days[Index].Reports.Add_GetRef(Submitted.Report).ReceivedDay = Day;
+				FKnowledgeReport Report = Submitted.Report;
+				Report.ReceivedDay = Day;
+
+				// The game speaks plainly: whoever its report names is known from now on.
+				for (const FName& NamedId : FKnowledgeIdentity::FindIncidentalNames(Report, FactionIds, false))
+				{
+					if (NamedId != Submitted.ObserverId && !KnownFactions[Index].Contains(NamedId))
+					{
+						FKnowledgeIdentity::AppendExistence(Report, NamedId, Days[Index].Reports);
+						Days[Index].Told.Add(NamedId);
+					}
+				}
+
+				Days[Index].Reports.Add(MoveTemp(Report));
 			}
 		}
 
@@ -1166,6 +1338,10 @@ namespace LivingWorldObservation
 		for (int32 Index = 0; Index < State.Factions.Num(); ++Index)
 		{
 			FFactionInstanceState& Faction = State.Factions[Index];
+
+			// From here on the reports use only names this faction knows or made up itself.
+			FKnowledgeIdentity::Admit(
+				State, Index, FactionIds, KnownFactions[Index], Days[Index].Told, Days[Index].Reports, OutIdentified);
 			FKnowledgeModel::MergeReports(Faction.Knowledge, Settings, Days[Index].Reports);
 			FKnowledgeObservation::DropAnsweredEffort(
 				State.Knowledge.EffortByObserver[Faction.FactionId], Faction.Knowledge, Day);
@@ -1185,10 +1361,11 @@ void FKnowledgeObservation::ObserveDay(
 	TConstArrayView<TObjectPtr<UUnitDefinition>> Units,
 	TConstArrayView<TObjectPtr<UStatDefinition>> Stats,
 	FLivingWorldSimulationState& State,
-	TArray<FSurveyOutcome>* OutSurveys
+	TArray<FSurveyOutcome>* OutSurveys,
+	TArray<FIdentification>* OutIdentified
 )
 {
-	LivingWorldObservation::ObserveEverybody(Units, Stats, {}, true, State, OutSurveys);
+	LivingWorldObservation::ObserveEverybody(Units, Stats, {}, true, State, OutSurveys, OutIdentified);
 }
 
 void FKnowledgeObservation::ObserveScenarioStart(
@@ -1205,7 +1382,7 @@ void FKnowledgeObservation::ObserveScenarioStart(
 		StartingSites.Add(Start.FactionId, Start.StartingSiteId);
 	}
 
-	LivingWorldObservation::ObserveEverybody(Units, Stats, StartingSites, false, State, nullptr);
+	LivingWorldObservation::ObserveEverybody(Units, Stats, StartingSites, false, State, nullptr, nullptr);
 }
 
 bool FKnowledgeObservation::AddDiscoveryEffort(

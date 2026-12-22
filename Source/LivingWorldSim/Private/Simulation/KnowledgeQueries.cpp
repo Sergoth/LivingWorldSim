@@ -2,6 +2,7 @@
 
 #include "Data/EvaluationRuleDefinition.h"
 #include "Simulation/KnowledgeExploration.h"
+#include "Simulation/KnowledgeIdentity.h"
 #include "Simulation/KnowledgeModel.h"
 
 namespace LivingWorldKnowledgeQueries
@@ -246,6 +247,7 @@ FInvestigationTargets FKnowledgeQueries::GetTargets(const FExplorationView& View
 	{
 		FInvestigationTarget& Target = Result.Targets.AddDefaulted_GetRef();
 		Target.SubjectId = Source.SubjectId;
+		Target.bIdentified = !Source.SubjectId.IsNone() && !FKnowledgeIdentity::IsStandIn(Source.SubjectId);
 		Target.FactId = Source.FactId;
 		Target.bHasReading = Source.bHasReading;
 		Target.Confidence = Source.bHasReading ? static_cast<float>(Source.GetConfidence(0)) : 0.f;
@@ -279,7 +281,11 @@ FDiscoveryProgress FKnowledgeQueries::GetProgress(
 	FDiscoveryProgress Progress;
 	FKnowledgeFactPolicy Policy;
 
-	if (!IsFactOfSubject(Self, Settings, Key, Policy))
+	// Nobody holds a report about a name, but one can be on the way to it.
+	const bool bName = Key.FactId == FKnowledgeModel::FactionIdentityFactId &&
+		Key.Subject.Kind == FKnowledgeModel::FactionSubjectKind;
+
+	if (!bName && !IsFactOfSubject(Self, Settings, Key, Policy))
 	{
 		Progress.Answer = EKnowledgeAnswer::UnknownDefinition;
 		return Progress;
@@ -287,7 +293,7 @@ FDiscoveryProgress FKnowledgeQueries::GetProgress(
 
 	// Decided by the fact alone, before anything is looked up. An answer that differed
 	// between an empty site and one where somebody hides would give them away.
-	const bool bMayBeTold =
+	const bool bMayBeTold = bName ||
 		Key.FactId == FKnowledgeModel::SiteExitsFactId ||
 		Key.FactId == FKnowledgeModel::SiteOwnerFactId ||
 		Key.FactId == FKnowledgeModel::FactionTagsFactId ||

@@ -90,6 +90,7 @@ namespace LivingWorldKnowledgeSharingTests
 	TUniquePtr<FWorld> MakeChain(bool bReversed = false, bool bExtraContacts = false)
 	{
 		TUniquePtr<FWorld> World = MakeUnique<FWorld>(TArray<FName>{ TEXT("SiteA"), TEXT("SiteB"), TEXT("SiteC"), TEXT("SiteD"), TEXT("Crossing") });
+		World->bAcquainted = true;
 		World->Strength->MaxValue = 1000.f;
 		World->Scenario->Knowledge.ContactCost = 1.f;
 		World->Connect(TEXT("SiteA"), TEXT("SiteB"));
@@ -126,6 +127,20 @@ namespace LivingWorldKnowledgeSharingTests
 			FactRow(StrengthFact(), FKnowledgeModel::FactionSubjectKind, EFactValue::Number, 4.f, EControl::Public) };
 		StartOf(*World, A).StartingReports = { AmountSeed(D, 100.f) };
 		return World;
+	}
+
+	/** One day's exchange between factions that all know each other. */
+	TArray<FKnowledgeInbox> ExchangeAmongFriends(
+		const TArray<FFactionInstanceState>& Factions, const TArray<FKnowledgeContact>& Contacts, const FKnowledgeSettings& Settings)
+	{
+		TSet<FName> Everybody;
+		for (const FFactionInstanceState& Faction : Factions)
+		{
+			Everybody.Add(Faction.FactionId);
+		}
+		TArray<TSet<FName>> Known;
+		Known.Init(Everybody, Factions.Num());
+		return FKnowledgeSharing::Exchange(Factions, Known, {}, {}, Contacts, Settings, 1);
 	}
 
 	void GiveCrossingToB(FWorld& World)
@@ -368,6 +383,7 @@ bool FLivingWorldSharingTopologyTest::RunTest(const FString& Parameters)
 			FactRow(TEXT("Permit.Fee"), TEXT("Permit"), EFactValue::Number, 0.f, EControl::Public) };
 		World.AddFaction(A, TEXT("Up"), true).StartingReports = { PermitSeed(TEXT("North"), 1.f) };
 		World.AddFaction(B, TEXT("Down"), true).StartingReports = { PermitSeed(TEXT("South"), 2.f) };
+		World.bAcquainted = true;
 		if (!TestTrue(TEXT("One-way world stages"), World.Start()))
 		{
 			return false;
@@ -376,7 +392,7 @@ bool FLivingWorldSharingTopologyTest::RunTest(const FString& Parameters)
 		{
 			World.NextDay();
 		}
-		TestTrue(TEXT("Both know whom they met"), World.KnowsFaction(A, B) && World.KnowsFaction(B, A));
+		TestTrue(TEXT("Both know each other"), World.KnowsFaction(A, B) && World.KnowsFaction(B, A));
 		TestNotNull(TEXT("Reports go down the one-way road"), World.Find(B, PermitSeed(TEXT("North"), 0.f).Key));
 		TestNull(TEXT("...and never up"), World.Find(A, PermitSeed(TEXT("South"), 0.f).Key));
 	}
@@ -413,7 +429,7 @@ bool FLivingWorldSharingBudgetTest::RunTest(const FString& Parameters)
 	auto Send = [&](int32 Budget, const TArray<FKnowledgeContact>& Contacts = { { 0, 1 } })
 	{
 		Settings.ReportsPerContact = Budget;
-		return DescribeSubjects(FKnowledgeSharing::Exchange(Factions, {}, Contacts, Settings, 1)[1]);
+		return DescribeSubjects(ExchangeAmongFriends(Factions, Contacts, Settings)[1].Reports);
 	};
 	TestEqual(TEXT("Unknown and trusted comes first, then by name"), Send(1), FString(TEXT("Beta")));
 	TestEqual(TEXT("Then the next name"), Send(2), FString(TEXT("Beta,Zeta")));
@@ -424,7 +440,7 @@ bool FLivingWorldSharingBudgetTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("No time, no reports"), Send(0), FString());
 	Settings.ReportsPerContact = 2;
 	TestEqual(TEXT("The choice does not depend on the order of factions"),
-		DescribeSubjects(FKnowledgeSharing::Exchange(Swapped, {}, { { 1, 0 } }, Settings, 1)[0]), FString(TEXT("Beta,Zeta")));
+		DescribeSubjects(ExchangeAmongFriends(Swapped, { { 1, 0 } }, Settings)[0].Reports), FString(TEXT("Beta,Zeta")));
 	Settings.RelayReliability = 0.f;
 	TestEqual(TEXT("Worthless relays are not sent"), Send(8), FString());
 
@@ -643,8 +659,9 @@ bool FLivingWorldSharingHiddenTest::RunTest(const FString& Parameters)
 		World->Scenario->Knowledge.Facts = {
 			FactRow(FKnowledgeModel::FactionSightingFactId, TEXT("Faction"), EFactValue::Entity, 2.f, EControl::Public),
 			FactRow(FKnowledgeModel::FactionTagsFactId, TEXT("Faction"), EFactValue::Tags, 0.f, EControl::Public) };
-		World->AddFaction(C, TEXT("Town"), true);
-		World->AddFaction(B, TEXT("Camp"), true, World->Scout.Get());
+		// The two neighbours know each other. Nobody knows the raiders.
+		FWorld::Introduce(World->AddFaction(C, TEXT("Town"), true), { B });
+		FWorld::Introduce(World->AddFaction(B, TEXT("Camp"), true, World->Scout.Get()), { C });
 		FScenarioFactionStart& Start = World->AddFaction(
 			Raiders, Mode == ERaiders::Absent ? TEXT("Remote") : TEXT("Woods"), false, World->Scout.Get());
 		if (Mode == ERaiders::Hidden)
@@ -678,11 +695,11 @@ bool FLivingWorldSharingHiddenTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	TestEqual(TEXT("B did find them"), Hidden->SightedAt(B, Raiders), FName(TEXT("Woods")));
-	const FKnowledgeReport* Sighting = Hidden->Find(B, FactionKey(Raiders, FKnowledgeModel::FactionSightingFactId));
+	TestEqual(TEXT("B did find them"), Hidden->SightedAt(B, Hidden->NameOf(B, Raiders)), FName(TEXT("Woods")));
+	const FKnowledgeReport* Sighting = Hidden->Find(B, FactionKey(Hidden->NameOf(B, Raiders), FKnowledgeModel::FactionSightingFactId));
 	TestTrue(TEXT("...and knows that this is a secret"), Sighting && Sighting->InformationControl == EControl::Secret);
 	TestTrue(TEXT("Units in the open are talked about"),
-		Open->SightedAt(C, Raiders) == TEXT("Woods") && Open->KnowsFaction(C, Raiders) &&
+		Open->SightedAt(C, Open->NameOf(C, Raiders)) == TEXT("Woods") && !Open->KnowsFaction(C, Raiders) &&
 		Open->KnowsSite(C, TEXT("Woods"), FKnowledgeModel::SitePresenceFactId));
 	TestFalse(TEXT("Nobody is told about its own units as if they were somebody else's"),
 		Open->KnowsSite(Raiders, TEXT("Woods"), FKnowledgeModel::SitePresenceFactId));
@@ -697,7 +714,7 @@ bool FLivingWorldSharingHiddenTest::RunTest(const FString& Parameters)
 			World->NextDay();
 		}
 		TestTrue(TEXT("The presence spreads without a name to it"),
-			World->KnowsSite(C, TEXT("Woods"), FKnowledgeModel::SitePresenceFactId) && World->SightedAt(C, Raiders).IsNone());
+			World->KnowsSite(C, TEXT("Woods"), FKnowledgeModel::SitePresenceFactId) && World->NameOf(C, Raiders).IsNone());
 	}
 	return true;
 }
@@ -766,6 +783,7 @@ bool FLivingWorldSharingEffortTest::RunTest(const FString& Parameters)
 			FKnowledgeModel::SiteExitsFactId, TEXT("Site"), EFactValue::Routes, 0.f, EControl::Confidential) };
 		World->AddFaction(A, TEXT("SiteA"), true);
 		World->AddFaction(B, TEXT("SiteB"), true, World->Scout.Get());
+		World->bAcquainted = true;
 		World->Start();
 		World->NextDay();
 		FDiscoveryEffortKey Exits;
@@ -839,7 +857,7 @@ bool FLivingWorldSharingDesignerFactTest::RunTest(const FString& Parameters)
 		MakeHolder(A, { PermitSeed(TEXT("Rumour"), 1.f, 0.2f) }, Settings),
 		MakeHolder(B, { PermitSeed(TEXT("X"), 1.f), PermitSeed(TEXT("Y"), 1.f), PermitSeed(TEXT("Z"), 1.f) }, Settings) };
 	TestTrue(TEXT("What would be forgotten on arrival is not sent"),
-		FKnowledgeSharing::Exchange(Pair, {}, { { 0, 1 } }, Settings, 1)[1].IsEmpty());
+		ExchangeAmongFriends(Pair, { { 0, 1 } }, Settings)[1].Reports.IsEmpty());
 	return true;
 }
 
@@ -862,6 +880,7 @@ TUniquePtr<FWorld> MakeBusyWorld(bool bReversed)
 		Algo::Reverse(SiteIds);
 	}
 	TUniquePtr<FWorld> World = MakeUnique<FWorld>(SiteIds);
+	World->bAcquainted = true;
 	World->Strength->MaxValue = 1000.f;
 	FKnowledgeSettings& Settings = World->Scenario->Knowledge;
 	Settings.ContactCost = 1.f;
@@ -1031,6 +1050,7 @@ bool FLivingWorldSharingValidationTest::RunTest(const FString& Parameters)
 	// The facade keeps the running world when a new one is rejected.
 	AddExpectedError(TEXT("LoadScenarioDefinition failed"), EAutomationExpectedErrorFlags::Contains, 0);
 	const TUniquePtr<FWorld> World = MakeFreight();
+	World->IntroduceEverybody();
 	const TStrongObjectPtr<ULivingWorldSimSubsystem> Subsystem(NewDefinition<ULivingWorldSimSubsystem>());
 	Subsystem->SetSimulationLoggingSettings(false, false, false, false, false, false);
 	Subsystem->SetSimulationDefinitions({ World->Strength.Get() }, {}, {}, {},
@@ -1062,6 +1082,7 @@ bool FLivingWorldSharingDenseTest::RunTest(const FString& Parameters)
 			SiteIds.Add(FName(*FString::Printf(TEXT("Home%02d"), Index)));
 		}
 		FWorld World(SiteIds);
+		World.bAcquainted = true;
 		World.Strength->MaxValue = 1000.f;
 		World.SetScoutSight(2.f);
 		World.Scenario->Knowledge.ContactCost = 1.f;

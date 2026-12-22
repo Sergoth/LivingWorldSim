@@ -76,7 +76,9 @@ enum class EObservationMethod : uint8
 	/** Announced by the faction it is about. Never independent evidence. */
 	Broadcast = 4,
 	/** Reported by the game itself while the simulation runs. Designer facts only. */
-	External = 5
+	External = 5,
+	/** Found out by getting in contact, which is how a faction learns who somebody is. */
+	Contact = 6
 };
 
 /** What an action finds out when it completes. Append new modes, never reorder. */
@@ -88,13 +90,20 @@ enum class EKnowledgeMode : uint8
 	/** Maps one site: its ways out, its owner, and whether somebody is there in the open. */
 	Survey = 1,
 	/**
-	 * Looks closely at who is at one site, and measures one amount of the faction it
-	 * was sent to find, together with what kind of faction that is.
+	 * Looks closely at one site and measures one amount of the group it was sent to find.
+	 * It never says who a group is that the faction does not know. Of one it does know it
+	 * also finds out what kind of faction that is.
 	 */
-	Investigate = 2
+	Investigate = 2,
+	/**
+	 * Gets in contact with one unknown group and finds out who it is. How is up to the
+	 * action: talking, fighting, questioning a prisoner and searching a camp differ only
+	 * in their costs, crew, duration, effort, tags and in whether the others notice.
+	 */
+	Contact = 3
 };
 
-/** How an investigation gets to look at a site. Append new values, never reorder. */
+/** How an investigation or a contact gets to a site. Append new values, never reorder. */
 UENUM(BlueprintType)
 enum class EScoutAccess : uint8
 {
@@ -113,15 +122,21 @@ enum class ECoverageMode : uint8
 {
 	/** Sites the faction knows a way to, and how many of them are surveyed. */
 	Surveyed = 0,
-	/** Factions it knows where to look for, and whether it ever got a report of one amount. */
+	/** Groups it knows where to look for, and whether it ever got a report of one amount. */
 	FirstReading = 1,
-	/** Factions it has such a report of, and how far that can still be trusted. */
-	Freshness = 2
+	/** Groups it has such a report of, and how far that can still be trusted. */
+	Freshness = 2,
+	/** Groups it knows where to look for, and whether it knows who they are. */
+	Identified = 3
 };
 
 /**
  * What a fact is about. Holds semantic IDs only, never a pointer to the live
  * object, so remembering something gives no access to its current state.
+ *
+ * In a faction's book, a group whose name it does not know has the kind Faction and an ID
+ * like Unknown.1. That is this faction's own word for the group: it always means the same
+ * one, but another faction's Unknown.1 may be somebody else.
  */
 USTRUCT(BlueprintType)
 struct FSubjectRef
@@ -373,8 +388,9 @@ struct FInformationControlOverride
 	GENERATED_BODY()
 
 	/**
-	 * Metric.<ResourceId> for one of the faction's amounts, or Site.Presence for
-	 * how well its units hide wherever they are.
+	 * Metric.<ResourceId> for one of the faction's amounts, Site.Presence for how well its
+	 * units hide wherever they are, or Faction.Identity for how hard it is to find out who
+	 * it is.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	FName FactId = NAME_None;
@@ -435,11 +451,19 @@ struct FKnowledgeSettings
 	TObjectPtr<UStatDefinition> SightStat = nullptr;
 
 	/**
-	 * Highest travel cost at which two factions meet, learn who the other is and
-	 * exchange reports. 0 means only at the same site.
+	 * Highest travel cost at which two factions that know each other exchange reports.
+	 * 0 means only at the same site. Being this near says nothing about who somebody is.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0", UIMin = "0"))
 	float ContactCost = 1.f;
+
+	/**
+	 * How guarded it is who a faction is, for all that do not guard it differently
+	 * themselves (InformationControls, Faction.Identity). Decides how much effort a contact
+	 * takes, and whether others may pass the name on.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	EInformationControl IdentityControl = EInformationControl::Public;
 
 	/** Trust left each time a report is passed on. 0 turns sharing off. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0", ClampMax = "1"))
@@ -554,21 +578,30 @@ struct FKnowledgeEffect
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	EKnowledgeMode Mode = EKnowledgeMode::None;
 
-	/** Metric.<ResourceId> of the amount an investigation measures. Empty for a survey. */
+	/** Metric.<ResourceId> of the amount an investigation measures. Empty for the others. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
 		meta = (EditCondition = "Mode == EKnowledgeMode::Investigate"))
 	FName FactId = NAME_None;
 
-	/** Investigations only. Remote needs a price: units, a cost or a reservation. */
+	/** Not for surveys. Remote needs a price: units, a cost or a reservation. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
-		meta = (EditCondition = "Mode == EKnowledgeMode::Investigate"))
+		meta = (EditCondition = "Mode == EKnowledgeMode::Investigate || Mode == EKnowledgeMode::Contact"))
 	EScoutAccess Access = EScoutAccess::Route;
+
+	/**
+	 * Contacts only. A contact the others notice tells both sides who the other is. One
+	 * they do not notice tells only the faction that made it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
+		meta = (EditCondition = "Mode == EKnowledgeMode::Contact"))
+	bool bNoticed = true;
 
 	/**
 	 * How far the result is trusted. The result itself is always what was there. The
 	 * faction's own map does not fade and trusts it in full: there this counts only
-	 * for others who are told. For an investigation it applies to what is measured.
-	 * Who is at the site is plain to see and always trusted in full.
+	 * for others who are told, and the same goes for who somebody is after a contact. For
+	 * an investigation it applies to what is measured. That somebody is at the site is
+	 * plain to see and always trusted in full.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0.01", ClampMax = "1"))
 	float Reliability = 1.f;
@@ -580,7 +613,7 @@ struct FKnowledgeEffect
 	/**
 	 * Discovery effort one completion supplies to each fact it can reveal. Public facts
 	 * need 1 by default, amounts 2. Guarded ones need more, so they take several
-	 * investigations. A survey never reveals units that hide, an investigation does
+	 * investigations or contacts. A survey never reveals units that hide, the other two do
 	 * once the effort spent on them is enough.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "1", UIMin = "1"))
@@ -598,7 +631,7 @@ struct FCoverageTerm
 
 	/** Metric.<ResourceId> of the amount FirstReading and Freshness are about. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
-		meta = (EditCondition = "Mode != ECoverageMode::Surveyed"))
+		meta = (EditCondition = "Mode == ECoverageMode::FirstReading || Mode == ECoverageMode::Freshness"))
 	FName FactId = NAME_None;
 
 	/** What one item counts for against the items of the need's other terms. */
@@ -616,11 +649,14 @@ struct FKnowledgeJob
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	FName SiteId = NAME_None;
 
-	/** Investigations only: the faction looked for, or None for whoever is at the site. */
+	/**
+	 * Investigations and contacts: the group looked for, by the name the faction has for it.
+	 * None for whoever is at the site, which only an investigation can look for.
+	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	FName SubjectId = NAME_None;
 
-	/** The amount an investigation measures. None for a survey. */
+	/** The amount an investigation measures, Faction.Identity for a contact, None for a survey. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	FName FactId = NAME_None;
 
@@ -636,7 +672,8 @@ struct FKnowledgeJob
 		return !SiteId.IsNone();
 	}
 
-	bool IsInvestigation() const
+	/** Looks for a group, not at the site itself: an investigation or a contact. */
+	bool SeeksSomebody() const
 	{
 		return !FactId.IsNone();
 	}
@@ -694,6 +731,51 @@ struct FSubmittedReport
 	FKnowledgeReport Report;
 };
 
+/**
+ * The groups one faction has seen without knowing who they are, and what it calls them.
+ * This is the only place that connects such a name with the real faction, and nothing that
+ * decides, answers or logs for the faction may read it.
+ */
+USTRUCT()
+struct FUnknownGroups
+{
+	GENERATED_BODY()
+
+	/** Stand-in by real faction. An entry goes away when the faction learns who it is. */
+	UPROPERTY()
+	TMap<FName, FName> StandInByFaction;
+
+	/** The last number given out. Numbers are never used again. */
+	UPROPERTY()
+	int32 LastNumber = 0;
+};
+
+/** A contact the game says was made. Both factions find out what follows on DueDay. */
+USTRUCT()
+struct FReportedContact
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FName ObserverId = NAME_None;
+
+	/** The real faction, whatever the observer calls it. */
+	UPROPERTY()
+	FName TargetId = NAME_None;
+
+	UPROPERTY()
+	bool bNoticed = true;
+
+	UPROPERTY()
+	float Reliability = 1.f;
+
+	UPROPERTY()
+	int32 ObservedDay = 0;
+
+	UPROPERTY()
+	int32 DueDay = 0;
+};
+
 /** Knowledge configuration and hidden bookkeeping of the running world. */
 USTRUCT(BlueprintType)
 struct FKnowledgeWorldState
@@ -714,7 +796,15 @@ struct FKnowledgeWorldState
 	UPROPERTY()
 	TMap<FName, FDiscoveryLedger> EffortByObserver;
 
-	/** Surveys and investigations that finished yesterday. Empty again after every morning. */
+	/** By observer. Kept from Blueprint, because it says who the unknown groups really are. */
+	UPROPERTY()
+	TMap<FName, FUnknownGroups> UnknownGroupsByObserver;
+
+	/** Contacts the game reported since this morning. */
+	UPROPERTY()
+	TArray<FReportedContact> ReportedContacts;
+
+	/** Surveys, investigations and contacts that finished yesterday. Empty again after every morning. */
 	UPROPERTY()
 	TArray<FPendingObservation> PendingObservations;
 

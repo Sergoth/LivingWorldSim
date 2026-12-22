@@ -17,6 +17,7 @@ namespace LivingWorldKnowledgeFacade
 		case FSurveyOutcome::EResult::RouteBroken: return TEXT("stopped, the way on is not there");
 		case FSurveyOutcome::EResult::TooFar: return TEXT("stopped, the way on costs more than its limit");
 		case FSurveyOutcome::EResult::SubjectNotFound: return TEXT("arrived, but did not find whom it was looking for");
+		case FSurveyOutcome::EResult::NotIdentifiedYet: return TEXT("arrived, but could not find out yet who they are");
 		}
 
 		return TEXT("unknown");
@@ -26,7 +27,23 @@ namespace LivingWorldKnowledgeFacade
 void ULivingWorldSimSubsystem::ObserveWorldForAllFactions()
 {
 	TArray<FSurveyOutcome> Surveys;
-	FKnowledgeObservation::ObserveDay(UnitDefinitions, StatDefinitions, SimulationState, &Surveys);
+	TArray<FIdentification> Identified;
+	FKnowledgeObservation::ObserveDay(UnitDefinitions, StatDefinitions, SimulationState, &Surveys, &Identified);
+
+	// Learning a name changes nothing about the plan to go there, only what it is called.
+	for (const FIdentification& Known : Identified)
+	{
+		if (FHorizonPlanCommitment* Plan = PlanCommitments.Find(Known.ObserverId))
+		{
+			for (FHorizonPlanCommitmentDay& Day : Plan->Days)
+			{
+				for (FKnowledgeJob& Job : Day.KnowledgeJobs)
+				{
+					Job.SubjectId = Job.SubjectId == Known.StandInId ? Known.FactionId : Job.SubjectId;
+				}
+			}
+		}
+	}
 
 	// Nothing changes a book for the rest of the day, so this is also what every
 	// faction decides from.
@@ -38,6 +55,13 @@ void ULivingWorldSimSubsystem::ObserveWorldForAllFactions()
 	if (!bLogEvaluationDetails)
 	{
 		return;
+	}
+
+	for (const FIdentification& Known : Identified)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Identified | Day: %d | Faction: %s | %s is %s"),
+			SimulationState.SimulatedDayCount,
+			*Known.ObserverId.ToString(), *Known.StandInId.ToString(), *Known.FactionId.ToString());
 	}
 
 	for (const FSurveyOutcome& Outcome : Surveys)
@@ -53,12 +77,13 @@ void ULivingWorldSimSubsystem::ObserveWorldForAllFactions()
 			LogTemp,
 			Warning,
 			TEXT("%s | Day: %d | Faction: %s | Action: %s | Site: %s | Looking for: %s | Way: %s | Result: %s | Got to: %s"),
-			Outcome.Survey.Job.IsInvestigation() ? TEXT("Investigation") : TEXT("Survey"),
+			Outcome.Survey.Effect.Mode == EKnowledgeMode::Contact ? TEXT("Contact")
+				: Outcome.Survey.Effect.Mode == EKnowledgeMode::Investigate ? TEXT("Investigation") : TEXT("Survey"),
 			SimulationState.SimulatedDayCount,
 			*Outcome.Survey.ObserverId.ToString(),
 			*Outcome.Survey.ActionId.ToString(),
 			*Outcome.Survey.Job.SiteId.ToString(),
-			!Outcome.Survey.Job.IsInvestigation() ? TEXT("the site itself")
+			!Outcome.Survey.Job.SeeksSomebody() ? TEXT("the site itself")
 				: Outcome.Survey.Job.SubjectId.IsNone() ? TEXT("whoever is there")
 				: *Outcome.Survey.Job.SubjectId.ToString(),
 			*FString::Join(Route, TEXT(" > ")),
@@ -71,6 +96,7 @@ void ULivingWorldSimSubsystem::ObserveWorldForAllFactions()
 	{
 		TMap<FName, int32> CountByFact;
 		int32 ReceivedToday = 0;
+		int32 Unknown = 0;
 
 		for (const TPair<FFactKey, FKnowledgeReport>& Claim : Faction.Knowledge.Claims)
 		{
@@ -79,20 +105,23 @@ void ULivingWorldSimSubsystem::ObserveWorldForAllFactions()
 				(Claim.Key.FactId == FKnowledgeModel::SitePresenceFactId && !Claim.Value.Value.bValue) ||
 				(Claim.Key.FactId == FKnowledgeModel::FactionSightingFactId && Claim.Value.Value.Entity.Id.IsNone());
 			CountByFact.FindOrAdd(Claim.Key.FactId) += bNobody ? 0 : 1;
+			Unknown += Claim.Key.FactId == FKnowledgeModel::FactionExistsFactId &&
+				FKnowledgeIdentity::IsStandIn(Claim.Key.Subject.Id) ? 1 : 0;
 			ReceivedToday += Claim.Value.Hops > 0 && Claim.Value.ReceivedDay == SimulationState.SimulatedDayCount ? 1 : 0;
 		}
 
 		UE_LOG(
 			LogTemp,
 			Warning,
-			TEXT("Observation | Day: %d | Faction: %s | Sites known: %d | Exits known: %d | Owners known: %d | Presences: %d | Factions identified: %d | Sighted: %d | Classified: %d | Learned from others today: %d | Announcements held: %d"),
+			TEXT("Observation | Day: %d | Faction: %s | Sites known: %d | Exits known: %d | Owners known: %d | Presences: %d | Factions identified: %d | Unknown groups: %d | Sighted: %d | Classified: %d | Learned from others today: %d | Announcements held: %d"),
 			SimulationState.SimulatedDayCount,
 			*Faction.FactionName,
 			CountByFact.FindRef(FKnowledgeModel::SiteExistsFactId),
 			CountByFact.FindRef(FKnowledgeModel::SiteExitsFactId),
 			CountByFact.FindRef(FKnowledgeModel::SiteOwnerFactId),
 			CountByFact.FindRef(FKnowledgeModel::SitePresenceFactId),
-			CountByFact.FindRef(FKnowledgeModel::FactionExistsFactId),
+			CountByFact.FindRef(FKnowledgeModel::FactionExistsFactId) - Unknown,
+			Unknown,
 			CountByFact.FindRef(FKnowledgeModel::FactionSightingFactId),
 			CountByFact.FindRef(FKnowledgeModel::FactionTagsFactId),
 			ReceivedToday,
@@ -304,6 +333,32 @@ bool ULivingWorldSimSubsystem::SubmitObservation(
 	return true;
 }
 
+bool ULivingWorldSimSubsystem::ReportContact(
+	const FName ObserverId,
+	const FName TargetId,
+	const bool bNoticed,
+	const float Reliability,
+	FString& OutError
+)
+{
+	FReportedContact Contact;
+
+	if (!FKnowledgeIdentity::MakeReportedContact(
+		SimulationState, ObserverId, TargetId, bNoticed, Reliability, Contact, OutError))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("ReportContact refused: %s"), *OutError);
+		return false;
+	}
+
+	SimulationState.Knowledge.ReportedContacts.Add(Contact);
+	return true;
+}
+
+bool ULivingWorldSimSubsystem::IsUnknownGroup(const FName SubjectId)
+{
+	return FKnowledgeIdentity::IsStandIn(SubjectId);
+}
+
 void ULivingWorldSimSubsystem::EvaluateBeliefsForFaction(FFactionInstanceState& Faction) const
 {
 	for (const UEvaluationRuleDefinition* Rule : EvaluationRuleDefinitions)
@@ -410,10 +465,10 @@ void ULivingWorldSimSubsystem::UpdateExplorationNeeds(FFactionInstanceState& Fac
 			UE_LOG(
 				LogTemp,
 				Warning,
-				TEXT("Investigation target | Day: %d | Faction: %s | Subject: %s | Amount: %s | Look at: %s | Reading: %s | Effort: %d of %d expected"),
+				TEXT("Investigation target | Day: %d | Faction: %s | Subject: %s | To find out: %s | Look at: %s | Reading: %s | Effort: %d of %d expected"),
 				SimulationState.SimulatedDayCount,
 				*Faction.FactionName,
-				Target.SubjectId.IsNone() ? TEXT("somebody unidentified") : *Target.SubjectId.ToString(),
+				Target.SubjectId.IsNone() ? TEXT("whoever is there") : *Target.SubjectId.ToString(),
 				*Target.FactId.ToString(),
 				Areas.IsEmpty() ? TEXT("no trace left") : *FString::Join(Areas, TEXT(", ")),
 				Target.bHasReading
@@ -453,7 +508,7 @@ void ULivingWorldSimSubsystem::UpdateExplorationNeeds(FFactionInstanceState& Fac
 			UE_LOG(
 				LogTemp,
 				Warning,
-				TEXT("Exploration | Day: %d | Faction: %s | Need: %s | Known: %.2f of %.2f | Sites within reach: %d, open: %d | Factions to investigate: %d | Curiosity: %.2f, score scale x%.2f%s"),
+				TEXT("Exploration | Day: %d | Faction: %s | Need: %s | Known: %.2f of %.2f | Sites within reach: %d, open: %d | Groups to look into: %d | Curiosity: %.2f, score scale x%.2f%s"),
 				SimulationState.SimulatedDayCount,
 				*Faction.FactionName,
 				*Need->NeedId.ToString(),
