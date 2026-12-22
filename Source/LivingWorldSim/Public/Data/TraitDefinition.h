@@ -3,8 +3,10 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "GameplayTagContainer.h"
+#include "Types/TraitTypes.h"
 #include "TraitDefinition.generated.h"
 
+class UTraitChangePreset;
 class UTraitDefinition;
 
 /** Something that must be true of an actor before an effect counts. */
@@ -67,6 +69,28 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait|Time", meta = (ClampMin = "0", Units = "Days"))
 	int32 DurationDays = 0;
+
+	/**
+	 * How it fades or grows from day to day, shared by every trait that uses the same preset.
+	 * Leave it empty for no change or for numbers of its own below.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait|Time")
+	TObjectPtr<UTraitChangePreset> ChangePreset = nullptr;
+
+	/** Numbers for this trait alone. Not used while there is a preset. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait|Time", meta = (EditCondition = "ChangePreset == nullptr"))
+	FTraitChange OwnChange;
+
+	/** The strength the preview starts with. */
+	UPROPERTY(EditAnywhere, Transient, Category = "Trait|Time", meta = (ClampMin = "0"))
+	float PreviewStrength = 1.f;
+
+	/** Prints the strength of the coming days to the log, without starting a game. */
+	UFUNCTION(CallInEditor, Category = "Trait|Time", meta = (DisplayName = "Preview in the log"))
+	void PreviewChange() const;
+
+	/** The preset's numbers, otherwise its own. */
+	const FTraitChange& GetChange() const;
 
 	/** May be empty: other traits can still test for this one. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait|Effects")

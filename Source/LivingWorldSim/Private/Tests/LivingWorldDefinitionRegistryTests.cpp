@@ -1658,6 +1658,12 @@ bool FLivingWorldRegistryTraitTest::RunTest(const FString& Parameters)
 	};
 	const FCase Cases[] = {
 		{ TEXT("trait without an ID"), ECode::MissingSemanticId, [](FTraitGraph& G) { G.Bold->TraitId = NAME_None; } },
+		{ TEXT("trait for fewer than 0 days"), ECode::InvalidAuthoredValue, [](FTraitGraph& G) { G.Bold->DurationDays = -1; } },
+		{ TEXT("trait that fades by nothing"), ECode::InvalidAuthoredValue, [](FTraitGraph& G)
+			{
+				G.Bold->OwnChange.Mode = ETraitChangeMode::Steady;
+				G.Bold->OwnChange.PerDay = 0.f;
+			} },
 		{ TEXT("two traits with one ID"), ECode::DuplicateSemanticId, [](FTraitGraph& G) { G.Bold->TraitId = G.Calm->TraitId; } },
 		{ TEXT("two packages with one ID"), ECode::DuplicateSemanticId, [](FTraitGraph& G)
 			{

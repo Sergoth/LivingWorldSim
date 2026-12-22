@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Data/TraitChangePreset.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/LivingWorldTraitTestWorld.h"
 
@@ -123,6 +124,114 @@ bool FLivingWorldTraitMembershipTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Negative days for a trait"),
 		Sim.GrantTrait(FactionActor(), TEXT("Inquisitive"), TEXT("Quest"), 1.f, -1, Error));
 	TestEqual(TEXT("Nothing changed"), World.DescribeTraits(), Before);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldTraitChangeTest,
+	"LivingWorldSim.Traits.Time.StrengthsFadeAndGrow", LivingWorldTraitTimeTests::Flags)
+bool FLivingWorldTraitChangeTest::RunTest(const FString& Parameters)
+{
+	using namespace LivingWorldTraitTimeTests;
+	FString Error;
+
+	auto Change = [](const ETraitChangeMode Mode, const float Goal, const float Speed)
+	{
+		FTraitChange Result;
+		Result.Mode = Mode;
+		Result.Goal = Goal;
+		Result.PerDay = Speed;
+		Result.HalvingDays = Speed;
+		return Result;
+	};
+	struct FCase
+	{
+		const TCHAR* Name;
+		FTraitChange Change;
+		int32 Duration;
+		float Strength;
+		TArray<float> Expected;
+	};
+	constexpr ETraitChangeMode Steady = ETraitChangeMode::Steady;
+	constexpr ETraitChangeMode Halves = ETraitChangeMode::Halves;
+	const FCase Cases[] = {
+		{ TEXT("fades steadily"), Change(Steady, 0.f, 0.3f), 0, 1.f, { 1.f, 0.7f, 0.4f, 0.1f, 0.f, 0.f } },
+		{ TEXT("fades by half every day"), Change(Halves, 0.f, 1.f), 0, 1.f, { 1.f, 0.5f, 0.25f, 0.125f, 0.0625f, 0.03125f, 0.015625f, 0.f } },
+		{ TEXT("fades by half every second day"), Change(Halves, 0.f, 2.f), 0, 1.f, { 1.f, 0.70711f, 0.5f, 0.35355f, 0.25f } },
+		{ TEXT("grows steadily"), Change(Steady, 0.5f, 0.2f), 0, 0.2f, { 0.2f, 0.4f, 0.5f, 0.5f } },
+		{ TEXT("grows by halves"), Change(Halves, 1.f, 1.f), 0, 0.2f, { 0.2f, 0.6f, 0.8f, 0.9f } },
+		{ TEXT("sinks to a rest that stays"), Change(Steady, 0.5f, 0.4f), 0, 1.f, { 1.f, 0.6f, 0.5f, 0.5f } },
+		{ TEXT("ends before it has faded"), Change(Steady, 0.f, 0.3f), 2, 1.f, { 1.f, 0.7f, 0.f } },
+	};
+
+	for (const FCase& Case : Cases)
+	{
+		FTraitedWorld World;
+		World.Learned->OwnChange = Case.Change;
+		World.Learned->DurationDays = Case.Duration;
+		World.Give(World.Start().StartingTraits, *World.Learned, Case.Strength);
+		TestTrue(TEXT("Loads"), World.Load());
+
+		const TArray<float> Preview = FTraitModel::PreviewStrengths(*World.Learned, Case.Strength, Case.Expected.Num(), Error);
+		for (int32 Index = 0; Index < Case.Expected.Num(); ++Index)
+		{
+			World.Tick();
+			const FString What = FString::Printf(TEXT("%s, day %d"), Case.Name, Index + 1);
+			TestEqual(*What, World.Value(), Case.Expected[Index], 0.0001f);
+			TestEqual(*(What + TEXT(": the need used it")),
+				World.Live().Needs[0].ScoreScaleMultiplier, 1.f + Case.Expected[Index], 0.0001f);
+			TestEqual(*(What + TEXT(": the preview said so")),
+				Preview.IsValidIndex(Index) ? Preview[Index] : 0.f, World.Value(), 0.f);
+		}
+		TestEqual(TEXT("Nothing is kept of a trait that is gone"),
+			World.TraitState().PersonalTraits.Num(), Case.Expected.Last() > 0.f ? 1 : 0);
+	}
+
+	// In a package it does not change, and a preset is shared.
+	{
+		FTraitedWorld World;
+		const TStrongObjectPtr<UTraitChangePreset> Preset(NewDefinition<UTraitChangePreset>());
+		Preset->Change = Change(Steady, 0.f, 0.5f);
+		World.Learned->ChangePreset = Preset.Get();
+		World.Learned->OwnChange = Change(Steady, 0.f, 0.1f);
+		World.Inquisitive->ChangePreset = Preset.Get();
+		World.AddOrder();
+		World.Give(World.Start().StartingTraits, *World.Inquisitive);
+		TestTrue(TEXT("Loads"), World.Load());
+		TestEqual(TEXT("Only the trait of its own fades"), DecidedWith(World, 3), TEXT("0.35 0.30 0.25"));
+
+		FTraitLines Log;
+		Preset->PreviewChange();
+		World.Learned->PreviewChange();
+		const FString Text = Log.Take();
+		TestTrue(TEXT("The preview is in the log"), Text.Contains(TEXT("  Day  1  1.000")) &&
+			Text.Contains(TEXT("  Day  2  0.500")) && Text.Contains(TEXT("  Day  3  gone")));
+	}
+
+	// Given before traits had days, or before this one had a change: it starts the next morning.
+	{
+		FTraitedWorld World;
+		World.Scenario->ScenarioId = TEXT("Scenario.Traits");
+		World.Give(World.Start().StartingTraits, *World.Learned, 0.8f);
+		TestTrue(TEXT("Loads"), World.Load());
+		World.Tick();
+		World.Tick();
+		FLivingWorldSimulationSave Old;
+		TestTrue(TEXT("Saved"), World.Save(Old));
+		Old.State.Traits.PersonalTraits[0].FirstDay = 0;
+		World.Learned->DurationDays = 1;
+		World.Learned->OwnChange = Change(Steady, 0.f, 0.2f);
+		TestTrue(TEXT("Restored"), World.Subsystem->RestoreSimulation(Old, Error));
+		TestEqual(TEXT("It fades, but its end was decided when it was given"), DecidedWith(World, 4), TEXT("0.60 0.40 0.20 0.00"));
+	}
+
+	// Numbers that cannot work.
+	for (const FTraitChange& Bad : { Change(Steady, 0.f, 0.f), Change(Steady, -1.f, 0.1f), Change(Halves, 0.f, 0.f) })
+	{
+		FTraitedWorld World;
+		World.Learned->OwnChange = Bad;
+		TestFalse(TEXT("Has a problem"), FTraitModel::FindProblem(Bad).IsEmpty());
+		TestTrue(TEXT("...so there is no preview"), FTraitModel::PreviewStrengths(*World.Learned, 1.f, 5, Error).IsEmpty() && !Error.IsEmpty());
+	}
 	return true;
 }
 

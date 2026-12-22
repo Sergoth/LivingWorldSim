@@ -49,10 +49,17 @@ public:
 	);
 
 	/**
-	 * A new day, Context.Day, begins: what ended on an earlier one is removed. The real morning
-	 * and every forecast go through here, so that they can never disagree.
+	 * A new day, Context.Day, begins: what ended on an earlier one is removed, then strengths
+	 * fade or grow. The real morning, every forecast and the preview go through here, so that
+	 * they can never disagree.
 	 */
 	static void AdvanceDay(FTraitWorldState& State, const FTraitContext& Context);
+
+	/** The strength on each day that somebody given Trait has it, up to Days of them. */
+	static TArray<float> PreviewStrengths(const UTraitDefinition& Trait, float Strength, int32 Days, FString& OutError);
+
+	/** Why a change cannot be used, or empty. */
+	static FString FindProblem(const FTraitChange& Change);
 
 	/** Gives the actor a trait afresh, in place of what that source gave before. */
 	static bool SetPersonalTrait(

@@ -55,6 +55,48 @@ struct FTraitGrant
 	float Strength = 1.f;
 };
 
+/** How a trait's strength moves from day to day. Append, never reorder. */
+UENUM(BlueprintType)
+enum class ETraitChangeMode : uint8
+{
+	/** It stays as it was given. */
+	None = 0,
+	/** By the same amount every day, until it reaches the goal. */
+	Steady = 1 UMETA(DisplayName = "Steadily"),
+	/** Half of what is left to the goal, every so many days. It comes close but never quite arrives. */
+	Halves = 2 UMETA(DisplayName = "By halves")
+};
+
+/**
+ * A daily change of strength. The first day has the full strength. Fading below 0.01 ends the
+ * trait.
+ */
+USTRUCT(BlueprintType)
+struct FTraitChange
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Change")
+	ETraitChangeMode Mode = ETraitChangeMode::None;
+
+	/** The strength it moves to, from above or below. 0 fades it away. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Change",
+		meta = (ClampMin = "0", EditCondition = "Mode != ETraitChangeMode::None", EditConditionHides))
+	float Goal = 0.f;
+
+	/** How far it moves each day. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Change",
+		meta = (ClampMin = "0.001", EditCondition = "Mode == ETraitChangeMode::Steady", EditConditionHides))
+	float PerDay = 0.1f;
+
+	/** After this many days, half of the distance to the goal is left. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Change",
+		meta = (ClampMin = "0.1", Units = "Days", EditCondition = "Mode == ETraitChangeMode::Halves", EditConditionHides))
+	float HalvingDays = 3.f;
+
+	bool IsSet() const { return Mode != ETraitChangeMode::None; }
+};
+
 /** An actor's starting number for one value, before any trait. */
 USTRUCT(BlueprintType)
 struct FTraitBaseValue
@@ -98,6 +140,7 @@ struct FPersonalTrait
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
 	FName SourceId = NAME_None;
 
+	/** Today's. A trait that changes over time is stepped once a day. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
 	float Strength = 1.f;
 

@@ -49,6 +49,24 @@ namespace LivingWorldTraits
 		return LastDay != 0 && LastDay < Today;
 	}
 
+	/** A strength below this is gone, so that fading by halves comes to an end. */
+	static constexpr float LeastStrength = 0.01f;
+
+	/** The strength a day later. 0 is gone. */
+	static float Step(const float Strength, const FTraitChange& Change)
+	{
+		float Next = Strength;
+		if (Change.Mode == ETraitChangeMode::Steady)
+		{
+			Next = Strength + FMath::Clamp(Change.Goal - Strength, -Change.PerDay, Change.PerDay);
+		}
+		else if (Change.Mode == ETraitChangeMode::Halves)
+		{
+			Next = Change.Goal + (Strength - Change.Goal) * FMath::Pow(0.5f, 1.f / Change.HalvingDays);
+		}
+		return Next < Strength && Next < LeastStrength ? 0.f : Next;
+	}
+
 	static bool CheckGrants(const FTraitContext& Context, TConstArrayView<FTraitGrant> Grants, FString& OutError)
 	{
 		TSet<FName> Seen;
@@ -247,6 +265,79 @@ void FTraitModel::AdvanceDay(FTraitWorldState& State, const FTraitContext& Conte
 		[&Context](const FPersonalTrait& Entry) { return HasEnded(Entry.LastDay, Context.Day); });
 	State.Attachments.RemoveAll(
 		[&Context](const FTraitAttachment& Entry) { return HasEnded(Entry.LastDay, Context.Day); });
+
+	TMap<FName, const FTraitChange*> Changes;
+	for (const UTraitDefinition* Trait : Context.Traits)
+	{
+		if (Trait && Trait->GetChange().IsSet())
+		{
+			Changes.Add(Trait->TraitId, &Trait->GetChange());
+		}
+	}
+	if (Changes.IsEmpty())
+	{
+		return;
+	}
+
+	for (FPersonalTrait& Entry : State.PersonalTraits)
+	{
+		// Its first day has the strength it was given with.
+		const FTraitChange* const* Change = Entry.FirstDay < Context.Day ? Changes.Find(Entry.TraitId) : nullptr;
+		if (Change)
+		{
+			Entry.Strength = Step(Entry.Strength, **Change);
+		}
+	}
+	State.PersonalTraits.RemoveAll([](const FPersonalTrait& Entry) { return Entry.Strength <= 0.f; });
+}
+
+TArray<float> FTraitModel::PreviewStrengths(
+	const UTraitDefinition& Trait, const float Strength, const int32 Days, FString& OutError)
+{
+	const FTraitActor Somebody(TEXT("Person"), TEXT("Preview"));
+	const TArray<TObjectPtr<UTraitDefinition>> Traits = { const_cast<UTraitDefinition*>(&Trait) };
+	FTraitContext Context;
+	Context.Traits = Traits;
+	Context.ExternalActors = { Somebody };
+	FTraitWorldState State;
+	TArray<float> Strengths;
+
+	OutError = FindProblem(Trait.GetChange());
+	if (!OutError.IsEmpty() ||
+		!SetPersonalTrait(State, Context, Somebody, Trait.TraitId, TEXT("Preview"), Strength, OutError))
+	{
+		return Strengths;
+	}
+	for (; Strengths.Num() < Days && !State.PersonalTraits.IsEmpty(); ++Context.Day)
+	{
+		AdvanceDay(State, Context);
+		if (!State.PersonalTraits.IsEmpty())
+		{
+			Strengths.Add(State.PersonalTraits[0].Strength);
+		}
+	}
+	return Strengths;
+}
+
+FString FTraitModel::FindProblem(const FTraitChange& Change)
+{
+	if (!Change.IsSet())
+	{
+		return FString();
+	}
+	if (!FMath::IsFinite(Change.Goal) || Change.Goal < 0.f)
+	{
+		return TEXT("needs a goal of at least 0");
+	}
+	if (Change.Mode == ETraitChangeMode::Steady && (!FMath::IsFinite(Change.PerDay) || Change.PerDay <= 0.f))
+	{
+		return TEXT("needs a change per day above 0. The goal decides the direction");
+	}
+	if (Change.Mode == ETraitChangeMode::Halves && (!FMath::IsFinite(Change.HalvingDays) || Change.HalvingDays <= 0.f))
+	{
+		return TEXT("needs a number of days above 0 to get halfway");
+	}
+	return Change.Mode > ETraitChangeMode::Halves ? TEXT("has an unknown mode") : FString();
 }
 
 bool FTraitModel::SetPersonalTrait(

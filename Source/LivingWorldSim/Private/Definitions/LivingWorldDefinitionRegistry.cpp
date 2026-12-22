@@ -11,6 +11,7 @@
 #include "Data/TerritoryControlRulesDefinition.h"
 #include "Data/TraitDefinition.h"
 #include "Data/TraitPackageDefinition.h"
+#include "Simulation/TraitModel.h"
 #include "Data/UnitDefinition.h"
 #include "Data/WorldGeographyDefinition.h"
 
@@ -540,6 +541,11 @@ namespace LivingWorldDefinitionRegistry
 			{
 				Invalid(Trait, Trait->TraitId, ECategory::Trait, TEXT("DurationDays"), INDEX_NONE,
 					TEXT("must be at least 0, which is without end"));
+			}
+			if (const FString Problem = FTraitModel::FindProblem(Trait->GetChange()); !Problem.IsEmpty())
+			{
+				Invalid(Trait, Trait->TraitId, ECategory::Trait,
+					Trait->ChangePreset ? TEXT("ChangePreset") : TEXT("OwnChange"), INDEX_NONE, Problem);
 			}
 
 			for (int32 Index = 0; Index < Trait->Effects.Num(); ++Index)
