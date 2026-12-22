@@ -182,6 +182,29 @@ public:
 	);
 
 	/**
+	 * The report that counts for a fact: independent evidence or an announcement, never
+	 * both. The more trusted one, and the evidence if both are equal.
+	 */
+	static const FKnowledgeReport* FindBestReport(
+		const FKnowledgeBook& Book,
+		const FFactKey& Key,
+		float HalfLifeDays
+	);
+
+	/**
+	 * Checks a report the game wants to give a faction while the simulation runs, by the
+	 * rules for starting reports, and dates it. Designer facts only: built-in ones are the
+	 * simulation's own business, and a second source for them could contradict it.
+	 */
+	static bool MakeSubmittedReport(
+		const FLivingWorldSimulationState& State,
+		FName ObserverId,
+		const FKnowledgeSeed& Seed,
+		FKnowledgeReport& OutReport,
+		FString& OutError
+	);
+
+	/**
 	 * Forgets the least trusted designer facts beyond the scenario's limit.
 	 * Returns how many were forgotten.
 	 */

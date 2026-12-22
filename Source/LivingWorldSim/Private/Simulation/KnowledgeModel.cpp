@@ -355,29 +355,6 @@ namespace LivingWorldKnowledge
 		return Book.Claims.Find(MakeFactionKey(SubjectId, FactId));
 	}
 
-	/** The one report that counts for an amount: measured or announced, never both. */
-	static const FKnowledgeReport* FindBestReading(
-		const FKnowledgeBook& Book,
-		const FName SubjectId,
-		const FName MetricFactId,
-		const float HalfLifeDays
-	)
-	{
-		const FFactKey Key = MakeFactionKey(SubjectId, MetricFactId);
-		const FKnowledgeReport* Measured = Book.Claims.Find(Key);
-		const FKnowledgeReport* Announced = Book.Announcements.Find(Key);
-
-		if (!Measured || !Announced)
-		{
-			return Measured ? Measured : Announced;
-		}
-
-		return FReportStanding(*Announced, HalfLifeDays).Strength >
-			FReportStanding(*Measured, HalfLifeDays).Strength
-			? Announced
-			: Measured;
-	}
-
 	static bool PassesTagFilters(
 		const UEvaluationRuleDefinition& Rule,
 		const FKnowledgeBook& Book,
@@ -407,6 +384,12 @@ namespace LivingWorldKnowledge
 		}
 
 		const FString FactName = Row.FactId.ToString();
+
+		if (Row.ValueKind > EFactValue::Routes)
+		{
+			OutError = FString::Printf(TEXT("Knowledge fact '%s' has an unknown ValueKind."), *FactName);
+			return false;
+		}
 
 		if (!FMath::IsFinite(Row.HalfLifeDays) || Row.HalfLifeDays < 0.f)
 		{
@@ -1144,6 +1127,89 @@ bool FKnowledgeModel::WouldReplace(
 	return IsPreferred(Candidate, Incumbent);
 }
 
+const FKnowledgeReport* FKnowledgeModel::FindBestReport(
+	const FKnowledgeBook& Book,
+	const FFactKey& Key,
+	const float HalfLifeDays
+)
+{
+	const FKnowledgeReport* Independent = Book.Claims.Find(Key);
+	const FKnowledgeReport* Announced = Book.Announcements.Find(Key);
+
+	if (!Independent || !Announced)
+	{
+		return Independent ? Independent : Announced;
+	}
+
+	return FReportStanding(*Announced, HalfLifeDays).Strength >
+		FReportStanding(*Independent, HalfLifeDays).Strength
+		? Announced
+		: Independent;
+}
+
+bool FKnowledgeModel::MakeSubmittedReport(
+	const FLivingWorldSimulationState& State,
+	const FName ObserverId,
+	const FKnowledgeSeed& Seed,
+	FKnowledgeReport& OutReport,
+	FString& OutError
+)
+{
+	using namespace LivingWorldKnowledge;
+
+	OutReport = FKnowledgeReport();
+	OutError.Reset();
+	const FKnowledgeSettings& Settings = State.Knowledge.Settings;
+
+	if (!State.Knowledge.bEnabled)
+	{
+		OutError = TEXT("The scenario runs without knowledge, so nobody can be given a report.");
+		return false;
+	}
+
+	TSet<FName> FactionIds;
+
+	for (const FFactionInstanceState& Faction : State.Factions)
+	{
+		FactionIds.Add(Faction.FactionId);
+	}
+
+	if (!FactionIds.Contains(ObserverId))
+	{
+		OutError = FString::Printf(TEXT("There is no faction '%s' to give a report to."), *ObserverId.ToString());
+		return false;
+	}
+
+	FKnowledgeFactPolicy Policy;
+
+	if (!FindFactPolicy(Settings, Seed.Key.FactId, Policy) || Policy.bBuiltIn)
+	{
+		OutError = FString::Printf(
+			TEXT("Fact '%s' is not one that the scenario declares. Only those can be reported from outside."),
+			*Seed.Key.FactId.ToString());
+		return false;
+	}
+
+	// Only built-in facts have to name a real site or resource, and those are refused
+	// above, so there is nothing to compare with here.
+	FString SeedError;
+
+	if (!ValidateSeed(Seed, Settings, FactionIds, {}, {}, SeedError))
+	{
+		OutError = FString::Printf(TEXT("The report %s"), *SeedError);
+		return false;
+	}
+
+	OutReport.Key = Seed.Key;
+	OutReport.Value = MakeCanonicalValue(Seed.Value);
+	OutReport.OriginId = Seed.SourceId.IsNone() ? ObserverId : Seed.SourceId;
+	OutReport.ObservedDay = State.SimulatedDayCount - Seed.AgeDays;
+	OutReport.SourceReliability = Seed.Reliability;
+	OutReport.Method = EObservationMethod::External;
+	OutReport.InformationControl = Policy.InformationControl;
+	return true;
+}
+
 int32 FKnowledgeModel::LimitExternalKeys(
 	FKnowledgeBook& Book,
 	const FKnowledgeSettings& Settings,
@@ -1306,7 +1372,7 @@ FEvaluationEvidence FKnowledgeModel::EvaluateRule(
 
 		++Evidence.EligibleCount;
 		const FKnowledgeReport* Reading =
-			FindBestReading(Book, SubjectId, MetricFactId, MetricPolicy.HalfLifeDays);
+			FindBestReport(Book, MakeFactionKey(SubjectId, MetricFactId), MetricPolicy.HalfLifeDays);
 
 		if (!Reading)
 		{

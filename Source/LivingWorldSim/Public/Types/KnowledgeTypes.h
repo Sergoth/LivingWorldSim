@@ -6,8 +6,11 @@
 
 class UStatDefinition;
 
-/** Which payload of an FFactValue is meaningful. Append new kinds, never reorder. */
-UENUM(BlueprintType)
+/**
+ * Which payload of an FFactValue is meaningful. Append new kinds, never reorder. Scripts
+ * need another name for it, or it would collide with FFactValue.
+ */
+UENUM(BlueprintType, meta = (ScriptName = "FactValueKind"))
 enum class EFactValue : uint8
 {
 	Number = 0,
@@ -71,7 +74,9 @@ enum class EObservationMethod : uint8
 	/** Measured by the faction's own investigation. */
 	Investigation = 3,
 	/** Announced by the faction it is about. Never independent evidence. */
-	Broadcast = 4
+	Broadcast = 4,
+	/** Reported by the game itself while the simulation runs. Designer facts only. */
+	External = 5
 };
 
 /** What an action finds out when it completes. Append new modes, never reorder. */
@@ -124,10 +129,10 @@ struct FSubjectRef
 	GENERATED_BODY()
 
 	/** Subject vocabulary. Built-in facts use Faction and Site. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge")
 	FName Kind = NAME_None;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge")
 	FName Id = NAME_None;
 
 	bool operator==(const FSubjectRef& Other) const
@@ -147,14 +152,14 @@ struct FFactKey
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge")
 	FSubjectRef Subject;
 
 	/**
 	 * Built-in IDs are Site.Exists, Site.Exits, Site.Owner, Site.Presence,
 	 * Faction.Exists, Faction.Tags, Faction.Sighting and Metric.<ResourceId>.
 	 */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge")
 	FName FactId = NAME_None;
 
 	bool operator==(const FFactKey& Other) const
@@ -174,10 +179,10 @@ struct FKnownRoute
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge")
 	FName ToSiteId = NAME_None;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0.01", UIMin = "0.01"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge", meta = (ClampMin = "0.01", UIMin = "0.01"))
 	float Cost = 1.f;
 };
 
@@ -187,28 +192,28 @@ struct FFactValue
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge")
 	EFactValue Kind = EFactValue::Number;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge",
 		meta = (EditCondition = "Kind == EFactValue::Number", EditConditionHides))
 	float Number = 0.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge",
 		meta = (EditCondition = "Kind == EFactValue::Bool", EditConditionHides))
 	bool bValue = false;
 
 	/** A complete classification. An empty set means "known to have no tags". */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge",
 		meta = (EditCondition = "Kind == EFactValue::Tags", EditConditionHides))
 	FGameplayTagContainer Tags;
 
 	/** Leave the ID empty to claim that there is nobody, for example an unowned site. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge",
 		meta = (EditCondition = "Kind == EFactValue::Entity", EditConditionHides))
 	FSubjectRef Entity;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge",
 		meta = (EditCondition = "Kind == EFactValue::Routes", EditConditionHides))
 	TArray<FKnownRoute> Routes;
 };
@@ -462,21 +467,21 @@ struct FKnowledgeSeed
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge")
 	FFactKey Key;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge")
 	FFactValue Value;
 
 	/** Age of the report when the scenario starts. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge", meta = (ClampMin = "0"))
 	int32 AgeDays = 0;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0", ClampMax = "1"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge", meta = (ClampMin = "0", ClampMax = "1"))
 	float Reliability = 1.f;
 
 	/** Who observed it. None means the faction that holds it. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge")
 	FName SourceId = NAME_None;
 };
 
@@ -664,6 +669,22 @@ struct FPendingObservation
 	FKnowledgeJob Job;
 };
 
+/** A report from the game that a faction gets to read on the morning of DueDay. */
+USTRUCT()
+struct FSubmittedReport
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FName ObserverId = NAME_None;
+
+	UPROPERTY()
+	int32 DueDay = 0;
+
+	UPROPERTY()
+	FKnowledgeReport Report;
+};
+
 /** Knowledge configuration and hidden bookkeeping of the running world. */
 USTRUCT(BlueprintType)
 struct FKnowledgeWorldState
@@ -687,6 +708,10 @@ struct FKnowledgeWorldState
 	/** Surveys and investigations that finished yesterday. Empty again after every morning. */
 	UPROPERTY()
 	TArray<FPendingObservation> PendingObservations;
+
+	/** Reports the game handed in since this morning. */
+	UPROPERTY()
+	TArray<FSubmittedReport> SubmittedReports;
 };
 
 /** Why an evaluation rule produced its value for one observer. Rebuilt on demand. */

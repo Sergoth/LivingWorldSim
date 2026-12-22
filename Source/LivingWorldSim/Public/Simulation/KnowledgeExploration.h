@@ -88,6 +88,18 @@ struct LIVINGWORLDSIM_API FReadingTarget
 	double GetConfidence(int32 DaysAhead) const;
 };
 
+/** Work on one fact that is not finished, and what the faction expects it to take. */
+struct LIVINGWORLDSIM_API FEffortEstimate
+{
+	int32 Spent = 0;
+
+	/** Always more than what is spent: it has not been enough yet. */
+	int32 Required = 1;
+
+	/** What a report takes that is started from nothing. */
+	int32 RequiredFromStart = 1;
+};
+
 /** One kind of thing a need counts. */
 struct LIVINGWORLDSIM_API FExplorationTerm
 {
@@ -186,6 +198,19 @@ public:
 
 	/** The factor curiosity puts on the need's score scale. 1 for ordinary needs. */
 	static float GetScoreScaleMultiplier(const UNeedDefinition* Need, float Curiosity);
+
+	/**
+	 * What a report about a way out, an owner, a kind of faction or an amount is expected
+	 * to take. Only from what the faction can know: how guarded the fact is by default,
+	 * or how guarded its last report was. Never ask it about units, the ledger also holds
+	 * work on hidden ones.
+	 */
+	static FEffortEstimate EstimateEffort(
+		const FFactionInstanceState& Self,
+		const FDiscoveryLedger* Effort,
+		const FKnowledgeSettings& Settings,
+		const FFactKey& Key
+	);
 
 	/** Where a faction is, from its own holdings and units, at work or not. */
 	static TSet<FName> FindPresences(

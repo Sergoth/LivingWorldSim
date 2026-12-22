@@ -3,7 +3,9 @@
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "GameplayTagContainer.h"
+#include "Types/KnowledgeQueryTypes.h"
 #include "Types/LivingWorldSimTypes.h"
+#include "Types/SimulationSave.h"
 #include "Data/ResourceDefinition.h"
 #include "Data/NeedDefinition.h"
 #include "Data/GoalDefinition.h"
@@ -20,15 +22,6 @@
 #include "Definitions/LivingWorldDefinitionRegistry.h"
 #include "Simulation/HorizonPlanner.h"
 #include "LivingWorldSimSubsystem.generated.h"
-
-/** A unit conversion a faction decided, stamped with the simulated day. */
-struct FLivingWorldRecordedConversion
-{
-	FName FromUnitTypeId = NAME_None;
-	FName ToUnitTypeId = NAME_None;
-	float Value = 0.f;
-	int32 DecidedOnDay = 0;
-};
 
 class FLivingWorldDefinitionLoader;
 struct FLivingWorldDefinitionLoadResult;
@@ -283,6 +276,87 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Logging")
 	void LogKnowledgeBook(FName FactionId) const;
 
+	// What factions know. Every answer comes from one faction's own reports and state, so it
+	// never contains hidden units or another faction's real amounts. Answers are copies.
+
+	/**
+	 * What a faction believes about one fact, and how far it trusts that today. Of a
+	 * measurement and an announcement it gives the more trusted one. A faction holds no
+	 * reports about its own amounts, because it simply knows them.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Knowledge", meta = (ExpandEnumAsExecs = "ReturnValue"))
+	EKnowledgeAnswer TryGetBelief(
+		FName ObserverId,
+		const FFactKey& Key,
+		FKnowledgeReport& OutReport,
+		float& OutConfidence
+	) const;
+
+	/**
+	 * Every report a faction holds about one subject, or all of them if About has no ID.
+	 * Sorted, and empty when there is none.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Knowledge")
+	TArray<FKnowledgeBelief> GetBeliefs(FName ObserverId, const FSubjectRef& About) const;
+
+	/** The measured and the announced version of one amount, with where each comes from. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Knowledge")
+	FMetricEvidence GetMetricEvidence(FName ObserverId, const FFactKey& Key) const;
+
+	/** What an evaluation rule concludes for a faction today, and from which reports. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Knowledge")
+	FKnowledgeEvaluation GetEvaluationEvidence(FName ObserverId, FName RuleId) const;
+
+	/** How much of what a knowledge need counts is known, out of what the faction could find out. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Knowledge")
+	FKnowledgeCoverage GetKnowledgeCoverage(FName ObserverId, FName NeedId) const;
+
+	/** The sites a faction knows a way to, and which of them it could still survey. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Knowledge")
+	FKnownFrontier GetKnownFrontier(FName ObserverId) const;
+
+	/** Whom a faction could investigate, where it would look, and what it holds already. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Knowledge")
+	FInvestigationTargets GetInvestigationTargets(FName ObserverId) const;
+
+	/**
+	 * Unfinished work on ways out, an owner, a kind of faction or an amount. Never on
+	 * finding units: any answer would say whether somebody hides there.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Knowledge")
+	FDiscoveryProgress GetDiscoveryProgress(FName ObserverId, const FFactKey& Key) const;
+
+	/**
+	 * Gives a faction a report about a fact the scenario declares, for example that a permit
+	 * was granted. It reads it the next morning, and may tell others from the day after.
+	 * This is the game speaking, so call it from trusted code only.
+	 *
+	 * Refused for built-in facts and for anything a starting report could not say. OutError
+	 * then says why, and nothing has changed.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Knowledge")
+	bool SubmitObservation(FName ObserverId, const FKnowledgeSeed& Seed, FString& OutError);
+
+	/**
+	 * Copies the running simulation into OutSave, to be stored with the game's own save.
+	 * Call it between days. False when no scenario is running.
+	 *
+	 * Planner and logging settings are not part of it: the game sets those itself.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Save")
+	bool SaveSimulation(FLivingWorldSimulationSave& OutSave) const;
+
+	/**
+	 * Continues a saved simulation exactly where it was. Its scenario must be active, so
+	 * call ActivateScenario with Save.ScenarioAssetId and wait for it to complete.
+	 *
+	 * Apply planner settings before this, not after: changing some of them drops the plans
+	 * that were just restored. If the save does not fit the active content, OutError says
+	 * why and nothing changes.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Save")
+	bool RestoreSimulation(const FLivingWorldSimulationSave& Save, FString& OutError);
+
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim")
 	void ValidateDefinitions();
 
@@ -310,6 +384,15 @@ private:
 
 	UPROPERTY(VisibleAnywhere, Category = "Living World Sim|State")
 	FLivingWorldSimulationState SimulationState;
+
+	/** The scenario SimulationState was started from. A save must return to the same one. */
+	FName LoadedScenarioId = NAME_None;
+	FPrimaryAssetId LoadedScenarioAssetId;
+
+	void RememberScenario(const UScenarioDefinition& Scenario);
+
+	/** The faction asked about, or null with the reason why there is no answer. */
+	const FFactionInstanceState* FindObserver(FName ObserverId, EKnowledgeAnswer& OutAnswer) const;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UResourceDefinition>> ResourceDefinitions;

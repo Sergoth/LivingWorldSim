@@ -1,0 +1,301 @@
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "Algo/Reverse.h"
+#include "Data/WorldGeographyDefinition.h"
+#include "HAL/PlatformTime.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Tests/LivingWorldKnowledgeExampleWorld.h"
+
+// The knowledge example as a player of it would run it, and why each part of it matters.
+
+namespace LivingWorldKnowledgeExampleTests
+{
+	constexpr EAutomationTestFlags ExampleTestFlags =
+		EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
+
+	using namespace LivingWorldKnowledgeExample;
+	using EStatus = ELivingWorldDefinitionActivationStatus;
+
+	/** When things happened to one faction. 0 means never. */
+	struct FHistory
+	{
+		int32 FirstSurvey = 0;
+		int32 FirstReading = 0;
+		int32 HeardOfClan = 0;
+		int32 KnewStrength = 0;
+		int32 FirstTraining = 0;
+		int32 HungryDays = 0;
+		TMap<FName, int32> Actions;
+		TMap<int32, FString> Coverage;
+
+		void Read(const ULivingWorldSimSubsystem& Subsystem, FName FactionId, int32 Day)
+		{
+			auto Mark = [Day](int32& When, bool bNow)
+			{
+				When = When == 0 && bNow ? Day : When;
+			};
+			for (const FName& ActionId : Started(Subsystem, FactionId))
+			{
+				++Actions.FindOrAdd(ActionId);
+			}
+			FKnowledgeReport Report;
+			float Confidence = 0.f;
+			auto Holds = [&](FName SubjectId, FName FactId)
+			{
+				return Subsystem.TryGetBelief(FactionId, FactionKey(SubjectId, FactId), Report, Confidence) == EKnowledgeAnswer::Found;
+			};
+			Mark(HeardOfClan, FactionId != Clan && Holds(Clan, FKnowledgeModel::FactionExistsFactId));
+			Mark(KnewStrength, FactionId != Clan && Holds(Clan, StrengthFact));
+			Mark(FirstSurvey, Actions.Contains(TEXT("Survey")));
+			Mark(FirstTraining, Actions.Contains(TEXT("TrainGuard")));
+			for (const TCHAR* Other : { Guild, League, Clan, Hermits })
+			{
+				Mark(FirstReading, FactionId != Other && Holds(Other, StrengthFact) &&
+					Report.Method == EObservationMethod::Investigation && Report.Hops == 0);
+			}
+			HungryDays += Amount(Subsystem, FactionId, TEXT("Supplies")) <= 0.f ? 1 : 0;
+			if (Day == 1 || Day == 10 || Day == 20 || Day == 30)
+			{
+				const FKnowledgeCoverage Land = Subsystem.GetKnowledgeCoverage(FactionId, TEXT("KnowTheLand"));
+				const FKnowledgeCoverage Rivals = Subsystem.GetKnowledgeCoverage(FactionId, TEXT("KnowTheRivals"));
+				Coverage.Add(Day, FString::Printf(TEXT("land %.0f/%.0f, rivals %.2g/%.0f"),
+					Land.Known, Land.Reachable, Rivals.Known, Rivals.Reachable));
+			}
+		}
+	};
+
+	struct FRun
+	{
+		TMap<FName, FHistory> Factions;
+		TArray<FString> Lines;
+		TArray<double> Milliseconds;
+	};
+
+	const TArray<FName>& Everybody()
+	{
+		static const TArray<FName> Ids = { Guild, League, Clan, Hermits };
+		return Ids;
+	}
+
+	bool RunThirtyDays(EWithout Without, FRun& Run)
+	{
+		FExample Example;
+		if (!Example.LoadAndStart(Without))
+		{
+			return false;
+		}
+		for (int32 Day = 1; Day <= 30; ++Day)
+		{
+			const double Before = FPlatformTime::Seconds();
+			Example.Subsystem->RunDailySimulationTick();
+			Run.Milliseconds.Add((FPlatformTime::Seconds() - Before) * 1000.0);
+			for (const FName& FactionId : Everybody())
+			{
+				Run.Factions.FindOrAdd(FactionId).Read(*Example.Subsystem, FactionId, Day);
+				Run.Lines.Add(DescribeDay(*Example.Subsystem, FactionId));
+			}
+		}
+		Run.Milliseconds.Sort();
+		return true;
+	}
+
+	FString Summarize(const TCHAR* Title, const FRun& Run)
+	{
+		FString Text = FString::Printf(TEXT("%s%s"), Title, LINE_TERMINATOR);
+		auto When = [](int32 Day) { return Day == 0 ? FString(TEXT("never")) : FString::Printf(TEXT("day %d"), Day); };
+		for (const FName& FactionId : Everybody())
+		{
+			const FHistory& History = Run.Factions[FactionId];
+			TArray<FString> Counts;
+			for (const TPair<FName, int32>& Entry : History.Actions)
+			{
+				Counts.Add(FString::Printf(TEXT("%s %d"), *Entry.Key.ToString(), Entry.Value));
+			}
+			Counts.Sort();
+			TArray<FString> Coverage;
+			for (const TPair<int32, FString>& Entry : History.Coverage)
+			{
+				Coverage.Add(FString::Printf(TEXT("day %d %s"), Entry.Key, *Entry.Value));
+			}
+			Text += FString::Printf(
+				TEXT("  %-12s | first survey %s, first own measurement %s | hears of the clan %s, of its strength %s | first guard trained %s | days without supplies %d | started %s | %s%s"),
+				*FactionId.ToString(), *When(History.FirstSurvey), *When(History.FirstReading), *When(History.HeardOfClan),
+				*When(History.KnewStrength), *When(History.FirstTraining), History.HungryDays,
+				*FString::Join(Counts, TEXT(", ")), *FString::Join(Coverage, TEXT("; ")), LINE_TERMINATOR);
+		}
+		Text += FString::Printf(TEXT("  A day takes %.1f ms in the middle and %.1f ms at the 95th percentile.%s%s"),
+			Run.Milliseconds[14], Run.Milliseconds[28], LINE_TERMINATOR, LINE_TERMINATOR);
+		return Text;
+	}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldKnowledgeExampleStoryTest,
+	"LivingWorldSim.Knowledge.Example.EveryPartChangesADecision", ExampleTestFlags)
+
+bool FLivingWorldKnowledgeExampleStoryTest::RunTest(const FString& Parameters)
+{
+	FRun Full;
+	FRun NoSharing;
+	FRun NoSurveys;
+	FRun NoInvestigations;
+	FRun NoKnowledge;
+	if (!TestTrue(TEXT("All five versions run"),
+		RunThirtyDays(EWithout::Nothing, Full) && RunThirtyDays(EWithout::Sharing, NoSharing) &&
+		RunThirtyDays(EWithout::Surveys, NoSurveys) && RunThirtyDays(EWithout::Investigations, NoInvestigations) &&
+		RunThirtyDays(EWithout::Knowledge, NoKnowledge)))
+	{
+		return false;
+	}
+
+	// The guild surveys its way to the clan, measures it, and arms itself.
+	const FHistory& GuildStory = Full.Factions[Guild];
+	const FHistory& LeagueStory = Full.Factions[League];
+	TestTrue(TEXT("The clan is found by surveying, then measured, then answered"),
+		GuildStory.FirstSurvey > 0 && GuildStory.HeardOfClan > GuildStory.FirstSurvey &&
+		GuildStory.KnewStrength > GuildStory.HeardOfClan && GuildStory.FirstTraining >= GuildStory.KnewStrength);
+
+	// The league is told the day after, and does the same without ever having looked.
+	TestTrue(TEXT("The league never leaves its harbor"),
+		LeagueStory.FirstSurvey == 0 && LeagueStory.FirstReading == 0);
+	TestEqual(TEXT("The league hears of it one day later"), LeagueStory.KnewStrength, GuildStory.KnewStrength + 1);
+	TestTrue(TEXT("The league trains because of it"), LeagueStory.FirstTraining >= LeagueStory.KnewStrength);
+
+	// Take one part away, and the decision that hangs on it is gone.
+	TestTrue(TEXT("Without sharing the guild arms itself and the league does not"),
+		NoSharing.Factions[Guild].FirstTraining > 0 && NoSharing.Factions[League].FirstTraining == 0);
+	TestTrue(TEXT("Without surveys nobody finds the clan, and nobody trains against it"),
+		NoSurveys.Factions[Guild].HeardOfClan == 0 && NoSurveys.Factions[Guild].FirstTraining == 0 &&
+		NoSurveys.Factions[League].FirstTraining == 0);
+	TestTrue(TEXT("Without investigations the clan is found, but nobody knows it is strong"),
+		NoInvestigations.Factions[Guild].HeardOfClan > 0 && NoInvestigations.Factions[Guild].KnewStrength == 0 &&
+		NoInvestigations.Factions[Guild].FirstTraining == 0 && NoInvestigations.Factions[League].FirstTraining == 0);
+	TestEqual(TEXT("With knowledge off everybody simply knows, and trains at once"), NoKnowledge.Factions[Guild].FirstTraining, 1);
+
+	const FString Path = FPaths::ConvertRelativePathToFull(
+		FPaths::ProjectSavedDir() / TEXT("LivingWorldSim") / TEXT("KnowledgeExample.txt"));
+	const FString Report =
+		Summarize(TEXT("With everything"), Full) + Summarize(TEXT("Without sharing"), NoSharing) +
+		Summarize(TEXT("Without surveys"), NoSurveys) + Summarize(TEXT("Without investigations"), NoInvestigations) +
+		Summarize(TEXT("Without knowledge, where everybody knows everything"), NoKnowledge) +
+		TEXT("Day by day, with everything") + LINE_TERMINATOR + FString::Join(Full.Lines, LINE_TERMINATOR) + LINE_TERMINATOR;
+	TestTrue(TEXT("The report is written"), FFileHelper::SaveStringToFile(Report, *Path));
+	AddInfo(FString::Printf(TEXT("Thirty days, readable: %s"), *Path));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldKnowledgeExampleOrderTest,
+	"LivingWorldSim.Knowledge.Example.OrderDoesNotMatter", ExampleTestFlags)
+
+bool FLivingWorldKnowledgeExampleOrderTest::RunTest(const FString& Parameters)
+{
+	FExample Forward;
+	FExample Backward;
+	if (!TestTrue(TEXT("Assets load"), Forward.LoadAndStart() && Backward.LoadAssets()))
+	{
+		return false;
+	}
+	Algo::Reverse(Backward.Resources);
+	Algo::Reverse(Backward.Needs);
+	Algo::Reverse(Backward.Goals);
+	Algo::Reverse(Backward.Actions);
+	Algo::Reverse(Backward.Units);
+	Algo::Reverse(Backward.Stats);
+	Algo::Reverse(Backward.Scenario->FactionStarts);
+	Algo::Reverse(Backward.Scenario->Knowledge.Facts);
+	const TStrongObjectPtr<UWorldGeographyDefinition> Geography(
+		DuplicateObject<UWorldGeographyDefinition>(Backward.Scenario->AuthoredGeography, GetTransientPackage()));
+	Algo::Reverse(Geography->Geography.SiteConnections);
+	for (FRegionDefinition& Region : Geography->Geography.Regions)
+	{
+		Algo::Reverse(Region.Districts);
+		for (FDistrictDefinition& District : Region.Districts)
+		{
+			Algo::Reverse(District.Sites);
+		}
+	}
+	Backward.Scenario->AuthoredGeography = Geography.Get();
+	if (!TestTrue(TEXT("The reversed example starts"), Backward.Start()))
+	{
+		return false;
+	}
+	for (int32 Day = 1; Day <= 30; ++Day)
+	{
+		Forward.Subsystem->RunDailySimulationTick();
+		Backward.Subsystem->RunDailySimulationTick();
+		if (!TestEqual(*FString::Printf(TEXT("Day %d"), Day), DescribeWorld(*Backward.Subsystem), DescribeWorld(*Forward.Subsystem)))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldKnowledgeExampleActivationTest,
+	"LivingWorldSim.Knowledge.Example.StartsFromItsAssetsAndLoadsASave", ExampleTestFlags)
+
+bool FLivingWorldKnowledgeExampleActivationTest::RunTest(const FString& Parameters)
+{
+	// The way a game starts it: by name, with everything found through its content set.
+	using FSubsystemRef = TSharedRef<TStrongObjectPtr<ULivingWorldSimSubsystem>>;
+	auto Activate = [this](FPrimaryAssetId ScenarioId)
+	{
+		FSubsystemRef Subsystem = MakeShared<TStrongObjectPtr<ULivingWorldSimSubsystem>>(NewDefinition<ULivingWorldSimSubsystem>());
+		FExample::Configure(**Subsystem);
+		TestTrue(TEXT("Activation starts"), (*Subsystem)->ActivateScenario(ScenarioId));
+		const double Begin = FPlatformTime::Seconds();
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Subsystem, Begin]()
+		{
+			if ((*Subsystem)->GetScenarioActivationStatus() != EStatus::Loading)
+			{
+				return true;
+			}
+			if (FPlatformTime::Seconds() - Begin > 60.0)
+			{
+				AddError(TEXT("Timed out waiting for the example."));
+				return true;
+			}
+			return false;
+		}));
+		return Subsystem;
+	};
+	FSubsystemRef First = Activate(ScenarioAssetId());
+	FSubsystemRef Second = Activate(ScenarioAssetId());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, First, Second]()
+	{
+		FExample Direct;
+		if (!TestTrue(TEXT("The example is active"), (*First)->HasActiveScenarioRegistry() && (*Second)->HasActiveScenarioRegistry()) ||
+			!TestTrue(TEXT("The example starts directly"), Direct.LoadAndStart()))
+		{
+			return true;
+		}
+		for (const FLivingWorldDefinitionDiagnostic& Diagnostic : (*First)->GetScenarioActivationDiagnostics())
+		{
+			AddError(FString::Printf(TEXT("The example is not clean: %s"), *Diagnostic.Message));
+		}
+		for (int32 Day = 1; Day <= 12; ++Day)
+		{
+			(*First)->RunDailySimulationTick();
+			Direct.Subsystem->RunDailySimulationTick();
+		}
+		TestEqual(TEXT("Both ways to start lead to the same world"), DescribeWorld(**First), DescribeWorld(*Direct.Subsystem));
+
+		FLivingWorldSimulationSave Save;
+		FString Error;
+		TestTrue(TEXT("Saved"), (*First)->SaveSimulation(Save));
+		TestTrue(TEXT("The save says what to activate"), Save.ScenarioAssetId == ScenarioAssetId());
+		TestTrue(TEXT("Loaded into the second game"), (*Second)->RestoreSimulation(Save, Error));
+		for (int32 Day = 13; Day <= 30; ++Day)
+		{
+			(*First)->RunDailySimulationTick();
+			(*Second)->RunDailySimulationTick();
+		}
+		TestEqual(TEXT("Both games end the same"), DescribeWorld(**Second), DescribeWorld(**First));
+		return true;
+	}));
+	return true;
+}
+
+} // namespace LivingWorldKnowledgeExampleTests
+
+#endif

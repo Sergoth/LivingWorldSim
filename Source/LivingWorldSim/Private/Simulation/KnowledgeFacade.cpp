@@ -4,6 +4,7 @@
 #include "Simulation/KnowledgeExploration.h"
 #include "Simulation/KnowledgeModel.h"
 #include "Simulation/KnowledgeObservation.h"
+#include "Simulation/KnowledgeQueries.h"
 
 namespace LivingWorldKnowledgeFacade
 {
@@ -139,6 +140,168 @@ void ULivingWorldSimSubsystem::LogKnowledgeBook(const FName FactionId) const
 	{
 		UE_LOG(LogTemp, Log, TEXT("Knowledge Book | There is no faction '%s'."), *FactionId.ToString());
 	}
+}
+
+const FFactionInstanceState* ULivingWorldSimSubsystem::FindObserver(
+	const FName ObserverId,
+	EKnowledgeAnswer& OutAnswer
+) const
+{
+	if (!SimulationState.Knowledge.bEnabled)
+	{
+		OutAnswer = EKnowledgeAnswer::KnowledgeOff;
+		return nullptr;
+	}
+
+	const FFactionInstanceState* Observer = SimulationState.Factions.FindByPredicate(
+		[ObserverId](const FFactionInstanceState& Faction) { return Faction.FactionId == ObserverId; });
+	OutAnswer = Observer ? EKnowledgeAnswer::Found : EKnowledgeAnswer::UnknownFaction;
+	return Observer;
+}
+
+EKnowledgeAnswer ULivingWorldSimSubsystem::TryGetBelief(
+	const FName ObserverId,
+	const FFactKey& Key,
+	FKnowledgeReport& OutReport,
+	float& OutConfidence
+) const
+{
+	FKnowledgeBelief Belief;
+	EKnowledgeAnswer Answer;
+
+	if (const FFactionInstanceState* Self = FindObserver(ObserverId, Answer))
+	{
+		Answer = FKnowledgeQueries::FindBelief(
+			*Self, SimulationState.Knowledge.Settings, SimulationState.SimulatedDayCount, Key, Belief);
+	}
+
+	OutReport = Belief.Report;
+	OutConfidence = Belief.Confidence;
+	return Answer;
+}
+
+TArray<FKnowledgeBelief> ULivingWorldSimSubsystem::GetBeliefs(
+	const FName ObserverId,
+	const FSubjectRef& About
+) const
+{
+	EKnowledgeAnswer Answer;
+	const FFactionInstanceState* Self = FindObserver(ObserverId, Answer);
+	return Self
+		? FKnowledgeQueries::GetBeliefs(
+			*Self, SimulationState.Knowledge.Settings, SimulationState.SimulatedDayCount, About)
+		: TArray<FKnowledgeBelief>();
+}
+
+FMetricEvidence ULivingWorldSimSubsystem::GetMetricEvidence(const FName ObserverId, const FFactKey& Key) const
+{
+	FMetricEvidence Evidence;
+
+	if (const FFactionInstanceState* Self = FindObserver(ObserverId, Evidence.Answer))
+	{
+		Evidence = FKnowledgeQueries::GetMetricEvidence(
+			*Self, SimulationState.Knowledge.Settings, SimulationState.SimulatedDayCount, Key);
+	}
+
+	return Evidence;
+}
+
+FKnowledgeEvaluation ULivingWorldSimSubsystem::GetEvaluationEvidence(
+	const FName ObserverId,
+	const FName RuleId
+) const
+{
+	FKnowledgeEvaluation Result;
+
+	if (const FFactionInstanceState* Self = FindObserver(ObserverId, Result.Answer))
+	{
+		const TObjectPtr<UEvaluationRuleDefinition>* Rule = EvaluationRuleDefinitions.FindByPredicate(
+			[RuleId](const UEvaluationRuleDefinition* Candidate) { return Candidate && Candidate->RuleId == RuleId; });
+
+		if (Rule)
+		{
+			Result = FKnowledgeQueries::Evaluate(
+				*Self, SimulationState.Knowledge.Settings, SimulationState.SimulatedDayCount, **Rule);
+		}
+		else
+		{
+			Result.Answer = EKnowledgeAnswer::UnknownDefinition;
+		}
+	}
+
+	return Result;
+}
+
+FKnowledgeCoverage ULivingWorldSimSubsystem::GetKnowledgeCoverage(const FName ObserverId, const FName NeedId) const
+{
+	FKnowledgeCoverage Coverage;
+
+	if (const FFactionInstanceState* Self = FindObserver(ObserverId, Coverage.Answer))
+	{
+		Coverage = FKnowledgeQueries::GetCoverage(MakeExplorationView(*Self), NeedId);
+	}
+
+	return Coverage;
+}
+
+FKnownFrontier ULivingWorldSimSubsystem::GetKnownFrontier(const FName ObserverId) const
+{
+	FKnownFrontier Frontier;
+
+	if (const FFactionInstanceState* Self = FindObserver(ObserverId, Frontier.Answer))
+	{
+		Frontier = FKnowledgeQueries::GetFrontier(MakeExplorationView(*Self));
+	}
+
+	return Frontier;
+}
+
+FInvestigationTargets ULivingWorldSimSubsystem::GetInvestigationTargets(const FName ObserverId) const
+{
+	FInvestigationTargets Targets;
+
+	if (const FFactionInstanceState* Self = FindObserver(ObserverId, Targets.Answer))
+	{
+		Targets = FKnowledgeQueries::GetTargets(MakeExplorationView(*Self));
+	}
+
+	return Targets;
+}
+
+FDiscoveryProgress ULivingWorldSimSubsystem::GetDiscoveryProgress(const FName ObserverId, const FFactKey& Key) const
+{
+	FDiscoveryProgress Progress;
+
+	if (const FFactionInstanceState* Self = FindObserver(ObserverId, Progress.Answer))
+	{
+		Progress = FKnowledgeQueries::GetProgress(
+			*Self,
+			SimulationState.Knowledge.EffortByObserver.Find(ObserverId),
+			SimulationState.Knowledge.Settings,
+			Key);
+	}
+
+	return Progress;
+}
+
+bool ULivingWorldSimSubsystem::SubmitObservation(
+	const FName ObserverId,
+	const FKnowledgeSeed& Seed,
+	FString& OutError
+)
+{
+	FSubmittedReport Submitted;
+	Submitted.ObserverId = ObserverId;
+	Submitted.DueDay = SimulationState.SimulatedDayCount + 1;
+
+	if (!FKnowledgeModel::MakeSubmittedReport(SimulationState, ObserverId, Seed, Submitted.Report, OutError))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("SubmitObservation refused: %s"), *OutError);
+		return false;
+	}
+
+	SimulationState.Knowledge.SubmittedReports.Add(MoveTemp(Submitted));
+	return true;
 }
 
 void ULivingWorldSimSubsystem::EvaluateBeliefsForFaction(FFactionInstanceState& Faction) const

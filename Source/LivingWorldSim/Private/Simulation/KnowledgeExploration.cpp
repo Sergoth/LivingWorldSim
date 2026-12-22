@@ -472,42 +472,30 @@ namespace LivingWorldExploration
 		FKnowledgeFactPolicy Policy;
 		FKnowledgeModel::FindFactPolicy(Settings, Target.FactId, Policy);
 		Target.HalfLifeDays = Policy.HalfLifeDays;
-		EInformationControl Control = Policy.InformationControl;
 
 		if (Target.SubjectId.IsNone())
 		{
-			Target.Required = Target.RequiredAfterwards = FKnowledgeModel::GetRequiredEffort(Settings, Control);
+			Target.Required = Target.RequiredAfterwards =
+				FKnowledgeModel::GetRequiredEffort(Settings, Policy.InformationControl);
 			return;
 		}
 
-		FDiscoveryEffortKey Key;
-		Key.Fact.Subject.Kind = FKnowledgeModel::FactionSubjectKind;
-		Key.Fact.Subject.Id = Target.SubjectId;
-		Key.Fact.FactId = Target.FactId;
-		Key.ControllerId = Target.SubjectId;
+		FFactKey Key;
+		Key.Subject.Kind = FKnowledgeModel::FactionSubjectKind;
+		Key.Subject.Id = Target.SubjectId;
+		Key.FactId = Target.FactId;
 
-		if (const FKnowledgeReport* Reading = Self.Knowledge.Claims.Find(Key.Fact))
+		if (const FKnowledgeReport* Reading = Self.Knowledge.Claims.Find(Key))
 		{
 			Target.bHasReading = true;
 			Target.Trust = static_cast<double>(Reading->SourceReliability) * Reading->PathReliability;
 			Target.AgeDays = FMath::Max(0, Day - Reading->ObservedDay);
-
-			// The report says how guarded the amount was, which is all a faction can
-			// know about it. One that hides guards its own reports at least as well
-			// as itself, so up to that level the guard may be its own.
-			const EInformationControl OwnGuard = FKnowledgeModel::ResolveControl(
-				Settings, FKnowledgeModel::SitePresenceFactId, Self.InformationControls);
-
-			if (OwnGuard == EInformationControl::Public || Reading->InformationControl > OwnGuard)
-			{
-				Control = Reading->InformationControl;
-			}
 		}
 
-		const FDiscoveryEffort* Entry = Effort ? Effort->Entries.Find(Key) : nullptr;
-		Target.Spent = Entry ? Entry->Effort : 0;
-		Target.RequiredAfterwards = FKnowledgeModel::GetRequiredEffort(Settings, Control);
-		Target.Required = FMath::Max(Target.RequiredAfterwards, Target.Spent + 1);
+		const FEffortEstimate Estimate = FKnowledgeExploration::EstimateEffort(Self, Effort, Settings, Key);
+		Target.Spent = Estimate.Spent;
+		Target.Required = Estimate.Required;
+		Target.RequiredAfterwards = Estimate.RequiredFromStart;
 	}
 
 	/** Everybody the methods could measure something of, as far as the book tells. */
@@ -974,6 +962,45 @@ TSet<FName> FKnowledgeExploration::FindPresences(
 	}
 
 	return Presences;
+}
+
+FEffortEstimate FKnowledgeExploration::EstimateEffort(
+	const FFactionInstanceState& Self,
+	const FDiscoveryLedger* Effort,
+	const FKnowledgeSettings& Settings,
+	const FFactKey& Key
+)
+{
+	EInformationControl Control = FKnowledgeModel::ResolveControl(Settings, Key.FactId, {});
+	FDiscoveryEffortKey EffortKey;
+	EffortKey.Fact = Key;
+
+	if (FKnowledgeModel::IsMetricFact(Key.FactId))
+	{
+		// Every faction guards its own amounts.
+		EffortKey.ControllerId = Key.Subject.Id;
+
+		if (const FKnowledgeReport* Reading = Self.Knowledge.Claims.Find(Key))
+		{
+			// The report says how guarded the amount was, which is all a faction can
+			// know about it. One that hides guards its own reports at least as well
+			// as itself, so up to that level the guard may be its own.
+			const EInformationControl OwnGuard = FKnowledgeModel::ResolveControl(
+				Settings, FKnowledgeModel::SitePresenceFactId, Self.InformationControls);
+
+			if (OwnGuard == EInformationControl::Public || Reading->InformationControl > OwnGuard)
+			{
+				Control = Reading->InformationControl;
+			}
+		}
+	}
+
+	const FDiscoveryEffort* Entry = Effort ? Effort->Entries.Find(EffortKey) : nullptr;
+	FEffortEstimate Estimate;
+	Estimate.Spent = Entry ? Entry->Effort : 0;
+	Estimate.RequiredFromStart = FKnowledgeModel::GetRequiredEffort(Settings, Control);
+	Estimate.Required = FMath::Max(Estimate.RequiredFromStart, Estimate.Spent + 1);
+	return Estimate;
 }
 
 FExplorationView FKnowledgeExploration::BuildView(

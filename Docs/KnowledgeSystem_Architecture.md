@@ -1,6 +1,6 @@
 # Living World Sim | How the knowledge system is built
 
-**Describes:** the code in the working tree on 21 December 2026, steps 1 to 6. Steps 1 to 3 are committed as `402bd2f` and `5f11d4b`, step 4 as `fd9dae4`. Step 5, exploration, is committed as `7ba6fa5`. Step 6, investigation, is committed together with this version of the document. Step 7 is not built.
+**Describes:** the code in the working tree on 21 December 2026, steps 1 to 7. Steps 1 to 3 are committed as `402bd2f` and `5f11d4b`, step 4 as `fd9dae4`, step 5, exploration, as `7ba6fa5`, and step 6, investigation, as `851277c`. Step 7, questions from Blueprints, saving and an example scenario, is committed together with this version of the document.
 
 **Companion:** [KnowledgeSystem_Design.md](KnowledgeSystem_Design.md) says what was intended. This document says what exists. Section 12 lists where they differ.
 
@@ -24,10 +24,12 @@ How firmly the code enforces that varies:
 | Sharing | **Convention.** `FKnowledgeSharing::Exchange` receives whole faction records, including real amounts. Only `MakeStatements` reads those, for the speaker's own announcements. |
 | The subsystem | **Convention.** `EvaluateBeliefsForFaction` could reach the entire world. It passes on only the book. |
 | The book log | **Structure.** `FKnowledgeBookLog::Describe` receives one book, the settings, the evaluation rules and a day. It has no world to print. |
+| Questions from Blueprints | **Structure**, with one exception. `FKnowledgeQueries` receives one faction's own record. Only `GetProgress` is also given the unfinished work, which contains traces of hidden units. It decides by the kind of fact alone, before it looks anything up, that it will not talk about units. |
+| Saves | **Convention.** A save holds everybody's secrets. Blueprints can carry it around but cannot read those parts. C++ can. |
 
 ## 2. The pieces
 
-**Five services do the work, and the subsystem only connects them.** A service here is a plain C++ class with no stored state. One more, `FKnowledgeBookLog`, does no simulation work: it only describes a book as text.
+**Five services do the work, and the subsystem only connects them.** A service here is a plain C++ class with no stored state. Three more do no simulation work: `FKnowledgeBookLog` describes a book as text, `FKnowledgeQueries` answers questions about one, and `FSimulationSaveModel` prepares a state for saving.
 
 ```mermaid
 flowchart TD
@@ -60,7 +62,9 @@ flowchart TD
 | `FKnowledgeSharing` | `Simulation/KnowledgeSharing` | What is passed on, to whom, and the permission check | The map, and how a meeting came about |
 | `FKnowledgeBookLog` | `Simulation/KnowledgeBookLog` | The wording of the readable book log | The world, and where the lines are printed |
 | `FKnowledgeExploration` | `Simulation/KnowledgeExploration` | Which sites and factions a faction believes it can look at, how much of that it knows, which one is next, setup checks | The world, and what a look will find |
-| Subsystem glue | `Simulation/KnowledgeFacade.cpp` | Calling the services, writing results, logging | Knowledge rules |
+| `FKnowledgeQueries` | `Simulation/KnowledgeQueries`, answers in `Types/KnowledgeQueryTypes.h` | What is told to Blueprints and game code about one faction's knowledge | The world, and anybody else's record |
+| `FSimulationSaveModel` | `Simulation/SimulationSaveModel`, `Types/SimulationSave.h` | Replacing definitions by their IDs in a save, and finding them again | Files, slots and menus |
+| Subsystem glue | `Simulation/KnowledgeFacade.cpp`, `Subsystems/Subsystem_Saving.cpp` | Calling the services, writing results, logging, the Blueprint functions | Knowledge rules |
 | `FDailySimulationRunner` | `Simulation/DailySimulationRunner` | The order of the day and the day counter | How any step works |
 | `FScenarioModel` | `Simulation/ScenarioModel` | Building day zero | Daily behaviour |
 | `FPlanningModel`, `FHorizonPlanner` | `Simulation/PlanningModel`, `Simulation/HorizonPlanner` | Imagined futures and the choice of plan | Reports and their sources, and what is really at a site |
@@ -100,6 +104,7 @@ These facts are built in:
 - **The book** (`FKnowledgeBook`) is on each faction, in `FFactionInstanceState::Knowledge`. `Claims` holds independent evidence. `Announcements` holds what factions say about themselves. Each keeps one winning report per fact, with no history. They are separate so that a statement cannot overwrite a measurement.
 - **Unfinished discoveries** are in `FLivingWorldSimulationState::Knowledge.EffortByObserver`, outside the book. An entry such as "3 of 4 days spent on hidden units at Woods" would itself reveal the hidden units.
 - **Finished surveys and investigations that have not reported yet** are in `State.Knowledge.PendingObservations`. An entry says who looks at which site, for which faction and amount, by which way and with what method. It never says what is there. The next morning's observation reads it and clears it.
+- **Reports the game handed in** are in `State.Knowledge.SubmittedReports` until the next morning. Section 11 describes them.
 - **The truth about a faction**, meaning its real tags, guard levels and announcement choices, is on the faction but outside its book. Others learn it only through reports.
 - **Belief results** are stored as ordinary resource amounts on the faction, such as `LargestPerceivedThreatLevel`. That is why needs and plans required little change.
 
@@ -136,7 +141,7 @@ sequenceDiagram
 1. **Snapshot.** `FreezeWorld` copies owners, usable exits, unit locations and who is close enough to meet. Units busy with an action still count at their site.
 2. **Report surveys and investigations.** For each one that ended yesterday, `FObserver::Resolve` follows its planned way on the snapshot and reports what it finds. The snapshot holds real amounts only of the resources that somebody measures today. Sections 5a and 5b describe this.
 3. **Observe.** A faction is *present* where it owns a site or has units. It sees that site, plus sites further along the exits if its units have sight. Guarded facts need several days of effort, supplied at 1 per day.
-4. **Share.** Two factions talk only if each noticed the other. The speaker must also be able to reach the listener within `ContactCost`. They speak from yesterday's books, so news travels one meeting per day. What a survey or investigation found this morning is therefore told to others tomorrow at the earliest. Announcements are the exception: they are made fresh from the speaker's real amounts.
+4. **Share.** Two factions talk only if each noticed the other. The speaker must also be able to reach the listener within `ContactCost`. They speak from yesterday's books, so news travels one meeting per day. What a survey or investigation found this morning is therefore told to others tomorrow at the earliest. Announcements are the exception: they are made fresh from the speaker's real amounts. Reports the game handed in since yesterday arrive in the same step.
 5. **Merge.** `MergeReports` picks one winner per fact.
 6. **Evaluate.** `EvaluateRule` turns the book into an amount, which overwrites the output resource for the day. `UpdateExplorationNeeds` then writes, for each knowledge need, how much the faction knows and how much it could.
 7. **Forecast and plan.** `BuildForecast` repeats the evaluation for each coming day, assuming no news. `FPlanningModel::AdvanceForecastOneTick` applies those amounts as the planner imagines each day, and counts the surveys and investigations the plan would have finished.
@@ -280,7 +285,7 @@ An 80 trusted at 0.5 therefore beats a newer 150 trusted at 0.4. A fresh direct 
 
 **There is one exception, for facts that never age.** What a faction saw itself counts as fully trusted there, whatever the method's reliability. Because the newer of two equals wins, its latest look replaces anything older. Otherwise an old map could never be corrected. The lower reliability still counts when the report is passed on to others.
 
-**Measurements and announcements meet only at evaluation.** `FindBestReading` uses the more trusted one, and the measurement on a tie. A faction is never counted twice.
+**Measurements and announcements meet only at evaluation.** `FindBestReport` uses the more trusted one, and the measurement on a tie. The Blueprint question `TryGetBelief` uses the same function. A faction is never counted twice.
 
 ## 7. The off switch
 
@@ -298,6 +303,7 @@ An 80 trusted at 0.5 therefore beats a newer 150 trusted at 0.4. A fresh direct 
 | `FScenarioModel::BuildFactions` | Factions get no knowledge needs and no survey or investigation actions |
 | `MakeHorizonPlannerInput` | Survey and investigation actions are removed, so their duration cannot stretch the days a plan is judged over |
 | `ObserveWorldForAllFactions`, `LogKnowledgeBook` | The daily book log prints nothing. Asked directly, it says in one line that knowledge is off |
+| Every Blueprint question, `SubmitObservation` | The answer is `KnowledgeOff`, or an empty list. A report is refused |
 
 The day counter, the empty data fields and the planner's forecast-day counter still exist when it is off.
 
@@ -308,7 +314,7 @@ The day counter, the empty data fields and the planner's forecast-day counter st
 
 ## 8. What a content author sets
 
-**No existing scenario has knowledge on. Switching it on without any reports makes factions blind, not cautious.** Every rule then returns its floor, unless `bUsePriorWhenEmpty` is set.
+**Only `DA_Scenario_KnowledgeExample` has knowledge on. Section 11 walks through it, and it is the easiest thing to copy from. Switching knowledge on without any reports makes factions blind, not cautious.** Every rule then returns its floor, unless `bUsePriorWhenEmpty` is set.
 
 **Scenario asset**
 
@@ -353,7 +359,7 @@ Each row in `Facts` has `FactId`, `SubjectKind`, `ValueKind` (Number), `HalfLife
 
 The entity filters, `bOnlyKnownEntities` and the prior settings do nothing when knowledge is off.
 
-**Exploration and investigation.** Five assets are needed for either, and none exists in the content yet: a need, two resources for it, an action, and a goal that connects need and action.
+**Exploration and investigation.** Five assets are needed for either: a need, two resources for it, an action, and a goal that connects need and action. The knowledge example has all of them.
 
 *On the need* (`UNeedDefinition`):
 
@@ -427,6 +433,11 @@ Tests are under `LivingWorldSim.Knowledge`:
 | Who may be told? | `Sharing.GuardedReportsNeedPermissionAtEveryStep`, `Investigation.ResultsAreSharedOnlyWithinPermission` |
 | Does order matter? | `Sharing.ThirtyDaysInAnyOrder`, `Observation.FiveRegionThirtyDaysInAnyOrder`, `Exploration.FiveRegionThirtyDaysInAnyOrder`, `Investigation.FiveRegionThirtyDaysInAnyOrder`, `Exploration.LessTrustedSurveysDoNotDependOnArrival` |
 | Is the book log right, and harmless? | `BookLog.EveryReportIsOneReadableLine`, `BookLog.BeliefsNameTheReportsBehindThem`, `BookLog.LoggingChangesNothing` |
+| Do Blueprint answers match, and do they leak? | `Queries.AnswersMatchTheBook`, `Queries.NothingHiddenShows`, `Queries.OwnProgressIsTold`, `Queries.BlueprintsCanUseAllOfIt` |
+| What can the game report? | `Queries.TheGameCanReportDesignerFacts`, `Queries.WrongFactsAreNamedAndKeepTheOldWorld` |
+| Does the example work, and does each part matter? | `Example.EveryPartChangesADecision`, `Example.StartsFromItsAssetsAndLoadsASave`, `Example.OrderDoesNotMatter` |
+| Does it hold at the size the spec asks for? | The four `Product` tests |
+| Does a loaded game go on the same? | `LivingWorldSim.Save.AContinuedRunMatchesAnUninterruptedOne`, and two more under `LivingWorldSim.Save` |
 | Why was my setup refused? | The five `InvalidSetup…` tests list the refused cases |
 
 **To inspect a book, read the book log.** Two Blueprint functions on the subsystem, under Living World Sim, Logging, print it. Python scripts in a headless run can call them too, as `set_knowledge_book_logging(True)` and `log_knowledge_book("Human1")`.
@@ -443,7 +454,7 @@ Knowledge Book | Day: 1 | Faction: Human1 | Independent reports: 15 | Announceme
 
 These lines are shortened from a test run. Max and Min name the deciding report, or several if they tie. Sum and Average name every report that counted. A fallback or a floor is stated. The log shows only what is in the book, so hidden units, unfinished discoveries and amounts nobody reported cannot appear.
 
-In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call `GetSimulationState()`. In tests, `FWorld::ReadBook` prints a whole book. There is no Blueprint query that returns reports, and no debug panel.
+In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call `GetSimulationState()`. In tests, `FWorld::ReadBook` prints a whole book. In a Blueprint, use the questions in section 11. There is no debug panel.
 
 ## 10. Limits and rough edges
 
@@ -463,7 +474,8 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
 - A survey sends nobody across the map. The units stay where they are and are busy for the action's duration. Distance limits which sites can be surveyed and decides ties, but a far site takes no longer than a near one.
 - A faction can look for unowned land, but nothing yet makes it want to settle there.
 - Effort spent on hidden units never expires. If they leave and return much later, the old effort still counts.
-- There is no save and load.
+- Saving covers the simulation only. Section 11 says what a game must add.
+- A Blueprint question about sites or targets builds the faction's whole picture of the map anew. Ask when something is shown or a day has passed, not on every frame.
 
 **Fixed: a wrong starting report could beat a faction's own first look.** On day zero, a starting report with `AgeDays` 0 and `Reliability` 1 ties with what the faction sees itself. The names used to decide, so the report won when it had no `SourceId`, or one that sorts before the faction's own ID. The wrong version was then told to others on day 1. Now the faction's own observation wins such a tie. A place it cannot see stays as reported. A faction or site that the losing report named is still known to exist.
 
@@ -471,8 +483,17 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
 
 - Two pairs of rules must stay in agreement. `SelectWinner` and `WouldReplace` both decide who wins, and `FirstHandObservationsWinTies` compares them over many pairs. `LimitExternalKeys` and `FExternalFloor` both decide what is forgotten.
 - **Fixed in step 5:** for facts that never age, the winner could depend on arrival order, once a faction's own look was less than fully trusted. Surveys can be, so this mattered now. The cause was a separate rule that threw out everything older than the own look, even when the better report it had beaten was already gone. That rule is replaced by the one in section 6. `LessTrustedSurveysDoNotDependOnArrival` tries every order of four such reports.
-- `KnowledgeModel.cpp` is about 1,580 lines and mixes four jobs: fact policies, merging, evaluation and setup validation.
+- `KnowledgeModel.cpp` is about 1,620 lines and mixes four jobs: fact policies, merging, evaluation and setup validation.
 - Facts are identified by text names, and policies are looked up by comparing text, often. With 50 factions all in contact, the last test runs averaged 19 to 23 ms per day for the knowledge pass, in an editor build.
+- **At the largest size in the spec, memory is fine, and a crowd where everybody meets everybody is slow.** Measured in an editor build. These are medians of two runs for the knowledge pass alone, without planning:
+
+  | World | Knowledge pass per day |
+  |---|---:|
+  | 50 factions, 1,000 sites, everybody sees and knows everything | 186 to 205 ms |
+  | 200 factions, each meets two neighbours | 10 to 11 ms, or 3 ms with sharing off |
+  | 200 factions, everybody meets everybody | 440 to 486 ms, or 77 to 80 ms with sharing off |
+
+  The first world holds 152,450 site reports, 22,050 faction reports and 200,000 ways in 50 MiB, about 1 MiB for each faction. The spec's 19 MiB was an estimate of the bare contents. One report takes 176 bytes.
 - Any further action makes planning slower, because the search has more to compare. Run alone on FiveRegionTest, in an editor build on one machine, an average whole day took:
 
   | Step 6 code | Whole day | Planning all four from scratch |
@@ -484,7 +505,7 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
 
   The machine varied by about a quarter between runs, so only compare within one run. There, investigations add about 25 ms to a day with surveys. Exploring now costs 44 to 48% more than an ordinary need and action, against 34% with the step 5 code, so step 6 also made surveys somewhat slower.
 - **Plans are dropped often, mostly over food, and the planner's forecast is the cause.** In 120 faction days, explorers made 59 new plans: 33 because total need drifted, and in 28 of those food differed most from the forecast. Food was not short. Its surplus is worth less while income is stable (`bTrackedIncomeStable`), and the forecast keeps that flag as it was on the day of planning, while the real one changes when people stop gathering to explore. Letting the forecast update it would change plans with knowledge off too, so it is not changed here.
-- All 193 tests pass, including the 15 investigation tests from step 6, and all 155 lines of the 30-day record match. The suite ran as four groups at the same time, each in its own process, not as one run.
+- All 209 tests pass, 16 of them new in step 7, and all 155 lines of the 30-day record match. The suite ran as four groups at the same time, each in its own process, not as one run.
 
 | Easy to change later | Hard to change later |
 |---|---|
@@ -492,21 +513,121 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
 | Who may be told what | Blending towards a prior as trust fades |
 | The order in which reports are offered | Order independence, which every new rule must keep |
 | Adding a designer fact | The names of built-in facts, once content or saves use them |
-| Adding a new observation method at the end of the list | Everybody observing before anybody acts |
+| Adding a new observation method at the end of the list, or a field to a saved struct | Everybody observing before anybody acts |
 
-## 11. Where step 7 plugs in (planned, not built)
+## 11. Using it without C++: questions, reports, saves and the example
 
-**Step 7 makes the system usable without C++. It should add no rules.** It is the spec's stage 6. The spec numbers its stages differently: its stage 4 is step 5 here, and its stage 5 is step 6.
+**Everything here is a Blueprint function on the subsystem, under Living World Sim, Knowledge or Save. None of it adds a rule.** It is the spec's stage 6. The spec numbers its stages differently: its stage 4 is step 5 here, and its stage 5 is step 6.
 
-| Planned | Where it would attach |
+### Questions
+
+**Each question is about one faction, and the answer contains only what that faction could know.** Answers are copies in a fixed order, and asking changes nothing.
+
+| Function | Answers |
 |---|---|
-| Blueprint queries | The subsystem, reading `FFactionInstanceState::Knowledge`. They must not offer `EffortByObserver`, which would reveal hidden units |
-| Saving | `FLivingWorldSimulationState::Knowledge`, each faction's book, and the job on every action under way |
-| An example content set | The assets listed in section 8 |
+| `TryGetBelief` | What it believes about one fact: the report with source and date, and today's confidence |
+| `GetBeliefs` | Every report about one subject, or the whole book if the subject has no ID |
+| `GetMetricEvidence` | The measured and the announced version of an amount, side by side |
+| `GetEvaluationEvidence` | What a rule concludes today, and each reading that counted |
+| `GetKnowledgeCoverage` | How much of what a knowledge need counts is known, and how much could be |
+| `GetKnownFrontier` | The sites it knows a way to, what is still unknown there, and the way |
+| `GetInvestigationTargets` | Whom it could investigate, where it would look, what it holds already, effort spent and expected |
+| `GetDiscoveryProgress` | Unfinished work on one fact |
+
+A fact is asked for by subject kind (`Site` or `Faction`), subject ID and fact ID, such as `Faction`, `HighlandClan`, `Metric.Strength`.
+
+**"Nothing known" is not zero.** Every answer except the list from `GetBeliefs` says which it is: `Found`, `NoEvidence`, `KnowledgeOff`, `UnknownFaction`, `UnknownDefinition` for a fact, need or rule that does not exist, or `NotTold`.
+
+`NotTold` belongs to `GetDiscoveryProgress`. It never talks about finding units, not even to say that there is no progress. If it did, a different answer at one site would show that somebody hides there. For a faction or site the observer has not heard of, it says `NoEvidence`. The test `NothingHiddenShows` asks every question in two worlds that differ only in hidden units and real strengths, and the answers are the same until the units are found.
+
+**A faction holds no reports about its own amounts.** It simply knows them, and the resource functions show them.
+
+`GetKnownFrontier` and `GetInvestigationTargets` are empty for a faction that has nobody to send, even if it has heard of places and rivals. Use `GetBeliefs` for those.
+
+### Reports from the game
+
+`SubmitObservation` gives one faction a report about a fact that the scenario declares under `Knowledge.Facts`, such as a toll or a permit. The faction reads it the next morning and may tell others from the day after. It is checked like a starting report, and a refusal says why. As there, the site a designer fact is about is not checked, so a misspelt site ID is accepted.
+
+A faction never retells reports about itself, so make a toll a fact about a site, not about the faction that asks for it. The example does this: the league starts with a report on the toll at Harbor, and the guild has it by day 3 at the latest.
+
+Built-in facts are refused. A second source for owners or strengths could contradict the simulation. This function is the game speaking, so call it from trusted code only.
+
+### Saving
+
+**`SaveSimulation` copies the whole running simulation into one struct, and `RestoreSimulation` continues it exactly.** The project had no save system, and this is not a complete one. It is the part only this plugin can do.
+
+1. Make a SaveGame class with a variable of type `LivingWorldSimulationSave`.
+2. Between days, call `SaveSimulation` and store the object with the engine's own nodes, such as Save Game to Slot.
+3. To load, call `ActivateScenario` with the `ScenarioAssetId` in the save, and wait until it has completed.
+4. Set planner settings if the game uses its own. Then call `RestoreSimulation`.
+
+| Saved | Not saved |
+|---|---|
+| Day, map, units, resources, needs and their histories, running actions with their jobs | The definitions themselves. The save names them by ID |
+| Books, unfinished effort, finished work and submitted reports waiting for the morning | Planner and logging settings, which the game sets |
+| Each faction's current plan and its memory of recent unit conversions | |
+
+Plans and conversion memory belong to the planner, and the spec calls saving them separate work. They are included because exact continuation needs them: without the plans, 7 of 11 continued test runs made a different decision.
+
+**A save that does not fit is refused, and the running game stays as it was.** That covers an empty save, another version, another scenario, and an ID the content no longer has, which the message names. Added definitions are fine, and the old game does not use them. Changed numbers in a definition are not noticed: the game goes on with the new ones.
+
+**What a real save game still needs:** slots and menus, the state of the rest of the game, a way to convert saves when `CurrentSchemaVersion` rises, and compression if size matters. The example takes about 238 KB.
+
+### The example scenario
+
+**`DA_Scenario_KnowledgeExample` shows two factions preparing for a rival that neither could name on the first day.** It uses only its own 38 assets. They are in a `KnowledgeExample` folder below each type's folder, because the Asset Manager looks for each type in one place.
+
+```text
+Harbor --1-- Crossing --2-- Hills --2-- Pass --2-- Fortress
+                |2             |2
+              Ruins          Marsh
+```
+
+| Faction | Site | Role |
+|---|---|---|
+| River Guild | Crossing | Curious, with one ranger. The ranger surveys or investigates, never both at once |
+| Harbor League | Harbor | Nobody to send. Near enough to the guild to talk, and announces its own strength |
+| Highland Clan | Fortress | Strength 120, too far away for anybody to notice |
+| Hermits | Ruins | Hidden next door to the guild |
+
+What happens:
+
+| Day | Event |
+|---:|---|
+| 1 | The guild sees its surroundings and hears the league's announcement. It sends its ranger to check that |
+| 3 | The league's strength is measured. Surveys begin |
+| 5 | The hermits have been noticed, and the ranger looks into it. They are measured on day 7 |
+| 8 | A survey finds the fortress and its owner. The ranger sets out to measure the clan |
+| 10 | Strength 120. The believed threat jumps from 20 to 115, and the guild trains three guards |
+| 11 | The guild has told the league, which believes 84 and trains three guards too |
+| 12 to 30 | The report fades, and the guild refreshes it every four to six days. Each new report reaches the league a day later |
+
+**Each part matters.** The test repeats the run with one part missing:
+
+| Without | Result |
+|---|---|
+| Sharing | The guild trains, the league never does |
+| Surveys | Nobody finds the clan, and nobody trains against it |
+| Investigations | The clan is found on day 4, but nobody learns that it is strong, and nobody trains against it |
+| Knowledge | Everybody knows everything. Both train from day 1, and so do the hermits, who then have no supplies on 23 of 30 days |
+
+With knowledge on, the hermits train one guard on day 1 in every version. They start with one, and the floor of the threat rule asks for two.
+
+**To run it without the editor,** in PowerShell:
+
+```powershell
+& "U:\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "U:\UE5Projects\LivingWorldSim_5_9\LivingWorldSim.uproject" -ExecCmds="Automation RunTests LivingWorldSim.Knowledge.Example.EveryPartChangesADecision; Quit" -unattended -nullrhi -nosplash
+```
+
+It takes about half a minute and writes `Saved/LivingWorldSim/KnowledgeExample.txt`: a summary of the five versions, then one line per faction and day.
+
+**In the editor,** `BP_SimRunner` has a `Scenario` and a `DaysToSim` variable. Choose `DA_Scenario_KnowledgeExample` and 30 on the runner in the level. This way was not tested, because no editor was opened for this work.
+
+**To change it,** edit the values in `Scripts/CreateKnowledgeExample.py` and run the script as its first lines describe. It brings all 38 assets back to its values, so changes made to them in the editor are lost.
 
 ## 12. Differences from the design spec
 
-**Most differences are additions or work not reached yet. The first two are gaps.**
+**Most differences are additions. The first two are gaps.**
 
 | Spec | Code |
 |---|---|
@@ -530,5 +651,11 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
 | Only the last site reached is corrected when a way fails | Also every site passed, when the way was longer than believed. Otherwise the same mistake could repeat every day |
 | An own look only displaces older reports of facts that never age | It counts as fully trusted there, so arrival order cannot matter |
 | Control comes from the fact or its subject | What only hidden units could have seen is also as guarded as those units |
-| `Binding`, `Resource`, `Qualifier`, `Symbol`, `ControllerId` and an External method | Not present |
+| `Binding`, `Resource`, `Qualifier`, `Symbol`, `ControllerId` | Not present |
+| `GetDiscoveryProgress` gives spent and estimated effort | For ways out, owners, tags and amounts only. For units it always answers `NotTold` |
+| One missing status | Five reasons, so that a misspelt name is not taken for ignorance |
+| Saving plans and conversion memory is separate work | Included, because runs differ without them |
+| The example is one content set | It is, but its assets are spread over one folder per type, as the Asset Manager requires |
+| The thirty-day review has about forty fields per line, and reports candidate counts | The example report has the fields that explain a decision. The planner does not count candidates |
+| Bound of three reports per site and observer | Four, because of `Site.Presence` |
 | Status line: "no implementation" | Out of date |

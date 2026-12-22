@@ -400,6 +400,7 @@ void ULivingWorldSimSubsystem::HandleScenarioActivationLoadComplete(
 	// Commit registry and state together. The registry becomes the active definitions.
 	InstallDefinitionRegistry(Candidate, ELivingWorldDefinitionSource::ContentSets);
 	SimulationState = MoveTemp(StagedState);
+	RememberScenario(*ActiveDefinitionRegistry.GetActiveScenario());
 	ClearPlanCommitments();
 
 	UE_LOG(LogLivingWorldDefinitions, Display,

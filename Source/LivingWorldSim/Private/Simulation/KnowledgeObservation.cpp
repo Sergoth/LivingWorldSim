@@ -1098,6 +1098,25 @@ namespace LivingWorldObservation
 			}
 		}
 
+		// What the game handed in arrives with everything else, so a faction tells others
+		// about it tomorrow at the earliest, like any other news.
+		for (const FSubmittedReport& Submitted : State.Knowledge.SubmittedReports)
+		{
+			const int32 Index = Submitted.DueDay > Day ? INDEX_NONE : State.Factions.IndexOfByPredicate(
+				[&Submitted](const FFactionInstanceState& Faction)
+				{
+					return Faction.FactionId == Submitted.ObserverId;
+				});
+
+			if (Index != INDEX_NONE)
+			{
+				Days[Index].Reports.Add_GetRef(Submitted.Report).ReceivedDay = Day;
+			}
+		}
+
+		State.Knowledge.SubmittedReports.RemoveAll(
+			[Day](const FSubmittedReport& Submitted) { return Submitted.DueDay <= Day; });
+
 		for (int32 Index = 0; Index < State.Factions.Num(); ++Index)
 		{
 			FFactionInstanceState& Faction = State.Factions[Index];

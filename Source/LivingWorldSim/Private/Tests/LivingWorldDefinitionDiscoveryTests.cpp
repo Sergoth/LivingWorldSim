@@ -147,12 +147,13 @@ bool FLivingWorldDiscoveryInventoryTest::RunTest(const FString& Parameters)
 	}
 	struct FExpectedCount { const TCHAR* Type; int32 Count; };
 	const FExpectedCount Counts[] = {
-		{ TEXT("ResourceDefinition"), 5 }, { TEXT("NeedDefinition"), 2 },
-		{ TEXT("GoalDefinition"), 2 }, { TEXT("ActionDefinition"), 5 },
-		{ TEXT("UnitDefinition"), 4 }, { TEXT("StatDefinition"), 7 },
-		{ TEXT("SimulationRuleDefinition"), 1 }, { TEXT("EvaluationRuleDefinition"), 1 },
-		{ TEXT("TerritoryControlRulesDefinition"), 1 }, { TEXT("ScenarioDefinition"), 1 },
-		{ TEXT("WorldGeographyDefinition"), 2 }, { TEXT("LivingWorldContentSetDefinition"), 2 }
+		// The original content, plus what Scripts/CreateKnowledgeExample.py creates.
+		{ TEXT("ResourceDefinition"), 5 + 10 }, { TEXT("NeedDefinition"), 2 + 5 },
+		{ TEXT("GoalDefinition"), 2 + 4 }, { TEXT("ActionDefinition"), 5 + 4 },
+		{ TEXT("UnitDefinition"), 4 + 3 }, { TEXT("StatDefinition"), 7 + 7 },
+		{ TEXT("SimulationRuleDefinition"), 1 + 1 }, { TEXT("EvaluationRuleDefinition"), 1 + 1 },
+		{ TEXT("TerritoryControlRulesDefinition"), 1 }, { TEXT("ScenarioDefinition"), 1 + 1 },
+		{ TEXT("WorldGeographyDefinition"), 2 + 1 }, { TEXT("LivingWorldContentSetDefinition"), 2 + 1 }
 	};
 	for (const FExpectedCount& Expected : Counts)
 	{
@@ -160,8 +161,8 @@ bool FLivingWorldDiscoveryInventoryTest::RunTest(const FString& Parameters)
 			Inventory.GetIds(FPrimaryAssetType(Expected.Type)).Num(),
 			Expected.Count);
 	}
-	TestEqual(TEXT("Canonical discovery inventory contains 33 assets"),
-		Inventory.Assets.Num(), 33);
+	TestEqual(TEXT("Canonical discovery inventory contains 33 assets and the 38 of the knowledge example"),
+		Inventory.Assets.Num(), 33 + 38);
 	return true;
 }
 
@@ -358,8 +359,8 @@ bool FLivingWorldDiscoveryEnumerationBoundaryTest::RunTest(const FString& Parame
 {
 	FLivingWorldDefinitionDiscoveryInventory Inventory;
 	Discover(*this, Inventory);
-	TestEqual(TEXT("Two geography assets are inventoried"),
-		Inventory.GetIds(FPrimaryAssetType(TEXT("WorldGeographyDefinition"))).Num(), 2);
+	TestEqual(TEXT("Both original geographies and the example's are inventoried"),
+		Inventory.GetIds(FPrimaryAssetType(TEXT("WorldGeographyDefinition"))).Num(), 2 + 1);
 	TestEqual(TEXT("No geography asset is a Content Set vocabulary member"),
 		CoreMembers().FilterByPredicate(
 			[](const FSoftObjectPath& Member)
