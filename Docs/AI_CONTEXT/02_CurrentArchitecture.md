@@ -3833,7 +3833,7 @@ Supports strategic misinformation, concealment, and manipulation.
 
 ### Trait Influence Framework
 
-**Status:** Planned
+**Status:** Fixed traits and shared packages are [built](../ActorTraitSystem_Architecture.md), with curiosity as the first value they change. Everything else is planned.
 
 The [Actor Trait System design](../ActorTraitSystem_Design.md) covers personal traits and distributed packages at individual and organizational scales. Rights & Influence determines whose traits contribute to a decision. Planning uses the resulting preferences with the actor's own knowledge. An organization's identity persists through leadership changes.
 

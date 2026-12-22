@@ -16,7 +16,7 @@ If advice conflicts with Project Doctrine, the Doctrine takes precedence.
 
 Additional context documents should be read as needed.
 
-For actor traits, use the [design interview decisions and scope](../ActorTraitSystem_Design.md). For current Knowledge behavior, see the [Knowledge architecture](../KnowledgeSystem_Architecture.md).
+For actor traits, use the [design interview decisions and scope](../ActorTraitSystem_Design.md) and [what is built so far](../ActorTraitSystem_Architecture.md). For current Knowledge behavior, see the [Knowledge architecture](../KnowledgeSystem_Architecture.md).
 
 The completed phase-by-phase architectural history is recorded in
 `ArchitecturalRefactorChangelog.md`.

@@ -147,14 +147,15 @@ bool FLivingWorldDiscoveryInventoryTest::RunTest(const FString& Parameters)
 	}
 	struct FExpectedCount { const TCHAR* Type; int32 Count; };
 	const FExpectedCount Counts[] = {
-		// The original content, plus what Scripts/CreateKnowledgeExample.py creates.
+		// The original content, plus what the scripts CreateKnowledgeExample.py and
+		// CreateTraitExample.py create.
 		{ TEXT("ResourceDefinition"), 5 + 12 }, { TEXT("NeedDefinition"), 2 + 6 },
 		{ TEXT("GoalDefinition"), 2 + 5 }, { TEXT("ActionDefinition"), 5 + 5 },
 		{ TEXT("UnitDefinition"), 4 + 3 }, { TEXT("StatDefinition"), 7 + 7 },
 		{ TEXT("SimulationRuleDefinition"), 1 + 1 }, { TEXT("EvaluationRuleDefinition"), 1 + 1 },
-		{ TEXT("TerritoryControlRulesDefinition"), 1 }, { TEXT("ScenarioDefinition"), 1 + 1 },
-		{ TEXT("WorldGeographyDefinition"), 2 + 1 }, { TEXT("LivingWorldContentSetDefinition"), 2 + 1 },
-		{ TEXT("TraitDefinition"), 0 }, { TEXT("TraitPackageDefinition"), 0 }
+		{ TEXT("TerritoryControlRulesDefinition"), 1 }, { TEXT("ScenarioDefinition"), 1 + 1 + 1 },
+		{ TEXT("WorldGeographyDefinition"), 2 + 1 }, { TEXT("LivingWorldContentSetDefinition"), 2 + 1 + 1 },
+		{ TEXT("TraitDefinition"), 5 }, { TEXT("TraitPackageDefinition"), 2 }
 	};
 	for (const FExpectedCount& Expected : Counts)
 	{
@@ -162,8 +163,8 @@ bool FLivingWorldDiscoveryInventoryTest::RunTest(const FString& Parameters)
 			Inventory.GetIds(FPrimaryAssetType(Expected.Type)).Num(),
 			Expected.Count);
 	}
-	TestEqual(TEXT("Canonical discovery inventory contains 33 assets and the 43 of the knowledge example"),
-		Inventory.Assets.Num(), 33 + 43);
+	TestEqual(TEXT("Canonical discovery inventory contains 33 assets, 43 of the knowledge example and 9 of the trait example"),
+		Inventory.Assets.Num(), 33 + 43 + 9);
 	return true;
 }
 

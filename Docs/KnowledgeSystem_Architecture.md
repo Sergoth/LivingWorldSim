@@ -204,7 +204,7 @@ That is above the floor, so B's `PerceivedThreat` becomes 107.27.
 
 `need = NeedScoreScale × (1 + CuriosityWeight × Curiosity) × (1 − known / (reachable × DesiredCoverageRatio))`
 
-It cannot go below 0. The cost per day of living with a shortfall (deficit exposure) is scaled by curiosity in the same way. `Curiosity` is a plain number from 0 to 1 on each faction, set in the scenario. It is read every day, so leader traits can write to it later.
+It cannot go below 0. The cost per day of living with a shortfall (deficit exposure) is scaled by curiosity in the same way. `Curiosity` here is the effective value from 0 to 1: the number set in the scenario, or a formula's result, plus what the faction's traits add. See [ActorTraitSystem_Architecture.md](ActorTraitSystem_Architecture.md). It is worked out in one place, `MakeExplorationView`, and nothing ever writes to the authored number.
 
 **4. Being unable is not the same as being busy.** The frontier is empty, and the need 0, only when the faction lacks the means for any survey even with all its people back from work, and none is under way. A crew that is away changes nothing. Without that rule the need would vanish and return with every trip, and each time the faction would drop its plan.
 
@@ -401,7 +401,7 @@ Each row in `Facts` has `FactId`, `SubjectKind`, `ValueKind` (Number), `HalfLife
 | `EntityTags` | empty | What kind of faction it really is |
 | `InformationControls` | empty | Its own guard level per metric. On `Site.Presence`, a higher level hides its units. On `Faction.Identity`, it guards the name |
 | `Disclosure` | empty | Per metric: `Mode` (Private, or Broadcast to announce it) and `AuthorizedRecipients`, who others may tell while it is guarded |
-| `Curiosity` | 0 | How much more than others it wants to know, from 0 to 1. Only needs with a `CuriosityWeight` respond |
+| `Curiosity` | 0 | How much more than others it wants to know, from 0 to 1, before formulas and traits. Only needs with a `CuriosityWeight` respond |
 
 **Evaluation rule**
 
@@ -447,7 +447,7 @@ What a survey costs, whom it needs and how long it takes are the action's normal
 
 A scenario with knowledge on is refused if any of this is inconsistent, for example if something else uses one of the two resources, or if no action of the right kind, for the same amount, serves the need.
 
-**When a surprise causes a new plan** is set by the planner setting `ReplanNeedChangeThreshold` (0.25). The check for single needs uses the same number as the check for the total.
+**When a surprise causes a new plan** is set by the planner setting `ReplanNeedChangeThreshold` (0.25). The check for single needs uses the same number as the check for the total. A changed curiosity is checked separately, with `ReplanScoreScaleChangeThreshold` (0.01).
 
 **Smallest setup that shows something.** Duplicate a scenario and turn on `bEnableKnowledge`. Give one faction a starting report: subject kind `Faction`, another faction's ID as subject, fact `Metric.MilitaryStrength`, value 120. If the threat rule has `bOnlyKnownEntities` on, add a `Faction.Exists` report set to true. Run one day with evaluation logging. That faction shows one reading. The others show a fallback, unless somebody told them something.
 
@@ -462,7 +462,7 @@ A scenario with knowledge on is refused if any of this is inconsistent, for exam
 | `Identified \| Day` | Evaluation details | A faction learned who one of its unknown groups is. For you only: it shows both names |
 | `Survey \| Day`, `Investigation \| Day`, `Contact \| Day` | Evaluation details | A finished survey, investigation or contact: the site, whom it looked for, the way, and how it ended. This is for you. The faction sees only its reports |
 | `Investigation target \| Day` | Evaluation details | Each group it could investigate or contact: what for, where, how old and trusted its report is, effort spent and expected |
-| `Exploration \| Day` | Evaluation details | Per knowledge need: how much is known and could be, open sites, groups to look into, curiosity, and whether the means are missing |
+| `Exploration \| Day` | Evaluation details | Per knowledge need: how much is known and could be, open sites, groups to look into, curiosity with its base, and whether the means are missing |
 | `Belief Evaluation \| Day` | Evaluation details | Old and new amount, readings used, whether the fallback or floor applied |
 | `Need Eval` | Evaluation details | How the belief became a need |
 | `Pre-Planning Threat Diagnostic` | Planning summary | Threat, strength and top action |
