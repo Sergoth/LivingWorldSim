@@ -170,4 +170,8 @@ struct FFactionInstanceState
 	/** Facts this faction guards differently from the scenario's default. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	TArray<FInformationControlOverride> InformationControls;
+
+	/** What this faction announces about itself, and who may be told the rest. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	TArray<FMetricDisclosure> Disclosure;
 };

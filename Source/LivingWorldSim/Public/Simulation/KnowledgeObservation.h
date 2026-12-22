@@ -10,12 +10,13 @@ class UStatDefinition;
 class UUnitDefinition;
 
 /**
- * What factions learn just by being somewhere. This is the only knowledge
- * service that reads the real world, and all it gives back is dated reports in
- * each observer's own book.
+ * What factions learn just by being somewhere, and who meets whom. This is the
+ * only knowledge service that reads the map and the units, and all it gives back
+ * is dated reports in each observer's own book.
  *
  * One pass serves everybody: it copies what can be seen, works out every
- * faction's reports from that copy, and only then merges them. The order of
+ * faction's reports from that copy, lets those who met exchange yesterday's
+ * reports through FKnowledgeSharing, and only then merges everything. The order of
  * factions, sites, units and connections therefore never matters.
  *
  *  - A presence is a site the faction owns or has units at, assigned or not.
@@ -25,11 +26,16 @@ class UUnitDefinition;
  *  - Meeting a faction within the contact cost says who it is. If the units met
  *    are in view, the unidentified group becomes an identified one.
  *  - Sharing a site with a faction shows what kind of faction it is.
+ *  - Two factions talk only when both noticed each other that day, and each only
+ *    if its own people can reach the other within the contact cost. Units that
+ *    hide are therefore neither told anything nor heard from until found.
+ *  - What a faction could only see or meet through units that hide is as guarded
+ *    as those units, so that passing it on does not give them away.
  */
 class LIVINGWORLDSIM_API FKnowledgeObservation
 {
 public:
-	/** Today's observation for every faction, dated State.SimulatedDayCount. */
+	/** Today's observation and exchange for every faction, dated State.SimulatedDayCount. */
 	static void ObserveDay(
 		TConstArrayView<TObjectPtr<UUnitDefinition>> Units,
 		TConstArrayView<TObjectPtr<UStatDefinition>> Stats,
@@ -38,7 +44,8 @@ public:
 
 	/**
 	 * The first observation, on day zero. Every faction also knows the site it
-	 * starts at, even without owning it or having units there.
+	 * starts at, even without owning it or having units there. Nothing is
+	 * exchanged yet: there is no yesterday to talk about.
 	 */
 	static void ObserveScenarioStart(
 		const UScenarioDefinition& Scenario,
@@ -57,6 +64,18 @@ public:
 		const FDiscoveryEffortKey& Key,
 		int32 Effort,
 		int32 RequiredEffort,
+		int32 Day
+	);
+
+	/**
+	 * Drops unfinished work that a report received on Day has answered: one that
+	 * was believed, and that describes the subject no earlier than the work began.
+	 * Only independent evidence counts, never an announcement. Work on somebody's
+	 * hidden units continues, because no report says whose presence it is about.
+	 */
+	static void DropAnsweredEffort(
+		FDiscoveryLedger& Ledger,
+		const FKnowledgeBook& Book,
 		int32 Day
 	);
 };

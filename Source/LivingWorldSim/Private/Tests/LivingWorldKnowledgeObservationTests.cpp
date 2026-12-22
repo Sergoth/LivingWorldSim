@@ -13,6 +13,7 @@
 #include "Simulation/KnowledgeObservation.h"
 #include "Simulation/ScenarioModel.h"
 #include "Subsystems/LivingWorldSimSubsystem.h"
+#include "Tests/LivingWorldKnowledgeTestWorld.h"
 #include "Tests/LivingWorldPhase3BContent.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
@@ -26,201 +27,7 @@ namespace LivingWorldKnowledgeObservationTests
 	constexpr EAutomationTestFlags ObservationTestFlags =
 		EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
 
-	template <typename TDefinition>
-	TDefinition* NewDefinition()
-	{
-		return NewObject<TDefinition>(GetTransientPackage(), NAME_None, RF_Transient);
-	}
-
-	FFactKey SiteKey(FName SiteId, FName FactId)
-	{
-		FFactKey Key;
-		Key.Subject.Kind = FKnowledgeModel::SiteSubjectKind;
-		Key.Subject.Id = SiteId;
-		Key.FactId = FactId;
-		return Key;
-	}
-
-	FFactKey FactionKey(FName FactionId, FName FactId)
-	{
-		FFactKey Key;
-		Key.Subject.Kind = FKnowledgeModel::FactionSubjectKind;
-		Key.Subject.Id = FactionId;
-		Key.FactId = FactId;
-		return Key;
-	}
-
-	/** A small authored world staged through the real scenario code. */
-	struct FWorld
-	{
-		TStrongObjectPtr<UStatDefinition> Sight{ NewDefinition<UStatDefinition>() };
-		TStrongObjectPtr<UResourceDefinition> Strength{ NewDefinition<UResourceDefinition>() };
-		TStrongObjectPtr<UUnitDefinition> Crew{ NewDefinition<UUnitDefinition>() };
-		TStrongObjectPtr<UUnitDefinition> Scout{ NewDefinition<UUnitDefinition>() };
-		TStrongObjectPtr<UWorldGeographyDefinition> Geography{ NewDefinition<UWorldGeographyDefinition>() };
-		TStrongObjectPtr<UScenarioDefinition> Scenario{ NewDefinition<UScenarioDefinition>() };
-		TArray<TObjectPtr<UResourceDefinition>> Resources;
-		TArray<TObjectPtr<UUnitDefinition>> Units;
-		TArray<TObjectPtr<UStatDefinition>> Stats;
-		TArray<FLivingWorldDefinitionDiagnostic> Diagnostics;
-		FLivingWorldSimulationState State;
-
-		explicit FWorld(const TArray<FName>& SiteIds)
-		{
-			Sight->StatId = TEXT("Sight");
-			Strength->ResourceId = TEXT("Strength");
-			Crew->UnitTypeId = TEXT("Crew");
-			Scout->UnitTypeId = TEXT("Scout");
-			SetScoutSight(1.f);
-			Resources = { Strength.Get() };
-			Units = { Crew.Get(), Scout.Get() };
-			Stats = { Sight.Get() };
-
-			FDistrictDefinition District;
-			District.DistrictId = TEXT("District.Observation");
-			District.DisplayName = FText::FromString(TEXT("Observation District"));
-			for (const FName& SiteId : SiteIds)
-			{
-				FSiteDefinition Site;
-				Site.SiteId = SiteId;
-				Site.DisplayName = FText::FromName(SiteId);
-				District.Sites.Add(Site);
-			}
-			FRegionDefinition Region;
-			Region.RegionId = TEXT("Region.Observation");
-			Region.DisplayName = FText::FromString(TEXT("Observation Region"));
-			Region.Districts.Add(District);
-			Geography->Geography.WorldId = TEXT("World.Observation");
-			Geography->Geography.DisplayName = FText::FromString(TEXT("Observation World"));
-			Geography->Geography.Regions.Add(Region);
-
-			Scenario->AuthoredGeography = Geography.Get();
-			Scenario->bEnableKnowledge = true;
-			Scenario->Knowledge.SightStat = Sight.Get();
-			// Meeting is tested on its own. Elsewhere only a shared site is a contact.
-			Scenario->Knowledge.ContactCost = 0.f;
-		}
-
-		void SetScoutSight(float Value) const
-		{
-			FStatValue Stat;
-			Stat.Stat = Sight.Get();
-			Stat.Value = Value;
-			Scout->UnitStats = { Stat };
-		}
-
-		void Connect(FName From, FName To, float Cost = 1.f, bool bBidirectional = true) const
-		{
-			FSiteConnectionDefinition Connection;
-			Connection.FromSiteId = From;
-			Connection.ToSiteId = To;
-			Connection.TravelCost = Cost;
-			Connection.bBidirectional = bBidirectional;
-			Geography->Geography.SiteConnections.Add(Connection);
-		}
-
-		FScenarioFactionStart& AddFaction(FName FactionId, FName SiteId, bool bClaims, UUnitDefinition* Unit = nullptr) const
-		{
-			FScenarioFactionStart& Start = Scenario->FactionStarts.AddDefaulted_GetRef();
-			Start.FactionId = FactionId;
-			Start.FactionType = TEXT("Test");
-			Start.FactionName = FactionId.ToString();
-			Start.StartingSiteId = SiteId;
-			Start.bClaimsStartingSite = bClaims;
-			if (Unit)
-			{
-				FScenarioUnitStart UnitStart;
-				UnitStart.UnitDefinition = Unit;
-				UnitStart.StartingCount = 3.f;
-				Start.StartingUnits.Add(UnitStart);
-			}
-			return Start;
-		}
-
-		static void Guard(FScenarioFactionStart& Start, FName FactId, EInformationControl Control)
-		{
-			FInformationControlOverride Override;
-			Override.FactId = FactId;
-			Override.InformationControl = Control;
-			Start.InformationControls.Add(Override);
-		}
-
-		static void Hide(FScenarioFactionStart& Start, EInformationControl Control)
-		{
-			Guard(Start, FKnowledgeModel::SitePresenceFactId, Control);
-		}
-
-		/** Stages day zero. */
-		bool Start()
-		{
-			FScenarioStagingDefinitions Definitions;
-			Definitions.Resources = Resources;
-			Definitions.Units = Units;
-			Definitions.Stats = Stats;
-			State = FLivingWorldSimulationState();
-			Diagnostics.Reset();
-			int32 Claims = 0;
-			return FScenarioModel::StageScenarioState(*Scenario, Definitions, State, Claims, Diagnostics);
-		}
-
-		void NextDay()
-		{
-			++State.SimulatedDayCount;
-			FKnowledgeObservation::ObserveDay(Units, Stats, State);
-		}
-
-		FFactionInstanceState& Faction(FName FactionId)
-		{
-			return *State.Factions.FindByPredicate(
-				[FactionId](const FFactionInstanceState& Candidate) { return Candidate.FactionId == FactionId; });
-		}
-
-		const FKnowledgeReport* Find(FName ObserverId, const FFactKey& Key)
-		{
-			return Faction(ObserverId).Knowledge.Claims.Find(Key);
-		}
-
-		bool KnowsSite(FName ObserverId, FName SiteId, FName FactId)
-		{
-			return Find(ObserverId, SiteKey(SiteId, FactId)) != nullptr;
-		}
-
-		bool KnowsFaction(FName ObserverId, FName SubjectId, FName FactId = FKnowledgeModel::FactionExistsFactId)
-		{
-			return Find(ObserverId, FactionKey(SubjectId, FactId)) != nullptr;
-		}
-
-		/** Comma-separated destinations, or "?" when the exits are unknown. */
-		FString Exits(FName ObserverId, FName SiteId)
-		{
-			const FKnowledgeReport* Report = Find(ObserverId, SiteKey(SiteId, FKnowledgeModel::SiteExitsFactId));
-			if (!Report)
-			{
-				return TEXT("?");
-			}
-			TArray<FString> Names;
-			for (const FKnownRoute& Route : Report->Value.Routes)
-			{
-				Names.Add(Route.ToSiteId.ToString());
-			}
-			return FString::Join(Names, TEXT(","));
-		}
-
-		/** Site at which the subject was recognised, or None. */
-		FName SightedAt(FName ObserverId, FName SubjectId)
-		{
-			const FKnowledgeReport* Report = Find(ObserverId, FactionKey(SubjectId, FKnowledgeModel::FactionSightingFactId));
-			return Report ? Report->Value.Entity.Id : NAME_None;
-		}
-
-		/** Everything a faction can read about others, in a fixed order. */
-		FString ReadBook(FName ObserverId)
-		{
-			FFactionInstanceState BookOnly;
-			BookOnly.Knowledge = Faction(ObserverId).Knowledge;
-			return FLivingWorldPlannerTestFixture::FingerprintFaction(BookOnly);
-		}
-	};
+	using namespace LivingWorldKnowledgeTestWorld;
 }
 
 // Test bodies live inside the helper namespace so unity builds cannot mix up
@@ -636,6 +443,70 @@ bool FLivingWorldKnowledgeStartingReportCorrectionTest::RunTest(const FString& P
 	const FKnowledgeReport* Report = World.Find(Host, SiteKey(TEXT("Beyond"), FKnowledgeModel::SiteOwnerFactId));
 	TestTrue(TEXT("Ownership ages with a half-life of 10 days"), Report && FMath::IsNearlyEqual(
 		FKnowledgeModel::CalculateConfidence(*Report, 10.f, 0), 0.5f, 0.0001f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldKnowledgeDayZeroLookTest,
+	"LivingWorldSim.Knowledge.Observation.TheFirstLookBeatsStartingReportsOfTheSameDay", ObservationTestFlags)
+
+bool FLivingWorldKnowledgeDayZeroLookTest::RunTest(const FString& Parameters)
+{
+	const FName Host(TEXT("Host"));
+	const FName Rival(TEXT("Rival"));
+
+	// Fully trusted and dated today, but wrong about everything: a dead end that
+	// belongs to the rival. Only who said it first and how remain to decide.
+	auto Seed = [](FName SiteId, FName FactId, EFactValue Kind, FName SourceId)
+	{
+		FKnowledgeSeed Result;
+		Result.Key = SiteKey(SiteId, FactId);
+		Result.Value.Kind = Kind;
+		Result.SourceId = SourceId;
+		return Result;
+	};
+
+	// The host itself, and sources whose names sort before and after it.
+	for (const TCHAR* SourceId : { TEXT("None"), TEXT("Atlas"), TEXT("Zealot") })
+	{
+		// By owning the start, by having units there, and by merely starting there.
+		for (const TCHAR* Presence : { TEXT("owner"), TEXT("units"), TEXT("start only") })
+		{
+			for (const bool bReversed : { false, true })
+			{
+				const FString Label = FString::Printf(TEXT("source %s, %s%s"), SourceId, Presence, bReversed ? TEXT(", reversed") : TEXT(""));
+				const bool bOwner = FCString::Strcmp(Presence, TEXT("owner")) == 0;
+				FWorld World({ TEXT("Home"), TEXT("Away"), TEXT("Edge") });
+				World.Connect(TEXT("Home"), TEXT("Away"));
+				World.Connect(TEXT("Away"), TEXT("Edge"));
+				FScenarioFactionStart& Start = World.AddFaction(Host, TEXT("Home"), bOwner,
+					FCString::Strcmp(Presence, TEXT("units")) == 0 ? World.Crew.Get() : nullptr);
+				FKnowledgeSeed Owner = Seed(TEXT("Home"), FKnowledgeModel::SiteOwnerFactId, EFactValue::Entity, SourceId);
+				Owner.Value.Entity.Kind = FKnowledgeModel::FactionSubjectKind;
+				Owner.Value.Entity.Id = Rival;
+				Start.StartingReports = {
+					Seed(TEXT("Home"), FKnowledgeModel::SiteExitsFactId, EFactValue::Routes, SourceId),
+					Owner,
+					Seed(TEXT("Away"), FKnowledgeModel::SiteExitsFactId, EFactValue::Routes, SourceId) };
+				World.AddFaction(Rival, TEXT("Edge"), true);
+				if (bReversed)
+				{
+					Algo::Reverse(World.Scenario->FactionStarts[0].StartingReports);
+					Algo::Reverse(World.Scenario->FactionStarts);
+				}
+				if (!TestTrue(*(TEXT("Scenario stages: ") + Label), World.Start()))
+				{
+					return false;
+				}
+
+				TestEqual(*(TEXT("The way out it sees counts: ") + Label), World.Exits(Host, TEXT("Home")), FString(TEXT("Away")));
+				const FKnowledgeReport* Seen = World.Find(Host, SiteKey(TEXT("Home"), FKnowledgeModel::SiteOwnerFactId));
+				TestTrue(*(TEXT("...and so does the owner it sees: ") + Label),
+					Seen && Seen->Value.Entity.Id == (bOwner ? Host : FName(NAME_None)));
+				TestTrue(*(TEXT("...as its own observation: ") + Label), Seen && Seen->Method == EObservationMethod::Local);
+				TestEqual(*(TEXT("A place out of view stays as reported: ") + Label), World.Exits(Host, TEXT("Away")), FString());
+			}
+		}
+	}
 	return true;
 }
 

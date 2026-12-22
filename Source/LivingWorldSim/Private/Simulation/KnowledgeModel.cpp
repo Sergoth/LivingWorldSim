@@ -138,16 +138,56 @@ namespace LivingWorldKnowledge
 		}
 	}
 
-	/**
-	 * Confidence on a logarithmic scale without the shared "today" term. Two
-	 * reports of the same fact age at the same rate, so whichever is stronger
-	 * now stays stronger, and old reports never underflow to a false tie.
-	 */
-	static double GetStrength(const FKnowledgeReport& Report, const float HalfLifeDays)
+	static bool HasSameValue(const FFactValue& Left, const FFactValue& Right)
+	{
+		if (Left.Kind != Right.Kind)
+		{
+			return false;
+		}
+
+		switch (Left.Kind)
+		{
+		case EFactValue::Number:
+			return Left.Number == Right.Number;
+
+		case EFactValue::Bool:
+			return Left.bValue == Right.bValue;
+
+		case EFactValue::Entity:
+			return Left.Entity == Right.Entity;
+
+		case EFactValue::Tags:
+			return Left.Tags == Right.Tags;
+
+		default:
+			// Route lists are stored sorted.
+			return Left.Routes.Num() == Right.Routes.Num() && [&Left, &Right]()
+			{
+				for (int32 Index = 0; Index < Left.Routes.Num(); ++Index)
+				{
+					if (
+						Left.Routes[Index].ToSiteId != Right.Routes[Index].ToSiteId ||
+						Left.Routes[Index].Cost != Right.Routes[Index].Cost
+					)
+					{
+						return false;
+					}
+				}
+
+				return true;
+			}();
+		}
+	}
+
+	static double GetStrength(
+		const FKnowledgeReport& Report,
+		const float PathReliability,
+		const float HalfLifeDays
+	)
 	{
 		double Strength =
 			std::log2(static_cast<double>(Report.SourceReliability)) +
-			std::log2(static_cast<double>(Report.PathReliability));
+			std::log2(static_cast<double>(PathReliability));
 
 		if (HalfLifeDays > 0.f)
 		{
@@ -157,19 +197,30 @@ namespace LivingWorldKnowledge
 		return Strength;
 	}
 
-	static bool IsPreferred(
-		const FKnowledgeReport& Left,
-		const FKnowledgeReport& Right,
-		const float HalfLifeDays
-	)
+	/** Seen by the holder itself: relays and authored reports do not count. */
+	static bool IsOwnObservation(const FKnowledgeReport& Report)
 	{
-		// Compared exactly: an epsilon would make the order intransitive.
-		const double LeftStrength = GetStrength(Left, HalfLifeDays);
-		const double RightStrength = GetStrength(Right, HalfLifeDays);
+		return Report.Hops == 0 && (
+			Report.Method == EObservationMethod::Local ||
+			Report.Method == EObservationMethod::Survey ||
+			Report.Method == EObservationMethod::Investigation);
+	}
 
-		if (LeftStrength != RightStrength)
+	/** Judged by the standing: a first-hand report is no longer one once relayed. */
+	static bool IsOwnObservation(const FReportStanding& Standing)
+	{
+		return Standing.Hops == 0 && IsOwnObservation(*Standing.Report);
+	}
+
+	static bool IsPreferred(const FReportStanding& LeftStanding, const FReportStanding& RightStanding)
+	{
+		const FKnowledgeReport& Left = *LeftStanding.Report;
+		const FKnowledgeReport& Right = *RightStanding.Report;
+
+		// Compared exactly: an epsilon would make the order intransitive.
+		if (LeftStanding.Strength != RightStanding.Strength)
 		{
-			return LeftStrength > RightStrength;
+			return LeftStanding.Strength > RightStanding.Strength;
 		}
 
 		if (Left.ObservedDay != Right.ObservedDay)
@@ -177,9 +228,15 @@ namespace LivingWorldKnowledge
 			return Left.ObservedDay > Right.ObservedDay;
 		}
 
-		if (Left.Hops != Right.Hops)
+		if (LeftStanding.Hops != RightStanding.Hops)
 		{
-			return Left.Hops < Right.Hops;
+			return LeftStanding.Hops < RightStanding.Hops;
+		}
+
+		// A faction trusts its own eyes over an equally good report it was given.
+		if (IsOwnObservation(LeftStanding) != IsOwnObservation(RightStanding))
+		{
+			return IsOwnObservation(LeftStanding);
 		}
 
 		if (Left.OriginId != Right.OriginId)
@@ -192,17 +249,14 @@ namespace LivingWorldKnowledge
 			return static_cast<uint8>(Left.Method) < static_cast<uint8>(Right.Method);
 		}
 
-		if (Left.ViaId != Right.ViaId)
+		if (LeftStanding.ViaId != RightStanding.ViaId)
 		{
-			return Left.ViaId.ToString() < Right.ViaId.ToString();
+			return LeftStanding.ViaId.ToString() < RightStanding.ViaId.ToString();
 		}
 
-		const FString LeftValue = DescribeValue(Left.Value);
-		const FString RightValue = DescribeValue(Right.Value);
-
-		if (LeftValue != RightValue)
+		if (!HasSameValue(Left.Value, Right.Value))
 		{
-			return LeftValue < RightValue;
+			return DescribeValue(Left.Value) < DescribeValue(Right.Value);
 		}
 
 		if (Left.SourceReliability != Right.SourceReliability)
@@ -210,16 +264,13 @@ namespace LivingWorldKnowledge
 			return Left.SourceReliability > Right.SourceReliability;
 		}
 
-		return Left.ReceivedDay < Right.ReceivedDay;
-	}
+		// The same thing seen both openly and under guard was there for all to see.
+		if (Left.InformationControl != Right.InformationControl)
+		{
+			return Left.InformationControl < Right.InformationControl;
+		}
 
-	/** Seen by the holder itself: relays and authored reports do not count. */
-	static bool IsOwnObservation(const FKnowledgeReport& Report)
-	{
-		return Report.Hops == 0 && (
-			Report.Method == EObservationMethod::Local ||
-			Report.Method == EObservationMethod::Survey ||
-			Report.Method == EObservationMethod::Investigation);
+		return LeftStanding.ReceivedDay < RightStanding.ReceivedDay;
 	}
 
 	static FKnowledgeReport SelectWinner(
@@ -242,21 +293,74 @@ namespace LivingWorldKnowledge
 			}
 		}
 
-		const FKnowledgeReport* Winner = nullptr;
+		FReportStanding Winner;
 
 		for (const FKnowledgeReport& Candidate : Candidates)
 		{
-			if (
-				Candidate.ObservedDay >= OldestAcceptedDay &&
-				(!Winner || IsPreferred(Candidate, *Winner, HalfLifeDays))
-			)
+			if (Candidate.ObservedDay < OldestAcceptedDay)
 			{
-				Winner = &Candidate;
+				continue;
+			}
+
+			const FReportStanding Standing(Candidate, HalfLifeDays);
+
+			if (!Winner.Report || IsPreferred(Standing, Winner))
+			{
+				Winner = Standing;
 			}
 		}
 
-		check(Winner);
-		return *Winner;
+		check(Winner.Report);
+		return *Winner.Report;
+	}
+
+	static void MergeCollection(
+		TMap<FFactKey, FKnowledgeReport>& Held,
+		const bool bAnnouncements,
+		const FKnowledgeSettings& Settings,
+		TConstArrayView<FKnowledgeReport> Reports
+	)
+	{
+		TMap<FFactKey, TArray<FKnowledgeReport>> CandidatesByKey;
+
+		for (const FKnowledgeReport& Report : Reports)
+		{
+			// A report nobody trusts at all carries no information.
+			if (
+				(Report.Method == EObservationMethod::Broadcast) == bAnnouncements &&
+				Report.SourceReliability > 0.f &&
+				Report.PathReliability > 0.f
+			)
+			{
+				CandidatesByKey.FindOrAdd(Report.Key).Add(Report);
+			}
+		}
+
+		for (TPair<FFactKey, TArray<FKnowledgeReport>>& Entry : CandidatesByKey)
+		{
+			FKnowledgeFactPolicy Policy;
+
+			if (!FKnowledgeModel::FindFactPolicy(Settings, Entry.Key.FactId, Policy))
+			{
+				continue;
+			}
+
+			if (const FKnowledgeReport* Incumbent = Held.Find(Entry.Key))
+			{
+				Entry.Value.Add(*Incumbent);
+			}
+
+			Held.Add(Entry.Key, SelectWinner(Entry.Value, Policy.HalfLifeDays));
+		}
+	}
+
+	static FFactKey MakeFactionKey(const FName SubjectId, const FName FactId)
+	{
+		FFactKey Key;
+		Key.Subject.Kind = FKnowledgeModel::FactionSubjectKind;
+		Key.Subject.Id = SubjectId;
+		Key.FactId = FactId;
+		return Key;
 	}
 
 	static const FKnowledgeReport* FindFactionClaim(
@@ -265,11 +369,30 @@ namespace LivingWorldKnowledge
 		const FName FactId
 	)
 	{
-		FFactKey Key;
-		Key.Subject.Kind = FKnowledgeModel::FactionSubjectKind;
-		Key.Subject.Id = SubjectId;
-		Key.FactId = FactId;
-		return Book.Claims.Find(Key);
+		return Book.Claims.Find(MakeFactionKey(SubjectId, FactId));
+	}
+
+	/** The one report that counts for an amount: measured or announced, never both. */
+	static const FKnowledgeReport* FindBestReading(
+		const FKnowledgeBook& Book,
+		const FName SubjectId,
+		const FName MetricFactId,
+		const float HalfLifeDays
+	)
+	{
+		const FFactKey Key = MakeFactionKey(SubjectId, MetricFactId);
+		const FKnowledgeReport* Measured = Book.Claims.Find(Key);
+		const FKnowledgeReport* Announced = Book.Announcements.Find(Key);
+
+		if (!Measured || !Announced)
+		{
+			return Measured ? Measured : Announced;
+		}
+
+		return FReportStanding(*Announced, HalfLifeDays).Strength >
+			FReportStanding(*Measured, HalfLifeDays).Strength
+			? Announced
+			: Measured;
 	}
 
 	static bool PassesTagFilters(
@@ -305,6 +428,17 @@ namespace LivingWorldKnowledge
 		if (!FMath::IsFinite(Row.HalfLifeDays) || Row.HalfLifeDays < 0.f)
 		{
 			OutError = FString::Printf(TEXT("Knowledge fact '%s' has an invalid HalfLifeDays."), *FactName);
+			return false;
+		}
+
+		if (
+			!FMath::IsFinite(Row.BroadcastReliability) ||
+			Row.BroadcastReliability <= 0.f ||
+			Row.BroadcastReliability > 1.f
+		)
+		{
+			OutError = FString::Printf(
+				TEXT("Knowledge fact '%s' needs a BroadcastReliability above 0 and at most 1."), *FactName);
 			return false;
 		}
 
@@ -362,12 +496,19 @@ namespace LivingWorldKnowledge
 	{
 		constexpr int32 LevelCount = static_cast<int32>(EInformationControl::TopSecret) + 1;
 		int32 EffortByLevel[LevelCount] = {};
+		ERelayPermission RelayByLevel[LevelCount] = {};
 
 		for (const FControlRule& Rule : Settings.ControlRules)
 		{
 			if (!IsControlLevel(Rule.Class) || Rule.RequiredEffort < 1)
 			{
 				OutError = TEXT("Knowledge.ControlRules contains an unknown level or a RequiredEffort below 1.");
+				return false;
+			}
+
+			if (Rule.Relay > ERelayPermission::Closed)
+			{
+				OutError = TEXT("Knowledge.ControlRules contains an unknown Relay permission.");
 				return false;
 			}
 
@@ -380,6 +521,7 @@ namespace LivingWorldKnowledge
 			}
 
 			Effort = Rule.RequiredEffort;
+			RelayByLevel[static_cast<int32>(Rule.Class)] = Rule.Relay;
 		}
 
 		for (int32 Level = 0; Level < LevelCount; ++Level)
@@ -393,6 +535,12 @@ namespace LivingWorldKnowledge
 			if (Level > 0 && EffortByLevel[Level] < EffortByLevel[Level - 1])
 			{
 				OutError = TEXT("Knowledge.ControlRules makes a higher level easier to discover than a lower one.");
+				return false;
+			}
+
+			if (Level > 0 && RelayByLevel[Level] < RelayByLevel[Level - 1])
+			{
+				OutError = TEXT("Knowledge.ControlRules lets a higher level be passed on more freely than a lower one.");
 				return false;
 			}
 		}
@@ -409,6 +557,22 @@ namespace LivingWorldKnowledge
 		if (!FMath::IsFinite(Settings.ContactCost) || Settings.ContactCost < 0.f)
 		{
 			OutError = TEXT("Knowledge.ContactCost must be a finite number of at least 0.");
+			return false;
+		}
+
+		if (
+			!FMath::IsFinite(Settings.RelayReliability) ||
+			Settings.RelayReliability < 0.f ||
+			Settings.RelayReliability > 1.f
+		)
+		{
+			OutError = TEXT("Knowledge.RelayReliability must be between 0 and 1.");
+			return false;
+		}
+
+		if (Settings.ReportsPerContact < 0 || Settings.MaxExternalKeysPerObserver < 0)
+		{
+			OutError = TEXT("Knowledge.ReportsPerContact and MaxExternalKeysPerObserver must be at least 0.");
 			return false;
 		}
 
@@ -463,6 +627,90 @@ namespace LivingWorldKnowledge
 		}
 
 		return true;
+	}
+
+	static bool ValidateDisclosure(
+		TConstArrayView<FMetricDisclosure> Disclosure,
+		const TSet<FName>& FactionIds,
+		const TSet<FName>& MetricFactIds,
+		FString& OutError
+	)
+	{
+		TSet<FName> Seen;
+
+		for (const FMetricDisclosure& Row : Disclosure)
+		{
+			const FString FactName = Row.FactId.ToString();
+
+			if (!MetricFactIds.Contains(Row.FactId))
+			{
+				OutError = FString::Printf(
+					TEXT("names '%s', which is not the metric of an active Resource."), *FactName);
+				return false;
+			}
+
+			if (Row.Mode > EDisclosure::Broadcast)
+			{
+				OutError = FString::Printf(TEXT("has an unknown Mode for '%s'."), *FactName);
+				return false;
+			}
+
+			if (Seen.Contains(Row.FactId))
+			{
+				OutError = FString::Printf(TEXT("contains '%s' twice."), *FactName);
+				return false;
+			}
+
+			Seen.Add(Row.FactId);
+			TSet<FName> Recipients;
+
+			for (const FName& RecipientId : Row.AuthorizedRecipients)
+			{
+				if (!FactionIds.Contains(RecipientId) || Recipients.Contains(RecipientId))
+				{
+					OutError = FString::Printf(
+						TEXT("authorizes '%s' for '%s', but that faction is unknown or listed twice."),
+						*RecipientId.ToString(), *FactName);
+					return false;
+				}
+
+				Recipients.Add(RecipientId);
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Level of a report authored about somebody. An amount is guarded by its
+	 * owner. A sighting gives away a group's place, so a group that hides guards
+	 * it at least as well as its presence.
+	 */
+	static EInformationControl ResolveSeedControl(
+		const UScenarioDefinition& Scenario,
+		const FFactKey& Key
+	)
+	{
+		TConstArrayView<FInformationControlOverride> Overrides;
+
+		if (Key.Subject.Kind == FKnowledgeModel::FactionSubjectKind)
+		{
+			for (const FScenarioFactionStart& Start : Scenario.FactionStarts)
+			{
+				if (Start.FactionId == Key.Subject.Id)
+				{
+					Overrides = Start.InformationControls;
+				}
+			}
+		}
+
+		const EInformationControl Control =
+			FKnowledgeModel::ResolveControl(Scenario.Knowledge, Key.FactId, Overrides);
+
+		return Key.FactId == FKnowledgeModel::FactionSightingFactId
+			? FMath::Max(Control, FKnowledgeModel::ResolveControl(
+				Scenario.Knowledge, FKnowledgeModel::SitePresenceFactId, Overrides))
+			: Control;
 	}
 
 	/** Checks the shape of a claimed reference or route list, never its truth. */
@@ -704,9 +952,40 @@ namespace LivingWorldKnowledge
 	}
 }
 
+FReportStanding::FReportStanding(const FKnowledgeReport& InReport, const float HalfLifeDays)
+	: Report(&InReport)
+	, Strength(LivingWorldKnowledge::GetStrength(InReport, InReport.PathReliability, HalfLifeDays))
+	, Hops(InReport.Hops)
+	, ViaId(InReport.ViaId)
+	, ReceivedDay(InReport.ReceivedDay)
+{
+}
+
+FReportStanding FReportStanding::Relayed(
+	const FKnowledgeReport& Original,
+	const float HalfLifeDays,
+	const float RelayedPathReliability,
+	const FName SenderId,
+	const int32 Day
+)
+{
+	FReportStanding Result;
+	Result.Report = &Original;
+	Result.Strength = LivingWorldKnowledge::GetStrength(Original, RelayedPathReliability, HalfLifeDays);
+	Result.Hops = Original.Hops + 1;
+	Result.ViaId = SenderId;
+	Result.ReceivedDay = Day;
+	return Result;
+}
+
 FName FKnowledgeModel::MakeMetricFactId(const FName ResourceId)
 {
 	return FName(*(FString(LivingWorldKnowledge::MetricPrefix) + ResourceId.ToString()));
+}
+
+bool FKnowledgeModel::IsMetricFact(const FName FactId)
+{
+	return FactId.ToString().StartsWith(LivingWorldKnowledge::MetricPrefix);
 }
 
 bool FKnowledgeModel::FindFactPolicy(
@@ -724,7 +1003,8 @@ bool FKnowledgeModel::FindFactPolicy(
 			OutPolicy.HalfLifeDays = Row.HalfLifeDays;
 
 			FKnowledgeFactPolicy BuiltIn;
-			LivingWorldKnowledge::FindBuiltInPolicy(FactId, BuiltIn);
+			OutPolicy.bBuiltIn = LivingWorldKnowledge::FindBuiltInPolicy(FactId, BuiltIn);
+			OutPolicy.BroadcastReliability = Row.BroadcastReliability;
 			OutPolicy.InformationControl = Row.bOverrideInformationControl
 				? Row.InformationControl
 				: BuiltIn.InformationControl;
@@ -732,7 +1012,9 @@ bool FKnowledgeModel::FindFactPolicy(
 		}
 	}
 
-	return LivingWorldKnowledge::FindBuiltInPolicy(FactId, OutPolicy);
+	const bool bFound = LivingWorldKnowledge::FindBuiltInPolicy(FactId, OutPolicy);
+	OutPolicy.bBuiltIn = bFound;
+	return bFound;
 }
 
 EInformationControl FKnowledgeModel::ResolveControl(
@@ -764,6 +1046,18 @@ int32 FKnowledgeModel::GetRequiredEffort(
 
 	// Scenario start guarantees a row. Without one, never make a secret free.
 	return Rule ? FMath::Max(1, Rule->RequiredEffort) : static_cast<int32>(Control) + 1;
+}
+
+ERelayPermission FKnowledgeModel::GetRelayPermission(
+	const FKnowledgeSettings& Settings,
+	const EInformationControl Control
+)
+{
+	const FControlRule* Rule = Settings.ControlRules.FindByPredicate(
+		[Control](const FControlRule& Candidate) { return Candidate.Class == Control; });
+
+	// Scenario start guarantees a row. Without one, never give anything away.
+	return Rule ? Rule->Relay : ERelayPermission::Closed;
 }
 
 void FKnowledgeModel::AppendImpliedIdentities(
@@ -845,33 +1139,115 @@ void FKnowledgeModel::MergeReports(
 {
 	using namespace LivingWorldKnowledge;
 
-	TMap<FFactKey, TArray<FKnowledgeReport>> CandidatesByKey;
+	MergeCollection(Book.Claims, false, Settings, Reports);
+	MergeCollection(Book.Announcements, true, Settings, Reports);
+}
 
-	for (const FKnowledgeReport& Report : Reports)
+bool FKnowledgeModel::WouldReplace(
+	const FReportStanding& Candidate,
+	const FReportStanding& Incumbent,
+	const float HalfLifeDays
+)
+{
+	using namespace LivingWorldKnowledge;
+
+	// The same exception for facts that never age as in SelectWinner.
+	if (HalfLifeDays <= 0.f && Candidate.Report->ObservedDay != Incumbent.Report->ObservedDay)
 	{
-		// A report nobody trusts at all carries no information.
-		if (Report.SourceReliability > 0.f && Report.PathReliability > 0.f)
+		const bool bCandidateIsNewer = Candidate.Report->ObservedDay > Incumbent.Report->ObservedDay;
+		const FReportStanding& Newer = bCandidateIsNewer ? Candidate : Incumbent;
+
+		if (IsOwnObservation(Newer))
 		{
-			CandidatesByKey.FindOrAdd(Report.Key).Add(Report);
+			return bCandidateIsNewer;
 		}
 	}
 
-	for (TPair<FFactKey, TArray<FKnowledgeReport>>& Entry : CandidatesByKey)
+	return IsPreferred(Candidate, Incumbent);
+}
+
+int32 FKnowledgeModel::LimitExternalKeys(
+	FKnowledgeBook& Book,
+	const FKnowledgeSettings& Settings,
+	const int32 Day
+)
+{
+	struct FExternal
+	{
+		FFactKey Key;
+		FString Name;
+		float Confidence = 0.f;
+		int32 ObservedDay = 0;
+	};
+
+	TMap<FName, float> HalfLifeByFact;
+
+	for (const FFactDefinition& Row : Settings.Facts)
 	{
 		FKnowledgeFactPolicy Policy;
 
-		if (!FindFactPolicy(Settings, Entry.Key.FactId, Policy))
+		if (FindFactPolicy(Settings, Row.FactId, Policy) && !Policy.bBuiltIn)
 		{
-			continue;
+			HalfLifeByFact.Add(Row.FactId, Policy.HalfLifeDays);
 		}
-
-		if (const FKnowledgeReport* Incumbent = Book.Claims.Find(Entry.Key))
-		{
-			Entry.Value.Add(*Incumbent);
-		}
-
-		Book.Claims.Add(Entry.Key, SelectWinner(Entry.Value, Policy.HalfLifeDays));
 	}
+
+	if (HalfLifeByFact.IsEmpty())
+	{
+		return 0;
+	}
+
+	TArray<FExternal> Externals;
+
+	for (const TPair<FFactKey, FKnowledgeReport>& Claim : Book.Claims)
+	{
+		if (const float* HalfLife = HalfLifeByFact.Find(Claim.Key.FactId))
+		{
+			FExternal& External = Externals.AddDefaulted_GetRef();
+			External.Key = Claim.Key;
+			External.Confidence = CalculateConfidence(Claim.Value, *HalfLife, Day);
+			External.ObservedDay = Claim.Value.ObservedDay;
+		}
+	}
+
+	const int32 Limit = FMath::Max(0, Settings.MaxExternalKeysPerObserver);
+
+	if (Externals.Num() <= Limit)
+	{
+		return 0;
+	}
+
+	for (FExternal& External : Externals)
+	{
+		External.Name = DescribeKey(External.Key);
+	}
+
+	Externals.Sort([](const FExternal& Left, const FExternal& Right)
+	{
+		if (Left.Confidence != Right.Confidence)
+		{
+			return Left.Confidence > Right.Confidence;
+		}
+
+		return Left.ObservedDay != Right.ObservedDay
+			? Left.ObservedDay > Right.ObservedDay
+			: Left.Name < Right.Name;
+	});
+
+	for (int32 Index = Limit; Index < Externals.Num(); ++Index)
+	{
+		Book.Claims.Remove(Externals[Index].Key);
+	}
+
+	return Externals.Num() - Limit;
+}
+
+FString FKnowledgeModel::DescribeKey(const FFactKey& Key)
+{
+	// Separated by a line break, which no ID contains, so no two keys look alike.
+	return Key.Subject.Kind.ToString() + TEXT("\n") +
+		Key.Subject.Id.ToString() + TEXT("\n") +
+		Key.FactId.ToString();
 }
 
 FEvaluationEvidence FKnowledgeModel::EvaluateRule(
@@ -879,10 +1255,16 @@ FEvaluationEvidence FKnowledgeModel::EvaluateRule(
 	const FName ObserverId,
 	const FKnowledgeBook& Book,
 	const FKnowledgeSettings& Settings,
-	const int32 Day
+	const int32 Day,
+	TArray<FEvaluationReading>* OutReadings
 )
 {
 	using namespace LivingWorldKnowledge;
+
+	if (OutReadings)
+	{
+		OutReadings->Reset();
+	}
 
 	FEvaluationEvidence Evidence;
 	const FName MetricFactId = Rule.MetricDefinition
@@ -895,6 +1277,17 @@ FEvaluationEvidence FKnowledgeModel::EvaluateRule(
 	// also needs the subject to be positively identified, so a report about
 	// somebody never met does not count.
 	TArray<FName> Subjects;
+
+	if (!Rule.bOnlyKnownEntities)
+	{
+		for (const TPair<FFactKey, FKnowledgeReport>& Announcement : Book.Announcements)
+		{
+			if (Announcement.Key.FactId == MetricFactId && Announcement.Key.Subject.Id != ObserverId)
+			{
+				Subjects.AddUnique(Announcement.Key.Subject.Id);
+			}
+		}
+	}
 
 	for (const TPair<FFactKey, FKnowledgeReport>& Claim : Book.Claims)
 	{
@@ -934,7 +1327,8 @@ FEvaluationEvidence FKnowledgeModel::EvaluateRule(
 		}
 
 		++Evidence.EligibleCount;
-		const FKnowledgeReport* Reading = FindFactionClaim(Book, SubjectId, MetricFactId);
+		const FKnowledgeReport* Reading =
+			FindBestReading(Book, SubjectId, MetricFactId, MetricPolicy.HalfLifeDays);
 
 		if (!Reading)
 		{
@@ -949,6 +1343,11 @@ FEvaluationEvidence FKnowledgeModel::EvaluateRule(
 			(1.f - Confidence) * Rule.UnknownMetricPrior;
 		const bool bFirst = Evidence.ReadingCount == 0;
 		++Evidence.ReadingCount;
+
+		if (OutReadings)
+		{
+			OutReadings->Add({ Reading, Confidence, Estimate });
+		}
 
 		switch (Rule.AggregationMode)
 		{
@@ -1130,6 +1529,16 @@ bool FKnowledgeModel::InitializeWorld(
 
 		Faction->EntityTags = Start.EntityTags;
 		Faction->InformationControls = Start.InformationControls;
+
+		if (!ValidateDisclosure(Start.Disclosure, FactionIds, MetricFactIds, ControlError))
+		{
+			OutError = FString::Printf(
+				TEXT("FactionStart '%s' Disclosure %s"),
+				*Start.FactionId.ToString(), *ControlError);
+			return false;
+		}
+
+		Faction->Disclosure = Start.Disclosure;
 		TArray<FKnowledgeReport> Reports;
 
 		for (int32 Index = 0; Index < Start.StartingReports.Num(); ++Index)
@@ -1152,12 +1561,14 @@ bool FKnowledgeModel::InitializeWorld(
 			Report.ObservedDay = -Seed.AgeDays;
 			Report.SourceReliability = Seed.Reliability;
 			Report.Method = EObservationMethod::Seed;
+			Report.InformationControl = ResolveSeedControl(Scenario, Seed.Key);
 			AppendImpliedIdentities(Report, Start.FactionId, Reports);
 			Reports.Add(MoveTemp(Report));
 		}
 
 		Faction->Knowledge = FKnowledgeBook();
 		MergeReports(Faction->Knowledge, Scenario.Knowledge, Reports);
+		LimitExternalKeys(Faction->Knowledge, Scenario.Knowledge, 0);
 	}
 
 	State.Knowledge.bEnabled = true;

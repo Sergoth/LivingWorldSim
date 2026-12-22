@@ -33,6 +33,31 @@ enum class EInformationControl : uint8
 	TopSecret = 4
 };
 
+/**
+ * Whether factions may pass a report on in ordinary conversation. Ordered from
+ * least to most restrictive. Append new values, never reorder.
+ */
+UENUM(BlueprintType)
+enum class ERelayPermission : uint8
+{
+	/** To anybody they meet. */
+	Open = 0,
+	/** Only to factions the subject has authorized for that metric. */
+	AuthorizedOnly = 1,
+	/** To nobody, not even an authorized faction. */
+	Closed = 2
+};
+
+/** What a faction says in public about one of its own amounts. Append, never reorder. */
+UENUM(BlueprintType)
+enum class EDisclosure : uint8
+{
+	/** Says nothing. Others can still find out for themselves. */
+	Private = 0,
+	/** Announces the current amount to everybody it meets, every day. */
+	Broadcast = 1
+};
+
 /** How the original observer learned a fact. Append new methods, never reorder. */
 UENUM(BlueprintType)
 enum class EObservationMethod : uint8
@@ -44,7 +69,9 @@ enum class EObservationMethod : uint8
 	/** Reported by the faction's own survey of a site. */
 	Survey = 2,
 	/** Measured by the faction's own investigation. */
-	Investigation = 3
+	Investigation = 3,
+	/** Announced by the faction it is about. Never independent evidence. */
+	Broadcast = 4
 };
 
 /**
@@ -191,17 +218,34 @@ struct FKnowledgeReport
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	EObservationMethod Method = EObservationMethod::Seed;
+
+	/**
+	 * How guarded the information was when it was learned. Travels with every copy
+	 * and decides who may be told. Age does not lower it.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	EInformationControl InformationControl = EInformationControl::Restricted;
 };
 
-/** Everything one faction believes: at most one winning report per fact. */
+/** Everything one faction believes: at most one winning report per fact and collection. */
 USTRUCT(BlueprintType)
 struct FKnowledgeBook
 {
 	GENERATED_BODY()
 
-	/** A missing key means "no evidence", which is different from a zero or false value. */
+	/**
+	 * Independent evidence. A missing key means "no evidence", which is different
+	 * from a zero or false value.
+	 */
 	UPROPERTY(VisibleAnywhere, Category = "Knowledge")
 	TMap<FFactKey, FKnowledgeReport> Claims;
+
+	/**
+	 * What factions say about themselves. Kept apart, so that a statement can
+	 * neither overwrite a measurement nor pass for one.
+	 */
+	UPROPERTY(VisibleAnywhere, Category = "Knowledge")
+	TMap<FFactKey, FKnowledgeReport> Announcements;
 };
 
 /** Declares a designer fact, or overrides the policy of a built-in one. */
@@ -235,6 +279,10 @@ struct FFactDefinition
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
 		meta = (EditCondition = "bOverrideInformationControl"))
 	EInformationControl InformationControl = EInformationControl::Restricted;
+
+	/** Metrics only. How far a faction's own announcement of the amount is trusted. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0.01", ClampMax = "1"))
+	float BroadcastReliability = 0.75f;
 };
 
 /** What one control level means in this scenario. */
@@ -253,10 +301,19 @@ struct FControlRule
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "1", UIMin = "1"))
 	int32 RequiredEffort = 1;
 
+	/** Who may be told by a faction that knows. May not loosen as the level rises. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	ERelayPermission Relay = ERelayPermission::AuthorizedOnly;
+
 	FControlRule() = default;
-	FControlRule(const EInformationControl InClass, const int32 InRequiredEffort)
+	FControlRule(
+		const EInformationControl InClass,
+		const int32 InRequiredEffort,
+		const ERelayPermission InRelay
+	)
 		: Class(InClass)
 		, RequiredEffort(InRequiredEffort)
+		, Relay(InRelay)
 	{
 	}
 };
@@ -281,6 +338,27 @@ struct FInformationControlOverride
 	EInformationControl InformationControl = EInformationControl::Restricted;
 };
 
+/** What a faction does with the truth about one of its own amounts. */
+USTRUCT(BlueprintType)
+struct FMetricDisclosure
+{
+	GENERATED_BODY()
+
+	/** Metric.<ResourceId> of one of the faction's amounts. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FName FactId = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	EDisclosure Mode = EDisclosure::Private;
+
+	/**
+	 * Factions that others may tell about the real amount while it is guarded. An
+	 * authorized faction still may not tell anybody who is not listed here.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	TArray<FName> AuthorizedRecipients;
+};
+
 /** Scenario-wide knowledge configuration. */
 USTRUCT(BlueprintType)
 struct FKnowledgeSettings
@@ -294,14 +372,14 @@ struct FKnowledgeSettings
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	TArray<FFactDefinition> Facts;
 
-	/** Exactly one row per level. Effort may not fall as the level rises. */
+	/** Exactly one row per level. Neither effort nor secrecy may fall as the level rises. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	TArray<FControlRule> ControlRules = {
-		FControlRule(EInformationControl::Public, 1),
-		FControlRule(EInformationControl::Restricted, 2),
-		FControlRule(EInformationControl::Confidential, 3),
-		FControlRule(EInformationControl::Secret, 4),
-		FControlRule(EInformationControl::TopSecret, 5) };
+		FControlRule(EInformationControl::Public, 1, ERelayPermission::Open),
+		FControlRule(EInformationControl::Restricted, 2, ERelayPermission::AuthorizedOnly),
+		FControlRule(EInformationControl::Confidential, 3, ERelayPermission::AuthorizedOnly),
+		FControlRule(EInformationControl::Secret, 4, ERelayPermission::AuthorizedOnly),
+		FControlRule(EInformationControl::TopSecret, 5, ERelayPermission::AuthorizedOnly) };
 
 	/**
 	 * Unit stat that says how many connections away a unit can see. Fractions are
@@ -312,11 +390,27 @@ struct FKnowledgeSettings
 	TObjectPtr<UStatDefinition> SightStat = nullptr;
 
 	/**
-	 * Highest travel cost at which two factions meet and learn who the other is.
-	 * 0 means only at the same site.
+	 * Highest travel cost at which two factions meet, learn who the other is and
+	 * exchange reports. 0 means only at the same site.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0", UIMin = "0"))
 	float ContactCost = 1.f;
+
+	/** Trust left each time a report is passed on. 0 turns sharing off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0", ClampMax = "1"))
+	float RelayReliability = 0.8f;
+
+	/** Most reports one faction passes to another in a day. 0 turns sharing off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0", UIMin = "0"))
+	int32 ReportsPerContact = 8;
+
+	/**
+	 * Most designer facts one faction remembers, because sharing can gather
+	 * everybody's in one place. The least trusted are forgotten first. Built-in
+	 * facts are never forgotten and do not count.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0", UIMin = "0"))
+	int32 MaxExternalKeysPerObserver = 1024;
 };
 
 /**

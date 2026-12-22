@@ -163,6 +163,13 @@ struct FScenarioFactionStart
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	TArray<FInformationControlOverride> InformationControls;
+
+	/**
+	 * Amounts this faction announces, and factions that may be told about the
+	 * guarded ones. An amount without a row is private and authorizes nobody.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	TArray<FMetricDisclosure> Disclosure;
 };
 
 /**

@@ -268,6 +268,21 @@ public:
 		bool bInLogWorldStateSummaries
 	);
 
+	/**
+	 * Logs what every faction believes, once a day after observing and sharing:
+	 * each report it holds and which reports decide each belief. Off by default.
+	 * Prints nothing in a scenario with knowledge off.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Logging")
+	void SetKnowledgeBookLogging(bool bInLogKnowledgeBooks);
+
+	/**
+	 * Logs what one faction believes right now, or every faction if FactionId is
+	 * None. Works whether or not the daily log is on.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Logging")
+	void LogKnowledgeBook(FName FactionId) const;
+
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim")
 	void ValidateDefinitions();
 
@@ -384,6 +399,9 @@ private:
 
 	UPROPERTY(EditAnywhere, Category = "Living World Sim|Logging")
 	bool bLogWorldStateSummaries = false;
+
+	UPROPERTY(EditAnywhere, Category = "Living World Sim|Logging")
+	bool bLogKnowledgeBooks = false;
 
 	/** The manual arrays as Scenario staging inputs (legacy load path). */
 	FScenarioStagingDefinitions MakeLegacyStagingDefinitions() const;

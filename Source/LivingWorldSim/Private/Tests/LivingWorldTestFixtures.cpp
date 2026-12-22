@@ -597,7 +597,10 @@ FString FLivingWorldPlannerTestFixture::FingerprintFaction(
 	// Sorted, because a map's order is not part of the state.
 	TArray<FString> Claims;
 
-	for (const TPair<FFactKey, FKnowledgeReport>& Claim : Faction.Knowledge.Claims)
+	TArray<TPair<FFactKey, FKnowledgeReport>> HeldReports = Faction.Knowledge.Claims.Array();
+	HeldReports.Append(Faction.Knowledge.Announcements.Array());
+
+	for (const TPair<FFactKey, FKnowledgeReport>& Claim : HeldReports)
 	{
 		const FKnowledgeReport& Report = Claim.Value;
 		FString Routes;
@@ -606,7 +609,7 @@ FString FLivingWorldPlannerTestFixture::FingerprintFaction(
 			Routes += FString::Printf(TEXT("%s=%.6f,"), *Route.ToSiteId.ToString(), Route.Cost);
 		}
 		Claims.Add(FString::Printf(
-			TEXT("|K:%s:%s:%s:%d:%.6f:%d:%s:%s:%s:%s:%s:%d:%.6f:%.6f:%d"),
+			TEXT("|K:%s:%s:%s:%d:%.6f:%d:%s:%s:%s:%s:%s:%d:%.6f:%.6f:%d:%d:%s:%d:%d"),
 			*Claim.Key.Subject.Kind.ToString(),
 			*Claim.Key.Subject.Id.ToString(),
 			*Claim.Key.FactId.ToString(),
@@ -621,7 +624,11 @@ FString FLivingWorldPlannerTestFixture::FingerprintFaction(
 			Report.ObservedDay,
 			Report.SourceReliability,
 			Report.PathReliability,
-			static_cast<int32>(Report.Method)
+			static_cast<int32>(Report.Method),
+			Report.Hops,
+			*Report.ViaId.ToString(),
+			Report.ReceivedDay,
+			static_cast<int32>(Report.InformationControl)
 		));
 	}
 

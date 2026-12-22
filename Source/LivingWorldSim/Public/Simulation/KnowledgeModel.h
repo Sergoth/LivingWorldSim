@@ -22,6 +22,56 @@ struct LIVINGWORLDSIM_API FKnowledgeFactPolicy
 
 	/** Level that applies when nobody in particular guards the fact. */
 	EInformationControl InformationControl = EInformationControl::Restricted;
+
+	/** Trust in a faction's own announcement of the amount. */
+	float BroadcastReliability = 0.75f;
+
+	/** False for facts the designer declared. */
+	bool bBuiltIn = false;
+};
+
+/**
+ * How a report ranks against others about the same fact. Separate from the
+ * report, so that a copy somebody might pass on can be judged before it is made.
+ */
+struct LIVINGWORLDSIM_API FReportStanding
+{
+	const FKnowledgeReport* Report = nullptr;
+
+	/**
+	 * Confidence on a logarithmic scale without the shared "today" term. Two
+	 * reports of the same fact age at the same rate, so whichever is stronger
+	 * now stays stronger, and old reports never underflow to a false tie.
+	 */
+	double Strength = 0.0;
+
+	int32 Hops = 0;
+	FName ViaId = NAME_None;
+	int32 ReceivedDay = 0;
+
+	FReportStanding() = default;
+	FReportStanding(const FKnowledgeReport& InReport, float HalfLifeDays);
+
+	/** The standing of Original once the sender has passed it on. */
+	static FReportStanding Relayed(
+		const FKnowledgeReport& Original,
+		float HalfLifeDays,
+		float RelayedPathReliability,
+		FName SenderId,
+		int32 Day
+	);
+};
+
+/** One report an evaluation rule counted, and what it counted for. */
+struct LIVINGWORLDSIM_API FEvaluationReading
+{
+	/** Points into the evaluated book. */
+	const FKnowledgeReport* Report = nullptr;
+
+	float Confidence = 0.f;
+
+	/** The reported amount after moving towards the rule's prior. */
+	float Estimate = 0.f;
 };
 
 /**
@@ -56,6 +106,8 @@ public:
 	/** The fact that holds another faction's amount of a resource. */
 	static FName MakeMetricFactId(FName ResourceId);
 
+	static bool IsMetricFact(FName FactId);
+
 	/** False when the ID is neither built in nor declared by the settings. */
 	static bool FindFactPolicy(
 		const FKnowledgeSettings& Settings,
@@ -79,10 +131,17 @@ public:
 		EInformationControl Control
 	);
 
+	/** Who may be told about information at a control level. */
+	static ERelayPermission GetRelayPermission(
+		const FKnowledgeSettings& Settings,
+		EInformationControl Control
+	);
+
 	/**
 	 * Adds the existence claims a report cannot be made without: the site it is
 	 * about, the ends of its routes, the owner or faction it names. They inherit
-	 * its source, date and trust, and are never looked up in the real world.
+	 * its source, date, trust and control level, and are never looked up in the
+	 * real world. A name learned only from a guarded report is guarded as well.
 	 */
 	static void AppendImpliedIdentities(
 		const FKnowledgeReport& Report,
@@ -98,10 +157,12 @@ public:
 	);
 
 	/**
-	 * Merges reports into a book, keeping one winner per fact.
+	 * Merges reports into a book, keeping one winner per fact. Announcements only
+	 * ever compete with other announcements.
 	 *
 	 * The more trusted report wins, then the newer, then the more direct, then
-	 * a lexical order, so the result never depends on the order of Reports. For
+	 * the faction's own observation, then a lexical order, so the result never
+	 * depends on the order of Reports. For
 	 * facts that never age, the faction's own newer first-hand observation
 	 * also displaces anything older: without that rule a slightly unreliable
 	 * survey could never correct an outdated report.
@@ -112,13 +173,41 @@ public:
 		TConstArrayView<FKnowledgeReport> Reports
 	);
 
-	/** Applies an evaluation rule to what the observer believes on Day. */
+	/** True when merging Candidate into a book that holds Incumbent would replace it. */
+	static bool WouldReplace(
+		const FReportStanding& Candidate,
+		const FReportStanding& Incumbent,
+		float HalfLifeDays
+	);
+
+	/**
+	 * Forgets the least trusted designer facts beyond the scenario's limit.
+	 * Returns how many were forgotten.
+	 */
+	static int32 LimitExternalKeys(
+		FKnowledgeBook& Book,
+		const FKnowledgeSettings& Settings,
+		int32 Day
+	);
+
+	/** Text that puts facts in a fixed order, however names or maps are stored. */
+	static FString DescribeKey(const FFactKey& Key);
+
+	/**
+	 * Applies an evaluation rule to what the observer believes on Day. A subject
+	 * counts once: with the measurement or the announcement, whichever is more
+	 * trusted, and with the measurement if both are equal.
+	 *
+	 * OutReadings, if given, receives one entry per subject that counted, in the
+	 * order they were combined. It is valid only as long as Book is unchanged.
+	 */
 	static FEvaluationEvidence EvaluateRule(
 		const UEvaluationRuleDefinition& Rule,
 		FName ObserverId,
 		const FKnowledgeBook& Book,
 		const FKnowledgeSettings& Settings,
-		int32 Day
+		int32 Day,
+		TArray<FEvaluationReading>* OutReadings = nullptr
 	);
 
 	/**

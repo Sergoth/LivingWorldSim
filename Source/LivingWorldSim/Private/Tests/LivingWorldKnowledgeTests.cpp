@@ -524,6 +524,112 @@ bool FLivingWorldKnowledgeMergeTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldKnowledgeTieTest,
+	"LivingWorldSim.Knowledge.FirstHandObservationsWinTies", KnowledgeTestFlags)
+
+bool FLivingWorldKnowledgeTieTest::RunTest(const FString& Parameters)
+{
+	const FFactKey Key = FactionKey(RivalId, FKnowledgeModel::MakeMetricFactId(StrengthId));
+
+	// Every combination of source, method, day, trust and retelling. The value is
+	// the position in the list, so that the winner can be recognised.
+	TArray<FKnowledgeReport> All;
+	for (const TCHAR* OriginId : { TEXT("Another"), TEXT("Observer") })
+	{
+		for (const EObservationMethod Method : { EObservationMethod::Seed, EObservationMethod::Local,
+			EObservationMethod::Survey, EObservationMethod::Investigation })
+		{
+			for (const int32 Day : { 0, 1 })
+			{
+				for (const float Reliability : { 0.5f, 1.f })
+				{
+					for (const int32 Hops : { 0, 1 })
+					{
+						FKnowledgeReport& Report = All.AddDefaulted_GetRef();
+						Report.Key = Key;
+						Report.Value.Number = static_cast<float>(All.Num() - 1);
+						Report.OriginId = OriginId;
+						Report.Method = Method;
+						Report.ObservedDay = Day;
+						Report.SourceReliability = Reliability;
+						Report.Hops = Hops;
+						Report.ViaId = Hops > 0 ? FName(TEXT("Messenger")) : NAME_None;
+					}
+				}
+			}
+		}
+	}
+
+	for (const float HalfLifeDays : { 0.f, 4.f })
+	{
+		FKnowledgeSettings Settings;
+		FFactDefinition Row;
+		Row.FactId = Key.FactId;
+		Row.SubjectKind = Key.Subject.Kind;
+		Row.HalfLifeDays = HalfLifeDays;
+		Settings.Facts.Add(Row);
+		auto Winner = [&Settings, &Key](const TArray<FKnowledgeReport>& Reports)
+		{
+			FKnowledgeBook Book;
+			FKnowledgeModel::MergeReports(Book, Settings, Reports);
+			return Book.Claims.FindChecked(Key).Value.Number;
+		};
+
+		int32 Disagreements = 0;
+		int32 WrongTies = 0;
+		int32 Ties = 0;
+		for (const FKnowledgeReport& Left : All)
+		{
+			for (const FKnowledgeReport& Right : All)
+			{
+				if (&Left == &Right)
+				{
+					continue;
+				}
+				const bool bLeftWins = Winner({ Left, Right }) == Left.Value.Number;
+				Disagreements += bLeftWins != (Winner({ Right, Left }) == Left.Value.Number) ? 1 : 0;
+				Disagreements += bLeftWins != FKnowledgeModel::WouldReplace(
+					FReportStanding(Left, HalfLifeDays), FReportStanding(Right, HalfLifeDays), HalfLifeDays) ? 1 : 0;
+
+				// The same but for who saw it and how.
+				if (
+					Left.ObservedDay == Right.ObservedDay && Left.SourceReliability == Right.SourceReliability &&
+					Left.Hops == 0 && Right.Hops == 0 &&
+					Left.Method != EObservationMethod::Seed && Right.Method == EObservationMethod::Seed
+				)
+				{
+					++Ties;
+					WrongTies += bLeftWins ? 0 : 1;
+				}
+			}
+		}
+		TestEqual(*FString::Printf(TEXT("Merging in either order and WouldReplace agree, half-life %.0f"), HalfLifeDays), Disagreements, 0);
+		TestTrue(TEXT("There are ties to decide"), Ties > 0);
+		TestEqual(*FString::Printf(TEXT("First-hand observations win every tie, half-life %.0f"), HalfLifeDays), WrongTies, 0);
+
+		TArray<FKnowledgeReport> Reversed = All;
+		Algo::Reverse(Reversed);
+		TestEqual(TEXT("The winner of all does not depend on order"), Winner(Reversed), Winner(All));
+	}
+
+	// Once passed on, what the sender saw itself is a report like any other: only
+	// the names decide between two retellings that are otherwise equal.
+	FKnowledgeReport Seen = ToReport(MetricSeed(RivalId, 1.f), TEXT("Sender"));
+	Seen.Method = EObservationMethod::Local;
+	FKnowledgeReport Held = ToReport(MetricSeed(RivalId, 2.f), TEXT("Earlier"));
+	Held.Hops = 1;
+	Held.ViaId = TEXT("Sender");
+	const FReportStanding Offer = FReportStanding::Relayed(Seen, 4.f, 1.f, TEXT("Sender"), 0);
+	TestFalse(TEXT("A retold observation has no advantage"),
+		FKnowledgeModel::WouldReplace(Offer, FReportStanding(Held, 4.f), 4.f));
+	Seen.Hops = 1;
+	Seen.ViaId = TEXT("Sender");
+	FKnowledgeBook Book;
+	FKnowledgeModel::MergeReports(Book, FKnowledgeSettings(), { Seen, Held });
+	TestEqual(TEXT("...and merging agrees"), Book.Claims.FindChecked(Key).Value.Number, 2.f);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldKnowledgeValidationTest,
 	"LivingWorldSim.Knowledge.InvalidSetupIsRejectedAsAWhole", KnowledgeTestFlags)
 
