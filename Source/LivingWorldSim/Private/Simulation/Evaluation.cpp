@@ -34,7 +34,8 @@ void ULivingWorldSimSubsystem::UpdateNeedIncomeHistory(
 			}
 		}
 
-		if (!NeedDef || !NeedDef->TrackedResource)
+		// What is known is no income, so knowledge needs keep no history.
+		if (!NeedDef || !NeedDef->TrackedResource || !NeedDef->KnowledgeTerms.IsEmpty())
 		{
 			Need.TrackedAmountHistory.Reset();
 			Need.bTrackedIncomeStable = false;

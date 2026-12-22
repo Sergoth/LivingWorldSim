@@ -9,6 +9,7 @@
 #include "Data/SimulationRuleDefinition.h"
 #include "Data/StatDefinition.h"
 #include "Data/UnitDefinition.h"
+#include "Simulation/KnowledgeExploration.h"
 #include "Types/PlanningTypes.h"
 
 /** What a faction's evaluation rules are expected to conclude on one day. */
@@ -42,6 +43,12 @@ struct LIVINGWORLDSIM_API FPlanningData
 	 */
 	TArray<FBeliefForecastDay> BeliefForecast;
 
+	/**
+	 * What the faction could survey, from its own book. Empty when knowledge is off.
+	 * Plans add the work they expect to complete, never what it will find.
+	 */
+	FExplorationView Exploration;
+
 	bool bLogPlanningDetails = false;
 	bool bLogEvaluationDetails = false;
 	bool bLogResourceDetails = false;
@@ -74,10 +81,37 @@ public:
 		const FFactionPlanningState& PlanningState
 	) const;
 
+	/** Job is what a survey is to find out. Ordinary actions need none. */
 	void ApplyAction(
 		FFactionPlanningState& PlanningState,
-		const UActionDefinition* ActionDef
+		const UActionDefinition* ActionDef,
+		const FKnowledgeJob& Job = FKnowledgeJob()
 	) const;
+
+	/**
+	 * Picks the site for a survey started in this state. True with an empty job for
+	 * an ordinary action, false for a survey that would teach nothing.
+	 */
+	bool ChooseKnowledgeJob(
+		const FFactionPlanningState& PlanningState,
+		const UActionDefinition* ActionDef,
+		FKnowledgeJob& OutJob
+	) const;
+
+	/** Whether the job chosen for an action earlier still makes sense. */
+	bool IsKnowledgeJobUseful(
+		const FFactionPlanningState& PlanningState,
+		const UActionDefinition* ActionDef,
+		const FKnowledgeJob& Job,
+		FString& OutReason
+	) const;
+
+	/**
+	 * Surveys the faction has the means for once its people are free. Being busy is
+	 * not being unable: a crew away for two days must not make the faction lose
+	 * interest in exploring and find it again.
+	 */
+	TArray<const UActionDefinition*> FindUsableSurveys(const FFactionInstanceState& Faction) const;
 
 	void ProgressOneTick(FFactionPlanningState& PlanningState) const;
 

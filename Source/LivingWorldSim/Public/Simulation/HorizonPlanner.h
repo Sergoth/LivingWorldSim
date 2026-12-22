@@ -110,6 +110,9 @@ struct LIVINGWORLDSIM_API FHorizonPlanCommitmentDay
 	/** Reversal cost of each action, parallel to ActionIds. */
 	TArray<float> ActionReversalCosts;
 
+	/** What each action is to find out, parallel to ActionIds. Empty for ordinary actions. */
+	TArray<FKnowledgeJob> KnowledgeJobs;
+
 	/** Need values the plan forecast for the start of this day, before its actions. */
 	TArray<FFactionNeedState> ExpectedNeeds;
 };

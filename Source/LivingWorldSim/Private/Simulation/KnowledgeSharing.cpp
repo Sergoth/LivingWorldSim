@@ -467,7 +467,7 @@ namespace LivingWorldSharing
 						continue;
 					}
 				}
-				else if (FKnowledgeModel::WouldReplace(Offer.Standing, Incumbent, Fact.HalfLifeDays))
+				else if (FKnowledgeModel::WouldReplace(Offer.Standing, Incumbent))
 				{
 					Ranked.HeldDay = Incumbent.Report->ObservedDay;
 				}

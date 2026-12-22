@@ -589,7 +589,7 @@ bool FLivingWorldKnowledgeTieTest::RunTest(const FString& Parameters)
 				const bool bLeftWins = Winner({ Left, Right }) == Left.Value.Number;
 				Disagreements += bLeftWins != (Winner({ Right, Left }) == Left.Value.Number) ? 1 : 0;
 				Disagreements += bLeftWins != FKnowledgeModel::WouldReplace(
-					FReportStanding(Left, HalfLifeDays), FReportStanding(Right, HalfLifeDays), HalfLifeDays) ? 1 : 0;
+					FReportStanding(Left, HalfLifeDays), FReportStanding(Right, HalfLifeDays)) ? 1 : 0;
 
 				// The same but for who saw it and how.
 				if (
@@ -621,7 +621,7 @@ bool FLivingWorldKnowledgeTieTest::RunTest(const FString& Parameters)
 	Held.ViaId = TEXT("Sender");
 	const FReportStanding Offer = FReportStanding::Relayed(Seen, 4.f, 1.f, TEXT("Sender"), 0);
 	TestFalse(TEXT("A retold observation has no advantage"),
-		FKnowledgeModel::WouldReplace(Offer, FReportStanding(Held, 4.f), 4.f));
+		FKnowledgeModel::WouldReplace(Offer, FReportStanding(Held, 4.f)));
 	Seen.Hops = 1;
 	Seen.ViaId = TEXT("Sender");
 	FKnowledgeBook Book;

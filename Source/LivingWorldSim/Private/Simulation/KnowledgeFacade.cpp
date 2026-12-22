@@ -1,12 +1,30 @@
 #include "Subsystems/LivingWorldSimSubsystem.h"
 
 #include "Simulation/KnowledgeBookLog.h"
+#include "Simulation/KnowledgeExploration.h"
 #include "Simulation/KnowledgeModel.h"
 #include "Simulation/KnowledgeObservation.h"
 
+namespace LivingWorldKnowledgeFacade
+{
+	static const TCHAR* DescribeResult(const FSurveyOutcome::EResult Result)
+	{
+		switch (Result)
+		{
+		case FSurveyOutcome::EResult::Arrived: return TEXT("arrived");
+		case FSurveyOutcome::EResult::OriginLost: return TEXT("lost, nobody is left where it set out");
+		case FSurveyOutcome::EResult::RouteBroken: return TEXT("stopped, the way on is not there");
+		case FSurveyOutcome::EResult::TooFar: return TEXT("stopped, the way on costs more than its limit");
+		}
+
+		return TEXT("unknown");
+	}
+}
+
 void ULivingWorldSimSubsystem::ObserveWorldForAllFactions()
 {
-	FKnowledgeObservation::ObserveDay(UnitDefinitions, StatDefinitions, SimulationState);
+	TArray<FSurveyOutcome> Surveys;
+	FKnowledgeObservation::ObserveDay(UnitDefinitions, StatDefinitions, SimulationState, &Surveys);
 
 	// Nothing changes a book for the rest of the day, so this is also what every
 	// faction decides from.
@@ -18,6 +36,29 @@ void ULivingWorldSimSubsystem::ObserveWorldForAllFactions()
 	if (!bLogEvaluationDetails)
 	{
 		return;
+	}
+
+	for (const FSurveyOutcome& Outcome : Surveys)
+	{
+		TArray<FString> Route;
+
+		for (const FName& SiteId : Outcome.Survey.Job.Route)
+		{
+			Route.Add(SiteId.ToString());
+		}
+
+		UE_LOG(
+			LogTemp,
+			Warning,
+			TEXT("Survey | Day: %d | Faction: %s | Action: %s | Site: %s | Way: %s | Result: %s | Got to: %s"),
+			SimulationState.SimulatedDayCount,
+			*Outcome.Survey.ObserverId.ToString(),
+			*Outcome.Survey.ActionId.ToString(),
+			*Outcome.Survey.Job.SiteId.ToString(),
+			*FString::Join(Route, TEXT(" > ")),
+			LivingWorldKnowledgeFacade::DescribeResult(Outcome.Result),
+			*Outcome.LastSiteId.ToString()
+		);
 	}
 
 	for (const FFactionInstanceState& Faction : SimulationState.Factions)
@@ -143,6 +184,77 @@ void ULivingWorldSimSubsystem::EvaluateBeliefsForFaction(FFactionInstanceState& 
 				Evidence.EligibleCount,
 				Evidence.bUsedFallback ? TEXT("yes") : TEXT("no"),
 				Evidence.bFloorRaisedResult ? TEXT("yes") : TEXT("no")
+			);
+		}
+	}
+
+	UpdateExplorationNeeds(Faction);
+}
+
+FExplorationView ULivingWorldSimSubsystem::MakeExplorationView(const FFactionInstanceState& Faction) const
+{
+	const bool bExplores = SimulationState.Knowledge.bEnabled && NeedDefinitions.ContainsByPredicate(
+		[](const UNeedDefinition* Need) { return FKnowledgeExploration::IsKnowledgeNeed(Need); });
+
+	if (!bExplores)
+	{
+		return FExplorationView();
+	}
+
+	FPlanningData Means;
+	Means.ActionDefinitions = ActionDefinitions;
+	Means.UnitDefinitions = UnitDefinitions;
+	Means.StatDefinitions = StatDefinitions;
+	Means.UnitGroups = SimulationState.UnitGroups;
+
+	return FKnowledgeExploration::BuildView(
+		Faction,
+		FKnowledgeExploration::FindPresences(SimulationState, Faction),
+		SimulationState.Knowledge.EffortByObserver.Find(Faction.FactionId),
+		SimulationState.Knowledge.Settings,
+		NeedDefinitions,
+		ActionDefinitions,
+		FPlanningModel(Means).FindUsableSurveys(Faction)
+	);
+}
+
+void ULivingWorldSimSubsystem::UpdateExplorationNeeds(FFactionInstanceState& Faction) const
+{
+	const FExplorationView View = MakeExplorationView(Faction);
+	FKnowledgeExploration::WriteCoverage(View, {}, Faction.Resources);
+
+	for (const UNeedDefinition* Definition : NeedDefinitions)
+	{
+		FFactionNeedState* Need = FKnowledgeExploration::IsKnowledgeNeed(Definition)
+			? Faction.Needs.FindByPredicate([Definition](const FFactionNeedState& Candidate)
+				{
+					return Candidate.NeedId == Definition->NeedId;
+				})
+			: nullptr;
+
+		if (!Need)
+		{
+			continue;
+		}
+
+		Need->ScoreScaleMultiplier =
+			FKnowledgeExploration::GetScoreScaleMultiplier(Definition, Faction.Curiosity);
+
+		if (bLogEvaluationDetails)
+		{
+			UE_LOG(
+				LogTemp,
+				Warning,
+				TEXT("Exploration | Day: %d | Faction: %s | Need: %s | Known: %.2f of %d sites within reach | Open: %d | Curiosity: %.2f, score scale x%.2f%s"),
+				SimulationState.SimulatedDayCount,
+				*Faction.FactionName,
+				*Need->NeedId.ToString(),
+				View.KnownCredit,
+				View.Sites.Num(),
+				View.OpenSites.Num(),
+				Faction.Curiosity,
+				Need->ScoreScaleMultiplier,
+				View.Sites.IsEmpty() ? TEXT(" | no survey it has the means for") : TEXT("")
 			);
 		}
 	}

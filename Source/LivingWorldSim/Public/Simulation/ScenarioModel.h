@@ -10,6 +10,7 @@ class UEvaluationRuleDefinition;
 class UGoalDefinition;
 class UNeedDefinition;
 class UResourceDefinition;
+class USimulationRuleDefinition;
 class UStatDefinition;
 class UTerritoryControlRulesDefinition;
 class UUnitDefinition;
@@ -29,6 +30,9 @@ struct FScenarioStagingDefinitions
 	TConstArrayView<TObjectPtr<UUnitDefinition>> Units;
 	TConstArrayView<TObjectPtr<UStatDefinition>> Stats;
 	TConstArrayView<TObjectPtr<UEvaluationRuleDefinition>> EvaluationRules;
+
+	/** Read only to check that nothing else changes a knowledge need's amounts. */
+	TConstArrayView<TObjectPtr<USimulationRuleDefinition>> SimulationRules;
 
 	/** Null keeps the built-in FTerritoryLayerControlRules fallback. */
 	const UTerritoryControlRulesDefinition* TerritoryRules = nullptr;

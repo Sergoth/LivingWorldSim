@@ -1,6 +1,7 @@
 #include "Simulation/ActionExecutor.h"
 
 #include "Simulation/ActionEffects.h"
+#include "Simulation/KnowledgeExploration.h"
 #include "Simulation/UnitModel.h"
 
 FActionExecutor::FActionExecutor(const FActionExecutionData& InData)
@@ -409,6 +410,25 @@ void FActionExecutor::ExecutePlan(
 			continue;
 		}
 
+		// Checked before anything is paid. A survey never gets another site here.
+		if (FKnowledgeExploration::IsSurvey(ActionDef) && (
+			!PlannedAction.KnowledgeJob.IsSet() ||
+			ActionDef->DurationDays < 1 ||
+			Faction.ActiveActions.ContainsByPredicate([&PlannedAction](const FActiveFactionAction& Active)
+			{
+				return Active.KnowledgeJob.SiteId == PlannedAction.KnowledgeJob.SiteId;
+			})))
+		{
+			UE_LOG(
+				LogTemp,
+				Warning,
+				TEXT("%s could not execute planned action %s: it has no site of its own to survey, or no duration."),
+				*Faction.FactionName,
+				*PlannedAction.ActionId.ToString()
+			);
+			continue;
+		}
+
 		if (!MeetsUnitRequirements(Faction, ActionDef))
 		{
 			UE_LOG(
@@ -465,6 +485,7 @@ void FActionExecutor::ExecutePlan(
 			ActiveAction.ActionId = ActionDef->ActionId;
 			ActiveAction.RemainingDays = ActionDef->DurationDays;
 			ActiveAction.AssignedUnits = AssignedUnits;
+			ActiveAction.KnowledgeJob = PlannedAction.KnowledgeJob;
 
 			for (
 				const FResourceAmount& Reservation :
@@ -581,6 +602,18 @@ void FActionExecutor::ProgressActiveActions(
 
 		if (ActionDef)
 		{
+			// Nothing is looked at yet, or what a faction learns would depend on
+			// whose turn came first.
+			if (Data.PendingObservations && ActiveAction.KnowledgeJob.IsSet())
+			{
+				FPendingObservation& Pending = Data.PendingObservations->AddDefaulted_GetRef();
+				Pending.ObserverId = Faction.FactionId;
+				Pending.ActionId = ActionDef->ActionId;
+				Pending.DueDay = Data.Day + 1;
+				Pending.Effect = ActionDef->KnowledgeEffect;
+				Pending.Job = ActiveAction.KnowledgeJob;
+			}
+
 			FActionEffects::ApplyOutputs(
 				ActionDef,
 				Faction.Resources,

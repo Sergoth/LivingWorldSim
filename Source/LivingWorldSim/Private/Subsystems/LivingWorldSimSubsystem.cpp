@@ -295,7 +295,7 @@ void ULivingWorldSimSubsystem::ValidateDefinitions()
 			);
 		}
 
-		if (ActionDef->ResourceOutputs.Num() == 0)
+		if (ActionDef->ResourceOutputs.Num() == 0 && !FKnowledgeExploration::IsSurvey(ActionDef))
 		{
 			UE_LOG(
 				LogTemp,
@@ -408,7 +408,8 @@ void ULivingWorldSimSubsystem::InitializeTestFactions()
 			// Faction Needs
 			for (UNeedDefinition* NeedDef : NeedDefinitions)
 			{
-				if (!NeedDef)
+				// These factions keep no books, so they have no use for exploring.
+				if (!NeedDef || FKnowledgeExploration::IsKnowledgeNeed(NeedDef))
 				{
 					continue;
 				}
@@ -438,7 +439,7 @@ void ULivingWorldSimSubsystem::InitializeTestFactions()
 			// Faction Actions
 			for (UActionDefinition* ActionDef : ActionDefinitions)
 			{
-				if (!ActionDef)
+				if (!ActionDef || FKnowledgeExploration::IsSurvey(ActionDef))
 				{
 					continue;
 				}

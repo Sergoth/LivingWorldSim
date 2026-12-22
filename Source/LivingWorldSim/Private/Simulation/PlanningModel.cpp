@@ -36,6 +36,7 @@ FFactionPlanningState FPlanningModel::CreateState(
 	}
 
 	SyncDerivedStats(PlanningState);
+	FKnowledgeExploration::WriteCoverage(Data.Exploration, {}, PlanningState.Resources);
 	return PlanningState;
 }
 
@@ -109,9 +110,108 @@ bool FPlanningModel::CanAffordAction(
 	return FActionEffects::CanAfford(ActionDef, Resources);
 }
 
+bool FPlanningModel::ChooseKnowledgeJob(
+	const FFactionPlanningState& PlanningState,
+	const UActionDefinition* ActionDef,
+	FKnowledgeJob& OutJob
+) const
+{
+	OutJob = FKnowledgeJob();
+	return !FKnowledgeExploration::IsSurvey(ActionDef) || FKnowledgeExploration::ChooseJob(
+		Data.Exploration,
+		PlanningState.SurveyProgress,
+		PlanningState.ActiveActions,
+		Data.ActionDefinitions,
+		*ActionDef,
+		OutJob
+	);
+}
+
+bool FPlanningModel::IsKnowledgeJobUseful(
+	const FFactionPlanningState& PlanningState,
+	const UActionDefinition* ActionDef,
+	const FKnowledgeJob& Job,
+	FString& OutReason
+) const
+{
+	return !FKnowledgeExploration::IsSurvey(ActionDef) || FKnowledgeExploration::IsJobUseful(
+		Data.Exploration,
+		PlanningState.SurveyProgress,
+		PlanningState.ActiveActions,
+		Data.ActionDefinitions,
+		*ActionDef,
+		Job,
+		OutReason
+	);
+}
+
+TArray<const UActionDefinition*> FPlanningModel::FindUsableSurveys(
+	const FFactionInstanceState& Faction
+) const
+{
+	TArray<const UActionDefinition*> Surveys;
+
+	for (const FFactionActionState& Action : Faction.Actions)
+	{
+		const UActionDefinition* ActionDef = FindActionDefinition(Action.ActionId);
+
+		if (FKnowledgeExploration::IsSurvey(ActionDef))
+		{
+			Surveys.Add(ActionDef);
+		}
+	}
+
+	if (Surveys.IsEmpty())
+	{
+		return Surveys;
+	}
+
+	// The faction with everybody back from work. What the work will produce is
+	// left out: it has not been earned yet.
+	FFactionPlanningState Free = CreateState(Faction);
+
+	for (const FActiveFactionAction& Active : Free.ActiveActions)
+	{
+		ApplyAssignedUnitConversions(Free, Active.AssignedUnits);
+		ReleaseAssignedUnits(Free, Active.AssignedUnits);
+
+		for (const FResourceState& Reserved : Active.ReservedResources)
+		{
+			FResourceState* Resource = Free.Resources.FindByPredicate(
+				[&Reserved](const FResourceState& Candidate) { return Candidate.ResourceId == Reserved.ResourceId; });
+
+			// Only capacity comes back. Derived amounts are worked out again below.
+			if (
+				Resource && Resource->Resource &&
+				Resource->Resource->BehaviorType == EResourceBehaviorType::RenewableCapacity &&
+				Resource->Resource->bRefreshesEachDay
+			)
+			{
+				Resource->CurrentAmount += Reserved.CurrentAmount;
+			}
+		}
+	}
+
+	Free.ActiveActions.Reset();
+	Free.ReservedResources.Reset();
+	SyncDerivedStats(Free);
+
+	Surveys.RemoveAll([this, &Free](const UActionDefinition* ActionDef)
+	{
+		FFactionPlanningState Attempt = Free;
+		TArray<FAssignedUnitAmount> AssignedUnits;
+		return !MeetsUnitRequirements(Free, ActionDef) ||
+			!CanApplyUnitConversions(Free, ActionDef) ||
+			!AssignUnits(Attempt, ActionDef, AssignedUnits) ||
+			!CanAffordAction(ActionDef, Free.Resources);
+	});
+	return Surveys;
+}
+
 void FPlanningModel::ApplyAction(
 	FFactionPlanningState& PlanningState,
-	const UActionDefinition* ActionDef
+	const UActionDefinition* ActionDef,
+	const FKnowledgeJob& Job
 ) const
 {
 	if (!ActionDef)
@@ -132,6 +232,7 @@ void FPlanningModel::ApplyAction(
 		ActiveAction.ActionId = ActionDef->ActionId;
 		ActiveAction.RemainingDays = ActionDef->DurationDays;
 		ActiveAction.AssignedUnits = AssignedUnits;
+		ActiveAction.KnowledgeJob = Job;
 
 		for (const FResourceAmount& Reservation : ActionDef->ResourceReservations)
 		{
@@ -210,6 +311,17 @@ void FPlanningModel::ProgressOneTick(
 
 		if (ActionDef)
 		{
+			// Counts from the next morning on, when the real report would arrive.
+			if (ActiveAction.KnowledgeJob.IsSet())
+			{
+				FKnowledgeExploration::AddProgress(
+					Data.Exploration,
+					*ActionDef,
+					ActiveAction.KnowledgeJob,
+					PlanningState.SurveyProgress
+				);
+			}
+
 			FActionEffects::ApplyOutputs(
 				ActionDef,
 				PlanningState.Resources,
@@ -273,6 +385,8 @@ void FPlanningModel::AdvanceForecastOneTick(
 	ApplySimulationRules(PlanningState);
 	// After the start-of-day rules, as in the real day.
 	ApplyBeliefForecast(PlanningState);
+	FKnowledgeExploration::WriteCoverage(
+		Data.Exploration, PlanningState.SurveyProgress, PlanningState.Resources);
 	EvaluateInputs(PlanningState);
 }
 

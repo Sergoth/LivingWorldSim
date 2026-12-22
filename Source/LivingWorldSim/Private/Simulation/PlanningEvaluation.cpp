@@ -56,6 +56,22 @@ void FPlanningModel::EvaluateNeeds(
 			}
 		}
 
+		const bool bKnowledgeNeed = !NeedDef->KnowledgeTerms.IsEmpty();
+
+		if (BaselineAmount <= 0.f && bKnowledgeNeed)
+		{
+			// Nothing this faction could find out: neither a lack nor a surplus.
+			for (FResourceState& Resource : Resources)
+			{
+				if (NeedDef->TrackedResource && Resource.ResourceId == NeedDef->TrackedResource->ResourceId)
+				{
+					Resource.DesiredAmount = 0.f;
+				}
+			}
+
+			continue;
+		}
+
 		if (BaselineAmount <= 0.f)
 		{
 			BaselineAmount = 1.f;
@@ -75,6 +91,7 @@ void FPlanningModel::EvaluateNeeds(
 			}
 		}
 
+		const float ScoreScale = NeedDef->NeedScoreScale * Need.ScoreScaleMultiplier;
 		const float DesiredCoverage =
 			FMath::Max(NeedDef->DesiredCoverageRatio, KINDA_SMALL_NUMBER);
 		const float DesiredAmount = BaselineAmount * DesiredCoverage;
@@ -104,7 +121,8 @@ void FPlanningModel::EvaluateNeeds(
 		// The surplus reward is capped so a stockpile can never outweigh other needs.
 		const float ResourcePressure = FMath::Clamp(
 			(DesiredCoverage - EffectiveCoverage) / DesiredCoverage,
-			-FMath::Max(0.f, NeedDef->MaxSurplusValue),
+			// Knowing more than was wanted is no stockpile.
+			bKnowledgeNeed ? 0.f : -FMath::Max(0.f, NeedDef->MaxSurplusValue),
 			1.f
 		);
 
@@ -137,7 +155,7 @@ void FPlanningModel::EvaluateNeeds(
 		}
 
 		Need.Value =
-			ResourcePressure * NeedDef->NeedScoreScale * UrgencyMultiplier;
+			ResourcePressure * ScoreScale * UrgencyMultiplier;
 
 		// Deficit exposure: the cost of a day spent in the current shortfall.
 		const float Shortfall = FMath::Clamp(ResourcePressure, 0.f, 1.f);
@@ -167,7 +185,7 @@ void FPlanningModel::EvaluateNeeds(
 
 			Need.DeficitExposure =
 				NeedDef->DeficitExposureWeight *
-				NeedDef->NeedScoreScale *
+				ScoreScale *
 				FMath::Pow(Shortfall, FMath::Max(1.f, NeedDef->DeficitExposureExponent)) *
 				RiskMultiplier;
 		}

@@ -51,7 +51,7 @@ void ULivingWorldSimSubsystem::ProgressActiveActionsForFaction(
 	FFactionInstanceState& Faction
 )
 {
-	const FActionExecutionData Data =
+	FActionExecutionData Data =
 		LivingWorldActionExecution::MakeExecutionData(
 			ActionDefinitions,
 			UnitDefinitions,
@@ -62,5 +62,7 @@ void ULivingWorldSimSubsystem::ProgressActiveActionsForFaction(
 			bLogPlanningDetails,
 			bLogResourceDetails
 		);
+	Data.PendingObservations = &SimulationState.Knowledge.PendingObservations;
+	Data.Day = SimulationState.SimulatedDayCount;
 	FActionExecutor(Data).ProgressActiveActions(Faction);
 }

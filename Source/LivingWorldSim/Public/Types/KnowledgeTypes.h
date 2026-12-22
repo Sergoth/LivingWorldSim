@@ -74,6 +74,24 @@ enum class EObservationMethod : uint8
 	Broadcast = 4
 };
 
+/** What an action finds out when it completes. Append new modes, never reorder. */
+UENUM(BlueprintType)
+enum class EKnowledgeMode : uint8
+{
+	/** An ordinary action. */
+	None = 0,
+	/** Maps one site: its ways out, its owner, and whether somebody is there in the open. */
+	Survey = 1
+};
+
+/** What a knowledge need counts. Append new modes, never reorder. */
+UENUM(BlueprintType)
+enum class ECoverageMode : uint8
+{
+	/** Sites the faction knows a way to, and how many of them are surveyed. */
+	Surveyed = 0
+};
+
 /**
  * What a fact is about. Holds semantic IDs only, never a pointer to the live
  * object, so remembering something gives no access to its current state.
@@ -491,6 +509,94 @@ struct FDiscoveryLedger
 	TMap<FDiscoveryEffortKey, FDiscoveryEffort> Entries;
 };
 
+/** What completing an action finds out. The action's own costs and units pay for it. */
+USTRUCT(BlueprintType)
+struct FKnowledgeEffect
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	EKnowledgeMode Mode = EKnowledgeMode::None;
+
+	/**
+	 * How far the result is trusted. The result itself is always what was there. The
+	 * faction's own map does not fade and trusts it in full: there this counts only
+	 * for others who are told.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0.01", ClampMax = "1"))
+	float Reliability = 1.f;
+
+	/** Highest travel cost of the known way to the site. 0 means any distance. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0", UIMin = "0"))
+	float MaxRouteCost = 0.f;
+
+	/**
+	 * Discovery effort one completion supplies to each fact of the site. Public facts
+	 * need 1 by default. More never reveals units that hide.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "1", UIMin = "1"))
+	int32 DiscoveryEffort = 1;
+};
+
+/** One kind of thing a need wants to know. */
+USTRUCT(BlueprintType)
+struct FCoverageTerm
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	ECoverageMode Mode = ECoverageMode::Surveyed;
+
+	/** What one item counts for against the items of the need's other terms. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0.01"))
+	float Weight = 1.f;
+};
+
+/** What one running action is finding out. Empty for ordinary actions. */
+USTRUCT(BlueprintType)
+struct FKnowledgeJob
+{
+	GENERATED_BODY()
+
+	/** The site being surveyed. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FName SiteId = NAME_None;
+
+	/** The way there as the faction believes it, from one of its own sites to SiteId. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	TArray<FName> Route;
+
+	bool IsSet() const
+	{
+		return !SiteId.IsNone();
+	}
+};
+
+/**
+ * Completed work whose result has not been seen yet. It says what to look at, never
+ * what is there: that is read together with everything else on the morning of DueDay.
+ */
+USTRUCT()
+struct FPendingObservation
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FName ObserverId = NAME_None;
+
+	UPROPERTY()
+	FName ActionId = NAME_None;
+
+	UPROPERTY()
+	int32 DueDay = 0;
+
+	UPROPERTY()
+	FKnowledgeEffect Effect;
+
+	UPROPERTY()
+	FKnowledgeJob Job;
+};
+
 /** Knowledge configuration and hidden bookkeeping of the running world. */
 USTRUCT(BlueprintType)
 struct FKnowledgeWorldState
@@ -510,6 +616,10 @@ struct FKnowledgeWorldState
 	 */
 	UPROPERTY()
 	TMap<FName, FDiscoveryLedger> EffortByObserver;
+
+	/** Surveys that finished yesterday. Empty again after every morning. */
+	UPROPERTY()
+	TArray<FPendingObservation> PendingObservations;
 };
 
 /** Why an evaluation rule produced its value for one observer. Rebuilt on demand. */

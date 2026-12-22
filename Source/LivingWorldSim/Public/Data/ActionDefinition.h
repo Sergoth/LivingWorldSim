@@ -4,6 +4,7 @@
 #include "Engine/DataAsset.h"
 #include "GameplayTagContainer.h"
 #include "Data/StatDefinition.h"
+#include "Types/KnowledgeTypes.h"
 #include "ActionDefinition.generated.h"
 
 class UGoalDefinition;
@@ -157,4 +158,11 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Units")
 	TArray<FUnitStatRequirement> UnitStatRequirements;
+
+	// What completing the action finds out. A survey needs DurationDays of at least
+	// 1, and the planner chooses the site. Ignored, with the whole action, when the
+	// scenario has knowledge off. Lower MinimumPlanScore to 0 for surveys: a nearly
+	// finished map gives them small scores.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Knowledge")
+	FKnowledgeEffect KnowledgeEffect;
 };

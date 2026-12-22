@@ -42,6 +42,7 @@ struct LIVINGWORLDSIM_API FReportStanding
 	 * Confidence on a logarithmic scale without the shared "today" term. Two
 	 * reports of the same fact age at the same rate, so whichever is stronger
 	 * now stays stronger, and old reports never underflow to a false tie.
+	 * What the holder saw itself counts in full where nothing ages.
 	 */
 	double Strength = 0.0;
 
@@ -162,10 +163,11 @@ public:
 	 *
 	 * The more trusted report wins, then the newer, then the more direct, then
 	 * the faction's own observation, then a lexical order, so the result never
-	 * depends on the order of Reports. For
-	 * facts that never age, the faction's own newer first-hand observation
-	 * also displaces anything older: without that rule a slightly unreliable
-	 * survey could never correct an outdated report.
+	 * depends on the order of Reports, or on the day each of them arrives.
+	 *
+	 * For facts that never age, what the faction saw itself ranks as fully
+	 * trusted: otherwise a slightly unreliable survey could never correct an
+	 * outdated report.
 	 */
 	static void MergeReports(
 		FKnowledgeBook& Book,
@@ -176,8 +178,7 @@ public:
 	/** True when merging Candidate into a book that holds Incumbent would replace it. */
 	static bool WouldReplace(
 		const FReportStanding& Candidate,
-		const FReportStanding& Incumbent,
-		float HalfLifeDays
+		const FReportStanding& Incumbent
 	);
 
 	/**

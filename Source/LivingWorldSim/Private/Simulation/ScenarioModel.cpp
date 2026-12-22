@@ -11,6 +11,7 @@
 #include "Data/WorldGeographyDefinition.h"
 #include "Simulation/GeographyModel.h"
 #include "Simulation/IdGenerator.h"
+#include "Simulation/KnowledgeExploration.h"
 #include "Simulation/KnowledgeModel.h"
 #include "Simulation/KnowledgeObservation.h"
 #include "Simulation/TerritoryModel.h"
@@ -320,6 +321,11 @@ bool FScenarioModel::StageScenarioState(
 		return Fail(Scenario, ECode::InvalidKnowledgeConfiguration, Error, OutDiagnostics);
 	}
 
+	if (State.Knowledge.bEnabled && !FKnowledgeExploration::ValidateSetup(Scenario, Definitions, Error))
+	{
+		return Fail(Scenario, ECode::InvalidKnowledgeConfiguration, Error, OutDiagnostics);
+	}
+
 	for (const FScenarioFactionStart& Start : Scenario.FactionStarts)
 	{
 		for (const FScenarioUnitStart& UnitStart : Start.StartingUnits)
@@ -391,6 +397,7 @@ bool FScenarioModel::BuildFactions(
 		Faction.FactionId = Start.FactionId;
 		Faction.FactionType = Start.FactionType;
 		Faction.FactionName = Start.FactionName;
+		Faction.Curiosity = Start.Curiosity;
 
 		for (UResourceDefinition* Definition : ResourceDefinitions)
 		{
@@ -406,7 +413,8 @@ bool FScenarioModel::BuildFactions(
 
 		for (UNeedDefinition* Definition : NeedDefinitions)
 		{
-			if (Definition)
+			// Without books there is nothing to find out, so nobody wants to.
+			if (Definition && (Scenario.bEnableKnowledge || !FKnowledgeExploration::IsKnowledgeNeed(Definition)))
 			{
 				FFactionNeedState Need;
 				Need.NeedId = Definition->NeedId;
@@ -426,7 +434,7 @@ bool FScenarioModel::BuildFactions(
 
 		for (UActionDefinition* Definition : ActionDefinitions)
 		{
-			if (!Definition)
+			if (!Definition || (!Scenario.bEnableKnowledge && FKnowledgeExploration::IsSurvey(Definition)))
 			{
 				continue;
 			}

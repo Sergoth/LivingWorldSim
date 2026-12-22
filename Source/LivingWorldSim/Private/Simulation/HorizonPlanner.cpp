@@ -28,7 +28,22 @@ namespace LivingWorldHorizonPlanner
 		int32 DayIndex = 0;
 		float Score = 0.f;
 		float ReversalCost = 0.f;
+		FKnowledgeJob Job;
 	};
+
+	/** An action that could be started, with what it would find out. */
+	struct FCandidateAction
+	{
+		const UActionDefinition* ActionDef = nullptr;
+		FKnowledgeJob Job;
+	};
+
+	static FString DescribeAction(const FName ActionId, const FKnowledgeJob& Job)
+	{
+		return Job.IsSet()
+			? FString::Printf(TEXT("%s (%s)"), *ActionId.ToString(), *Job.SiteId.ToString())
+			: ActionId.ToString();
+	}
 
 	/**
 	 * One partial schedule in the search. Every node is also a complete
@@ -74,6 +89,9 @@ namespace LivingWorldHorizonPlanner
 
 		/** Day the ActionId was started on. */
 		int32 ActionDayIndex = INDEX_NONE;
+
+		/** What the ActionId is to find out. */
+		FKnowledgeJob Job;
 
 		float Score = -FLT_MAX;
 
@@ -203,7 +221,18 @@ namespace LivingWorldHorizonPlanner
 				);
 			}
 
+			// Surveying another site is another future, even at the same total.
+			if (Active.KnowledgeJob.IsSet())
+			{
+				ActivePart += TEXT("|@") + Active.KnowledgeJob.SiteId.ToString();
+			}
+
 			Parts.Add(ActivePart);
+		}
+
+		for (const FProjectedSurvey& Survey : Node.State.SurveyProgress)
+		{
+			Parts.Add(FString::Printf(TEXT("S|%d|%d"), Survey.FrontierIndex, Survey.AddedEffort));
 		}
 
 		for (const FPlannedConversion& Conversion : Node.Conversions)
@@ -420,8 +449,12 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			{
 				FFactionPlanningState FeasibilityState = Nodes[0].State;
 
-				for (const FName& ActionId : Day.ActionIds)
+				for (int32 ActionIndex = 0; ActionIndex < Day.ActionIds.Num(); ++ActionIndex)
 				{
+					const FName ActionId = Day.ActionIds[ActionIndex];
+					const FKnowledgeJob Job = Day.KnowledgeJobs.IsValidIndex(ActionIndex)
+						? Day.KnowledgeJobs[ActionIndex]
+						: FKnowledgeJob();
 					const UActionDefinition* ActionDef =
 						Model.FindActionDefinition(ActionId);
 					FFactionPlanningState AssignmentTestState = FeasibilityState;
@@ -442,7 +475,16 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 						break;
 					}
 
-					Model.ApplyAction(FeasibilityState, ActionDef);
+					FString JobProblem;
+
+					if (!Model.IsKnowledgeJobUseful(FeasibilityState, ActionDef, Job, JobProblem))
+					{
+						ReplanReason = FString::Printf(
+							TEXT("committed action %s: %s"), *ActionId.ToString(), *JobProblem);
+						break;
+					}
+
+					Model.ApplyAction(FeasibilityState, ActionDef, Job);
 					Model.EvaluateInputs(FeasibilityState);
 				}
 			}
@@ -466,6 +508,12 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 					Day.ActionReversalCosts.IsValidIndex(ActionIndex)
 						? Day.ActionReversalCosts[ActionIndex]
 						: 0.f;
+
+				if (Day.KnowledgeJobs.IsValidIndex(ActionIndex))
+				{
+					PlannedAction.KnowledgeJob = Day.KnowledgeJobs[ActionIndex];
+				}
+
 				CommittedPlan.Actions.Add(PlannedAction);
 			}
 
@@ -473,9 +521,9 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			{
 				TArray<FString> ActionNames;
 
-				for (const FName& ActionId : Day.ActionIds)
+				for (const FPlannedFactionAction& Planned : CommittedPlan.Actions)
 				{
-					ActionNames.Add(ActionId.ToString());
+					ActionNames.Add(DescribeAction(Planned.ActionId, Planned.KnowledgeJob));
 				}
 
 				UE_LOG(
@@ -611,7 +659,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 		)
 		{
 			const FFactionPlanningState& PlanningState = Node.State;
-			TArray<const UActionDefinition*> CandidateActions;
+			TArray<FCandidateAction> CandidateActions;
 			TMap<FName, float> CandidateScores;
 
 			for (const FFactionActionState& ActionState : PlanningState.Actions)
@@ -684,25 +732,35 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 					continue;
 				}
 
+				FKnowledgeJob Job;
+
+				// Before the list is cut to size, so that a survey with nothing to
+				// find does not take the place of something useful.
+				if (!Model.ChooseKnowledgeJob(PlanningState, ActionDef, Job))
+				{
+					LogRejection(ActionDef->ActionId, TEXT("no known site left that is worth surveying"));
+					continue;
+				}
+
 				CandidateScores.Add(ActionDef->ActionId, CandidateScore);
-				CandidateActions.Add(ActionDef);
+				CandidateActions.Add({ ActionDef, MoveTemp(Job) });
 			}
 
 			CandidateActions.Sort(
 				[&CandidateScores](
-					const UActionDefinition& Left,
-					const UActionDefinition& Right
+					const FCandidateAction& Left,
+					const FCandidateAction& Right
 				)
 				{
-					const float LeftScore = CandidateScores.FindRef(Left.ActionId);
-					const float RightScore = CandidateScores.FindRef(Right.ActionId);
+					const float LeftScore = CandidateScores.FindRef(Left.ActionDef->ActionId);
+					const float RightScore = CandidateScores.FindRef(Right.ActionDef->ActionId);
 
 					if (!FMath::IsNearlyEqual(LeftScore, RightScore))
 					{
 						return LeftScore > RightScore;
 					}
 
-					return Left.ActionId.ToString() < Right.ActionId.ToString();
+					return Left.ActionDef->ActionId.ToString() < Right.ActionDef->ActionId.ToString();
 				}
 			);
 
@@ -718,9 +776,10 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 	auto MakeChild =
 		[&Model, &Input, DayDiscountFactor](
 			const FSearchNode& Parent,
-			const UActionDefinition* ActionDef
+			const FCandidateAction& Candidate
 		)
 		{
+			const UActionDefinition* ActionDef = Candidate.ActionDef;
 			FSearchNode Child;
 			Child.State = Parent.State;
 			Child.DayIndex = Parent.DayIndex;
@@ -733,8 +792,9 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			Child.ProjectedActionScores = Parent.ProjectedActionScores;
 			Child.ActionId = ActionDef->ActionId;
 			Child.ActionDayIndex = Parent.DayIndex;
+			Child.Job = Candidate.Job;
 
-			Model.ApplyAction(Child.State, ActionDef);
+			Model.ApplyAction(Child.State, ActionDef, Candidate.Job);
 			Model.EvaluateInputs(Child.State);
 
 			if (Input.Settings.bPenalizeConversionReversal)
@@ -861,7 +921,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			{
 				while (Current.ActionsOnDay < MaxActionsPerDay)
 				{
-					const TArray<const UActionDefinition*> Candidates =
+					const TArray<FCandidateAction> Candidates =
 						CollectCandidateActions(Current);
 					int32 BestCandidate = INDEX_NONE;
 					FSearchNode BestChild;
@@ -893,6 +953,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 					Step.DayIndex = BestChild.ActionDayIndex;
 					Step.Score = BestChild.Score - Current.Score;
 					Step.ReversalCost = BestChild.ReversalPenalty - Current.ReversalPenalty;
+					Step.Job = BestChild.Job;
 					OutSteps.Add(Step);
 
 					Current = MoveTemp(BestChild);
@@ -1025,17 +1086,17 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 
 		if (Nodes[NodeIndex].ActionsOnDay < MaxActionsPerDay)
 		{
-			const TArray<const UActionDefinition*> CandidateActions =
+			const TArray<FCandidateAction> CandidateActions =
 				CollectCandidateActions(Nodes[NodeIndex]);
 
-			for (const UActionDefinition* ActionDef : CandidateActions)
+			for (const FCandidateAction& Candidate : CandidateActions)
 			{
 				if (CandidatePlansEvaluated >= MaxCandidatePlans)
 				{
 					break;
 				}
 
-				FSearchNode Child = MakeChild(Nodes[NodeIndex], ActionDef);
+				FSearchNode Child = MakeChild(Nodes[NodeIndex], Candidate);
 				Child.ParentIndex = NodeIndex;
 				AddNode(MoveTemp(Child));
 			}
@@ -1069,9 +1130,11 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 	TArray<TArray<FName>> ScheduledByDay;
 	TArray<TArray<float>> ScheduledScoresByDay;
 	TArray<TArray<float>> ScheduledReversalCostsByDay;
+	TArray<TArray<FKnowledgeJob>> ScheduledJobsByDay;
 	ScheduledByDay.SetNum(DecisionDays);
 	ScheduledScoresByDay.SetNum(DecisionDays);
 	ScheduledReversalCostsByDay.SetNum(DecisionDays);
+	ScheduledJobsByDay.SetNum(DecisionDays);
 
 	for (int32 PathIndex = 1; PathIndex < Path.Num(); ++PathIndex)
 	{
@@ -1087,6 +1150,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 		const float StepReversalCost = Node.ReversalPenalty - Parent.ReversalPenalty;
 		ScheduledScoresByDay[Node.ActionDayIndex].Add(Node.Score - Parent.Score);
 		ScheduledReversalCostsByDay[Node.ActionDayIndex].Add(StepReversalCost);
+		ScheduledJobsByDay[Node.ActionDayIndex].Add(Node.Job);
 
 		if (bLogDetails)
 		{
@@ -1095,7 +1159,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 				Warning,
 				TEXT("Horizon schedule step | Day +%d | %s | PlanDelta: %.3f | ReversalCost: %.1f | Resources: [%s] -> [%s] | Units: [%s] -> [%s]"),
 				Node.ActionDayIndex,
-				*Node.ActionId.ToString(),
+				*DescribeAction(Node.ActionId, Node.Job),
 				Node.Score - Parent.Score,
 				StepReversalCost,
 				*DescribeResources(Parent.State),
@@ -1111,6 +1175,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			PlannedAction.ActionId = Node.ActionId;
 			PlannedAction.Score = Node.Score - Parent.Score;
 			PlannedAction.ReversalCost = StepReversalCost;
+			PlannedAction.KnowledgeJob = Node.Job;
 			BestPlan.Actions.Add(PlannedAction);
 		}
 	}
@@ -1122,6 +1187,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 		ScheduledByDay[Step.DayIndex].Add(Step.ActionId);
 		ScheduledScoresByDay[Step.DayIndex].Add(Step.Score);
 		ScheduledReversalCostsByDay[Step.DayIndex].Add(Step.ReversalCost);
+		ScheduledJobsByDay[Step.DayIndex].Add(Step.Job);
 
 		if (bLogDetails)
 		{
@@ -1130,7 +1196,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 				Warning,
 				TEXT("Horizon continuation step | Day +%d | %s | Delta: %.3f | ReversalCost: %.1f"),
 				Step.DayIndex,
-				*Step.ActionId.ToString(),
+				*DescribeAction(Step.ActionId, Step.Job),
 				Step.Score,
 				Step.ReversalCost
 			);
@@ -1142,6 +1208,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			PlannedAction.ActionId = Step.ActionId;
 			PlannedAction.Score = Step.Score;
 			PlannedAction.ReversalCost = Step.ReversalCost;
+			PlannedAction.KnowledgeJob = Step.Job;
 			BestPlan.Actions.Add(PlannedAction);
 		}
 	}
@@ -1213,11 +1280,16 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			Day.ActionIds = ScheduledByDay[DayIndex];
 			Day.ActionScores = ScheduledScoresByDay[DayIndex];
 			Day.ActionReversalCosts = ScheduledReversalCostsByDay[DayIndex];
+			Day.KnowledgeJobs = ScheduledJobsByDay[DayIndex];
 			Day.ExpectedNeeds = ForecastState.Needs;
 
-			for (const FName& ActionId : Day.ActionIds)
+			for (int32 ActionIndex = 0; ActionIndex < Day.ActionIds.Num(); ++ActionIndex)
 			{
-				Model.ApplyAction(ForecastState, Model.FindActionDefinition(ActionId));
+				Model.ApplyAction(
+					ForecastState,
+					Model.FindActionDefinition(Day.ActionIds[ActionIndex]),
+					Day.KnowledgeJobs[ActionIndex]
+				);
 				Model.EvaluateInputs(ForecastState);
 			}
 
@@ -1248,7 +1320,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 				LogTemp,
 				Warning,
 				TEXT("    Horizon Planned Action: %s | Plan Delta: %.1f"),
-				*PlannedAction.ActionId.ToString(),
+				*DescribeAction(PlannedAction.ActionId, PlannedAction.KnowledgeJob),
 				PlannedAction.Score
 			);
 		}
@@ -1262,9 +1334,10 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 
 			TArray<FString> ActionNames;
 
-			for (const FName& ActionId : ScheduledByDay[DayIndex])
+			for (int32 ActionIndex = 0; ActionIndex < ScheduledByDay[DayIndex].Num(); ++ActionIndex)
 			{
-				ActionNames.Add(ActionId.ToString());
+				ActionNames.Add(DescribeAction(
+					ScheduledByDay[DayIndex][ActionIndex], ScheduledJobsByDay[DayIndex][ActionIndex]));
 			}
 
 			UE_LOG(

@@ -364,7 +364,135 @@ namespace LivingWorldObservation
 			return MoveTemp(Result);
 		}
 
+		/** Work that ended yesterday. Call before Observe, which hands out the reports. */
+		FSurveyOutcome Resolve(const FPendingObservation& Survey)
+		{
+			FSurveyOutcome Outcome;
+			Outcome.Survey = Survey;
+			const TArray<FName>& Route = Survey.Job.Route;
+
+			if (Route.IsEmpty() || !Snapshot.Factions[ObserverId].SightByPresence.Contains(Route[0]))
+			{
+				Outcome.Result = FSurveyOutcome::EResult::OriginLost;
+				return Outcome;
+			}
+
+			Outcome.LastSiteId = Route[0];
+			double Cost = 0.0;
+
+			for (int32 Leg = 1; Leg < Route.Num(); ++Leg)
+			{
+				const FKnownRoute* Exit = Snapshot.Sites[Outcome.LastSiteId].Exits.FindByPredicate(
+					[&Route, Leg](const FKnownRoute& Candidate) { return Candidate.ToSiteId == Route[Leg]; });
+				Cost += Exit ? Exit->Cost : 0.f;
+
+				if (!Exit || !FKnowledgeExploration::IsWithinRouteLimit(Cost, Survey.Effect.MaxRouteCost))
+				{
+					Outcome.Result = Exit
+						? FSurveyOutcome::EResult::TooFar
+						: FSurveyOutcome::EResult::RouteBroken;
+
+					// The mistake in the map gets corrected, or the same way would be
+					// tried again and again. A missing way is a mistake about the last
+					// site; a cost that is too high may be one about any site passed.
+					for (int32 Passed = Exit ? 0 : Leg - 1; Passed < Leg; ++Passed)
+					{
+						SurveyFact(Route[Passed], FKnowledgeModel::SiteExitsFactId, Survey.Effect);
+					}
+
+					return Outcome;
+				}
+
+				Outcome.LastSiteId = Route[Leg];
+			}
+
+			SurveyFact(Outcome.LastSiteId, FKnowledgeModel::SiteExistsFactId, Survey.Effect);
+			SurveyFact(Outcome.LastSiteId, FKnowledgeModel::SiteExitsFactId, Survey.Effect);
+			SurveyFact(Outcome.LastSiteId, FKnowledgeModel::SiteOwnerFactId, Survey.Effect);
+			SurveyPresence(Outcome.LastSiteId, Survey.Effect);
+			return Outcome;
+		}
+
 	private:
+		void SurveyFact(const FName SiteId, const FName FactId, const FKnowledgeEffect& Effect)
+		{
+			const EInformationControl Control = FKnowledgeModel::ResolveControl(Settings, FactId, {});
+
+			if (Spend(FKnowledgeModel::SiteSubjectKind, SiteId, FactId, NAME_None, Control, Effect.DiscoveryEffort))
+			{
+				Report(
+					FKnowledgeModel::SiteSubjectKind, SiteId, FactId, ReadSiteFact(SiteId, FactId),
+					GetSiteControl(SiteId, FactId), EObservationMethod::Survey, Effect.Reliability);
+			}
+		}
+
+		/**
+		 * That somebody is there, never who: recognising them takes a meeting. Units
+		 * that hide are skipped entirely. Nothing records that they were missed, not
+		 * even the unfinished work, so the result is that of an empty site.
+		 */
+		void SurveyPresence(const FName SiteId, const FKnowledgeEffect& Effect)
+		{
+			for (const FName& UnitOwnerId : Snapshot.Sites[SiteId].UnitOwnerIds)
+			{
+				const EInformationControl Control = GetPresenceControl(UnitOwnerId);
+
+				if (
+					UnitOwnerId != ObserverId &&
+					Control == EInformationControl::Public &&
+					Spend(
+						FKnowledgeModel::SiteSubjectKind, SiteId, FKnowledgeModel::SitePresenceFactId,
+						UnitOwnerId, Control, Effect.DiscoveryEffort)
+				)
+				{
+					FFactValue Presence;
+					Presence.Kind = EFactValue::Bool;
+					Presence.bValue = true;
+					Report(
+						FKnowledgeModel::SiteSubjectKind, SiteId, FKnowledgeModel::SitePresenceFactId, Presence,
+						GuardOfView(SiteId), EObservationMethod::Survey, Effect.Reliability);
+				}
+			}
+		}
+
+		EInformationControl GetPresenceControl(const FName UnitOwnerId) const
+		{
+			const FFrozenFaction* UnitOwner = Snapshot.Factions.Find(UnitOwnerId);
+			return UnitOwner
+				? UnitOwner->PresenceControl
+				: FKnowledgeModel::ResolveControl(Settings, FKnowledgeModel::SitePresenceFactId, {});
+		}
+
+		/** What the site is really like today. */
+		FFactValue ReadSiteFact(const FName SiteId, const FName FactId) const
+		{
+			const FFrozenSite& Site = Snapshot.Sites[SiteId];
+			FFactValue Value;
+
+			if (FactId == FKnowledgeModel::SiteExitsFactId)
+			{
+				Value.Kind = EFactValue::Routes;
+				Value.Routes = Site.Exits;
+			}
+			else if (FactId == FKnowledgeModel::SiteOwnerFactId)
+			{
+				Value.Kind = EFactValue::Entity;
+
+				if (!Site.OwnerId.IsNone())
+				{
+					Value.Entity.Kind = FKnowledgeModel::FactionSubjectKind;
+					Value.Entity.Id = Site.OwnerId;
+				}
+			}
+			else
+			{
+				Value.Kind = EFactValue::Bool;
+				Value.bValue = true;
+			}
+
+			return Value;
+		}
+
 		/**
 		 * How guarded the observer's own part in an observation is. Everybody who
 		 * hears of it learns that the observer saw it, so what only hidden units
@@ -403,45 +531,20 @@ namespace LivingWorldObservation
 		/** Map facts and the owner. The scenario decides how guarded these are. */
 		void ObserveSite(const FName SiteId)
 		{
-			const FFrozenSite& Site = Snapshot.Sites[SiteId];
-
 			// Nobody has to investigate a place they run themselves.
-			const bool bOwn = Site.OwnerId == ObserverId;
+			const bool bOwn = Snapshot.Sites[SiteId].OwnerId == ObserverId;
 
-			if (SpendOnSite(SiteId, FKnowledgeModel::SiteExistsFactId) || bOwn)
+			for (const FName& FactId : {
+				FKnowledgeModel::SiteExistsFactId,
+				FKnowledgeModel::SiteExitsFactId,
+				FKnowledgeModel::SiteOwnerFactId })
 			{
-				FFactValue Exists;
-				Exists.Kind = EFactValue::Bool;
-				Exists.bValue = true;
-				Report(
-					FKnowledgeModel::SiteSubjectKind, SiteId, FKnowledgeModel::SiteExistsFactId, Exists,
-					GetSiteControl(SiteId, FKnowledgeModel::SiteExistsFactId));
-			}
-
-			if (SpendOnSite(SiteId, FKnowledgeModel::SiteExitsFactId) || bOwn)
-			{
-				FFactValue Exits;
-				Exits.Kind = EFactValue::Routes;
-				Exits.Routes = Site.Exits;
-				Report(
-					FKnowledgeModel::SiteSubjectKind, SiteId, FKnowledgeModel::SiteExitsFactId, Exits,
-					GetSiteControl(SiteId, FKnowledgeModel::SiteExitsFactId));
-			}
-
-			if (SpendOnSite(SiteId, FKnowledgeModel::SiteOwnerFactId) || bOwn)
-			{
-				FFactValue Owner;
-				Owner.Kind = EFactValue::Entity;
-
-				if (!Site.OwnerId.IsNone())
+				if (SpendOnSite(SiteId, FactId) || bOwn)
 				{
-					Owner.Entity.Kind = FKnowledgeModel::FactionSubjectKind;
-					Owner.Entity.Id = Site.OwnerId;
+					Report(
+						FKnowledgeModel::SiteSubjectKind, SiteId, FactId, ReadSiteFact(SiteId, FactId),
+						GetSiteControl(SiteId, FactId));
 				}
-
-				Report(
-					FKnowledgeModel::SiteSubjectKind, SiteId, FKnowledgeModel::SiteOwnerFactId, Owner,
-					GetSiteControl(SiteId, FKnowledgeModel::SiteOwnerFactId));
 			}
 		}
 
@@ -482,9 +585,7 @@ namespace LivingWorldObservation
 				}
 
 				const FFrozenFaction* UnitOwner = Snapshot.Factions.Find(UnitOwnerId);
-				const EInformationControl Control = UnitOwner
-					? UnitOwner->PresenceControl
-					: FKnowledgeModel::ResolveControl(Settings, FKnowledgeModel::SitePresenceFactId, {});
+				const EInformationControl Control = GetPresenceControl(UnitOwnerId);
 
 				if (!Spend(
 					FKnowledgeModel::SiteSubjectKind, SiteId,
@@ -577,7 +678,8 @@ namespace LivingWorldObservation
 			const FName SubjectId,
 			const FName FactId,
 			const FName ControllerId,
-			const EInformationControl Control
+			const EInformationControl Control,
+			const int32 Effort = PassiveEffortPerDay
 		)
 		{
 			FDiscoveryEffortKey Key;
@@ -586,7 +688,7 @@ namespace LivingWorldObservation
 			Key.Fact.FactId = FactId;
 			Key.ControllerId = ControllerId;
 			return FKnowledgeObservation::AddDiscoveryEffort(
-				Ledger, Key, PassiveEffortPerDay,
+				Ledger, Key, Effort,
 				FKnowledgeModel::GetRequiredEffort(Settings, Control), Day);
 		}
 
@@ -595,7 +697,9 @@ namespace LivingWorldObservation
 			const FName SubjectId,
 			const FName FactId,
 			const FFactValue& Value,
-			const EInformationControl Control
+			const EInformationControl Control,
+			const EObservationMethod Method = EObservationMethod::Local,
+			const float Reliability = 1.f
 		)
 		{
 			FKnowledgeReport NewReport;
@@ -606,7 +710,8 @@ namespace LivingWorldObservation
 			NewReport.OriginId = ObserverId;
 			NewReport.ObservedDay = Day;
 			NewReport.ReceivedDay = Day;
-			NewReport.Method = EObservationMethod::Local;
+			NewReport.SourceReliability = Reliability;
+			NewReport.Method = Method;
 			NewReport.InformationControl = Control;
 			FKnowledgeModel::AppendImpliedIdentities(NewReport, ObserverId, Result.Reports);
 			Result.Reports.Add(MoveTemp(NewReport));
@@ -686,7 +791,8 @@ namespace LivingWorldObservation
 		TConstArrayView<TObjectPtr<UStatDefinition>> Stats,
 		const TMap<FName, FName>& StartingSites,
 		const bool bExchange,
-		FLivingWorldSimulationState& State
+		FLivingWorldSimulationState& State,
+		TArray<FSurveyOutcome>* OutSurveys
 	)
 	{
 		if (!State.Knowledge.bEnabled)
@@ -699,12 +805,37 @@ namespace LivingWorldObservation
 		const int32 Day = State.SimulatedDayCount;
 		TArray<FObservedDay> Days;
 
+		// In a fixed order, not the one in which actions happened to finish.
+		TArray<FPendingObservation> Surveys = MoveTemp(State.Knowledge.PendingObservations);
+		State.Knowledge.PendingObservations = Surveys.FilterByPredicate(
+			[Day](const FPendingObservation& Survey) { return Survey.DueDay > Day; });
+		Surveys.RemoveAll([Day](const FPendingObservation& Survey) { return Survey.DueDay > Day; });
+		Surveys.Sort([](const FPendingObservation& Left, const FPendingObservation& Right)
+		{
+			return Left.Job.SiteId != Right.Job.SiteId
+				? Left.Job.SiteId.ToString() < Right.Job.SiteId.ToString()
+				: Left.ActionId.ToString() < Right.ActionId.ToString();
+		});
+
 		for (const FFactionInstanceState& Faction : State.Factions)
 		{
 			FDiscoveryLedger& Ledger = State.Knowledge.EffortByObserver.FindOrAdd(Faction.FactionId);
-			Days.Add(
-				FObserver(Snapshot, Settings, Faction.FactionId, Day, Ledger)
-					.Observe(StartingSites.FindRef(Faction.FactionId)));
+			FObserver Observer(Snapshot, Settings, Faction.FactionId, Day, Ledger);
+
+			for (const FPendingObservation& Survey : Surveys)
+			{
+				if (Survey.ObserverId == Faction.FactionId)
+				{
+					const FSurveyOutcome Outcome = Observer.Resolve(Survey);
+
+					if (OutSurveys)
+					{
+						OutSurveys->Add(Outcome);
+					}
+				}
+			}
+
+			Days.Add(Observer.Observe(StartingSites.FindRef(Faction.FactionId)));
 		}
 
 		// Books have not changed yet, so everybody still speaks from yesterday's.
@@ -739,10 +870,11 @@ namespace LivingWorldObservation
 void FKnowledgeObservation::ObserveDay(
 	TConstArrayView<TObjectPtr<UUnitDefinition>> Units,
 	TConstArrayView<TObjectPtr<UStatDefinition>> Stats,
-	FLivingWorldSimulationState& State
+	FLivingWorldSimulationState& State,
+	TArray<FSurveyOutcome>* OutSurveys
 )
 {
-	LivingWorldObservation::ObserveEverybody(Units, Stats, {}, true, State);
+	LivingWorldObservation::ObserveEverybody(Units, Stats, {}, true, State, OutSurveys);
 }
 
 void FKnowledgeObservation::ObserveScenarioStart(
@@ -759,7 +891,7 @@ void FKnowledgeObservation::ObserveScenarioStart(
 		StartingSites.Add(Start.FactionId, Start.StartingSiteId);
 	}
 
-	LivingWorldObservation::ObserveEverybody(Units, Stats, StartingSites, false, State);
+	LivingWorldObservation::ObserveEverybody(Units, Stats, StartingSites, false, State, nullptr);
 }
 
 bool FKnowledgeObservation::AddDiscoveryEffort(

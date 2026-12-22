@@ -2,6 +2,7 @@
 
 #include "Containers/ArrayView.h"
 #include "CoreMinimal.h"
+#include "Simulation/KnowledgeExploration.h"
 #include "Types/KnowledgeTypes.h"
 #include "Types/SimulationState.h"
 
@@ -29,17 +30,25 @@ class UUnitDefinition;
  *  - Two factions talk only when both noticed each other that day, and each only
  *    if its own people can reach the other within the contact cost. Units that
  *    hide are therefore neither told anything nor heard from until found.
+ *  - A survey that ended yesterday is resolved here too. It follows its planned way
+ *    on the real map and reports what a look around shows: the ways out, the owner,
+ *    and that somebody's units are there, but not whose. Units that hide are left
+ *    out without a word. If the way is broken it reports the ways out where it stopped.
  *  - What a faction could only see or meet through units that hide is as guarded
  *    as those units, so that passing it on does not give them away.
  */
 class LIVINGWORLDSIM_API FKnowledgeObservation
 {
 public:
-	/** Today's observation and exchange for every faction, dated State.SimulatedDayCount. */
+	/**
+	 * Today's observation and exchange for every faction, dated State.SimulatedDayCount.
+	 * OutSurveys, if given, receives how each survey due today ended, for logs.
+	 */
 	static void ObserveDay(
 		TConstArrayView<TObjectPtr<UUnitDefinition>> Units,
 		TConstArrayView<TObjectPtr<UStatDefinition>> Stats,
-		FLivingWorldSimulationState& State
+		FLivingWorldSimulationState& State,
+		TArray<FSurveyOutcome>* OutSurveys = nullptr
 	);
 
 	/**

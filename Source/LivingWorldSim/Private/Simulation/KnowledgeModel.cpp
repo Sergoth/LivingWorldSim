@@ -278,30 +278,10 @@ namespace LivingWorldKnowledge
 		const float HalfLifeDays
 	)
 	{
-		// Aging already favours newer reports of anything that changes. For
-		// facts that never age, the newest own observation sets a cutoff.
-		int32 OldestAcceptedDay = MIN_int32;
-
-		if (HalfLifeDays <= 0.f)
-		{
-			for (const FKnowledgeReport& Candidate : Candidates)
-			{
-				if (IsOwnObservation(Candidate))
-				{
-					OldestAcceptedDay = FMath::Max(OldestAcceptedDay, Candidate.ObservedDay);
-				}
-			}
-		}
-
 		FReportStanding Winner;
 
 		for (const FKnowledgeReport& Candidate : Candidates)
 		{
-			if (Candidate.ObservedDay < OldestAcceptedDay)
-			{
-				continue;
-			}
-
 			const FReportStanding Standing(Candidate, HalfLifeDays);
 
 			if (!Winner.Report || IsPreferred(Standing, Winner))
@@ -959,6 +939,14 @@ FReportStanding::FReportStanding(const FKnowledgeReport& InReport, const float H
 	, ViaId(InReport.ViaId)
 	, ReceivedDay(InReport.ReceivedDay)
 {
+	// Where nothing ages, a newer look has to settle the matter itself. Counting it
+	// in full does that, with the usual rule that the newer of two equals wins. As a
+	// separate exception it could throw out a report whose rival was gone already,
+	// so that the winner depended on which of them arrived first.
+	if (HalfLifeDays <= 0.f && LivingWorldKnowledge::IsOwnObservation(InReport))
+	{
+		Strength = 0.0;
+	}
 }
 
 FReportStanding FReportStanding::Relayed(
@@ -1145,23 +1133,10 @@ void FKnowledgeModel::MergeReports(
 
 bool FKnowledgeModel::WouldReplace(
 	const FReportStanding& Candidate,
-	const FReportStanding& Incumbent,
-	const float HalfLifeDays
+	const FReportStanding& Incumbent
 )
 {
 	using namespace LivingWorldKnowledge;
-
-	// The same exception for facts that never age as in SelectWinner.
-	if (HalfLifeDays <= 0.f && Candidate.Report->ObservedDay != Incumbent.Report->ObservedDay)
-	{
-		const bool bCandidateIsNewer = Candidate.Report->ObservedDay > Incumbent.Report->ObservedDay;
-		const FReportStanding& Newer = bCandidateIsNewer ? Candidate : Incumbent;
-
-		if (IsOwnObservation(Newer))
-		{
-			return bCandidateIsNewer;
-		}
-	}
 
 	return IsPreferred(Candidate, Incumbent);
 }

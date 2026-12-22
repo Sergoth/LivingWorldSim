@@ -210,6 +210,7 @@ FScenarioStagingDefinitions ULivingWorldSimSubsystem::MakeLegacyStagingDefinitio
 	Definitions.Units = UnitDefinitions;
 	Definitions.Stats = StatDefinitions;
 	Definitions.EvaluationRules = EvaluationRuleDefinitions;
+	Definitions.SimulationRules = SimulationRuleDefinitions;
 	Definitions.TerritoryRules = TerritoryControlRules;
 	return Definitions;
 }
@@ -374,6 +375,8 @@ void ULivingWorldSimSubsystem::HandleScenarioActivationLoadComplete(
 	const TArray<TObjectPtr<UStatDefinition>> Stats = ToObjectArray(Candidate.GetStatDefinitions());
 	const TArray<TObjectPtr<UEvaluationRuleDefinition>> EvaluationRules =
 		ToObjectArray(Candidate.GetEvaluationRuleDefinitions());
+	const TArray<TObjectPtr<USimulationRuleDefinition>> SimulationRules =
+		ToObjectArray(Candidate.GetSimulationRuleDefinitions());
 
 	FScenarioStagingDefinitions StagingDefinitions;
 	StagingDefinitions.Resources = Resources;
@@ -383,6 +386,7 @@ void ULivingWorldSimSubsystem::HandleScenarioActivationLoadComplete(
 	StagingDefinitions.Units = Units;
 	StagingDefinitions.Stats = Stats;
 	StagingDefinitions.EvaluationRules = EvaluationRules;
+	StagingDefinitions.SimulationRules = SimulationRules;
 	StagingDefinitions.TerritoryRules = Candidate.GetSelectedTerritoryRules();
 
 	FLivingWorldSimulationState StagedState = SimulationState;

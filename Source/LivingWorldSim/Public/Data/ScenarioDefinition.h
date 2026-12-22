@@ -170,6 +170,14 @@ struct FScenarioFactionStart
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	TArray<FMetricDisclosure> Disclosure;
+
+	/**
+	 * How much more than others this faction wants to know. Only needs with a
+	 * CuriosityWeight respond to it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
+		meta = (ClampMin = "0", ClampMax = "1"))
+	float Curiosity = 0.f;
 };
 
 /**

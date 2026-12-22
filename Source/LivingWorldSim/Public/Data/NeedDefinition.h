@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "Types/KnowledgeTypes.h"
 #include "NeedDefinition.generated.h"
 
 class UResourceDefinition;
@@ -104,6 +105,18 @@ public:
 	// How much each unit of DeficitExposureRiskResource adds to the exposure multiplier.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Need|Exposure")
 	float DeficitExposureRiskScale = 0.f;
+
+	// Makes this a need to know things. Every morning TrackedResource receives how much is known and
+	// BaselineResource how much there is to know, counted only from what the faction itself has heard of.
+	// Both resources must belong to this need alone, and DesiredCoverageRatio may be at most 1. The need is
+	// ignored when the scenario has knowledge off.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Need|Knowledge")
+	TArray<FCoverageTerm> KnowledgeTerms;
+
+	// How much a faction's curiosity adds: NeedScoreScale is multiplied by 1 + CuriosityWeight * Curiosity.
+	// With 0 every faction cares the same.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Need|Knowledge", meta = (ClampMin = "0"))
+	float CuriosityWeight = 0.f;
 
 	// Whether this need should always be active
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Need")

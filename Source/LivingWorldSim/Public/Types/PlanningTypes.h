@@ -22,6 +22,25 @@ struct FPlannedFactionAction
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	float ReversalCost = 0.f;
+
+	/** What the action is to find out. Empty for ordinary actions. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FKnowledgeJob KnowledgeJob;
+};
+
+/** Effort a plan expects to have spent on one site that is not surveyed yet. */
+USTRUCT(BlueprintType)
+struct FProjectedSurvey
+{
+	GENERATED_BODY()
+
+	/** Position in the frontier the faction started planning with. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Planning")
+	int32 FrontierIndex = INDEX_NONE;
+
+	/** Beyond what was already spent when planning started. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Planning")
+	int32 AddedEffort = 0;
 };
 
 USTRUCT(BlueprintType)
@@ -68,4 +87,11 @@ struct FFactionPlanningState
 	/** Days this state lies in the future (0 = the day being planned). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Planning")
 	int32 ForecastDay = 0;
+
+	/**
+	 * Surveys this future expects to be finished, by frontier index. It says that
+	 * work was done, never what it found.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Planning")
+	TArray<FProjectedSurvey> SurveyProgress;
 };
