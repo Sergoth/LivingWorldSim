@@ -1,12 +1,20 @@
 # Actor traits AT2: review and construction plan
 
-Dec 22, 2026 · for Trevor · **Not approved yet, and no code is written**
+Dec 22, 2026 · **Approved by Trevor on Dec 22, 2026, with all five recommendations of section 9**
+
+| # | Decided |
+| --- | --- |
+| 1 | A faction expects its circumstances to stay as they are this morning, and known fading and endings to happen on schedule |
+| 2 | Exposure goes down by one day for each good day. Each rule can set its own number |
+| 3 | Traits from a package last as long as the membership. Their clock starts on leaving |
+| 4 | Percentages, overrides, floors and ceilings are not part of AT2 |
+| 5 | Curiosity stays the only value traits change in the simulation |
 
 **After AT2, a trait can wear off, fade or grow, and an actor can gain one from what it lives through.** For example, a faction that runs short of supplies becomes desperate for a few days. If the shortage is severe and goes on long enough, it is changed for good. Nothing changes over time unless a designer asks for it, so AT1 content behaves as it does now.
 
 The planner needs one real change: a value for each imagined day instead of one for all of them. The rest extends AT1's records and its trait service.
 
-This plan comes from reading the source at `ccbf444`. Nothing was compiled or run for it. Names of new types and fields are proposals. Paths are relative to `Source/LivingWorldSim/Private` unless they say otherwise. **Five choices are yours. They are in section 9.**
+This plan comes from reading the source at `ccbf444`. Nothing was compiled or run for it. Names of new types and fields are proposals. Paths are relative to `Source/LivingWorldSim/Private` unless they say otherwise. The five choices are explained in section 9.
 
 ## 1. What AT2 includes and leaves out
 
@@ -260,7 +268,7 @@ Traits | Faction RiverGuild | LivingWorld.Modifier.Curiosity | day 5
 
 ## 8. Construction steps and checks
 
-**Eight steps after a baseline. Each is compiled, tested and committed before the next.** After every step the full suite runs and the 30-day record must match `ThirtyDayRecord_bf0d526_IncomeForecast.txt`.
+**Eight steps after a baseline. Each is compiled, tested and committed before the next.** After every step the affected tests run and the 30-day record must match `ThirtyDayRecord_bf0d526_IncomeForecast.txt`. The full suite runs at step 0, after step 3, after step 6 and at the end.
 
 | Step | Built | Checked before moving on |
 | --- | --- | --- |
@@ -323,4 +331,4 @@ They change what designers see or how the simulation behaves.
 | 4 | Do percentages, overrides, floors and ceilings belong in AT2? | **No. Give them a small step of their own, after AT2.** Its rule of precedence needs a decision of its own, and nothing in AT2's demonstration uses them | *Yes.* One more step, and that decision now |
 | 5 | Should traits change a second value in AT2, such as how much a need matters? | **No. Show AT2 with curiosity, then add that value as a separate step.** Hunger that lowers curiosity already shows everything AT2 adds | *Yes.* Shortages could directly lead to larger reserves, which is easier to see. But it changes how every need is scored, and that deserves its own tests |
 
-**Approval.** `01_DevelopmentWorkflow.md` asks for approval of architecture, data model and planner changes before implementation. AT2 is all three, so coding starts after you have answered these five and approved the plan.
+**Approval.** `01_DevelopmentWorkflow.md` asks for approval of architecture, data model and planner changes before implementation. AT2 is all three. Trevor approved the plan with the recommended choices on Dec 22, 2026, before any code was written.
