@@ -1,8 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
-#include "Misc/OutputDevice.h"
-#include "Misc/ScopeLock.h"
 #include "Tests/LivingWorldTraitTestWorld.h"
 
 // Everything a Blueprint can do with traits, the text a designer reads, and going on from a save.
@@ -12,38 +10,6 @@ namespace LivingWorldTraitFacadeTests
 	constexpr EAutomationTestFlags Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
 
 	using namespace LivingWorldTraitTestWorld;
-
-	/** Collects what the log says about traits while it exists. */
-	class FTraitLines : public FOutputDevice
-	{
-	public:
-		FTraitLines() { GLog->AddOutputDevice(this); }
-		virtual ~FTraitLines() override { GLog->RemoveOutputDevice(this); }
-
-		virtual bool CanBeUsedOnAnyThread() const override { return true; }
-		virtual bool CanBeUsedOnMultipleThreads() const override { return true; }
-
-		virtual void Serialize(const TCHAR* Text, ELogVerbosity::Type, const FName& Category) override
-		{
-			const FString Line(Text);
-			if (Category == TEXT("LogTemp") && (Line.StartsWith(TEXT("Traits |")) || Line.StartsWith(TEXT("  "))))
-			{
-				FScopeLock Lock(&Guard);
-				Lines.Add(Line);
-			}
-		}
-
-		FString Take()
-		{
-			GLog->Flush();
-			FScopeLock Lock(&Guard);
-			return FString::Join(MoveTemp(Lines), TEXT("\n"));
-		}
-
-	private:
-		FCriticalSection Guard;
-		TArray<FString> Lines;
-	};
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldTraitFacadeTest,
