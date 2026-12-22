@@ -6,6 +6,7 @@
 #include "Data/ResourceDefinition.h"
 #include "Data/StatDefinition.h"
 #include "Data/UnitDefinition.h"
+#include "Simulation/ActorTraits.h"
 #include "Simulation/KnowledgeModel.h"
 #include "Simulation/ScenarioModel.h"
 
@@ -228,6 +229,14 @@ bool FSimulationSaveModel::AttachDefinitions(
 	{
 		OutError = FString::Printf(
 			TEXT("The save uses %s, which the active content does not contain."), *Active.Missing);
+		return false;
+	}
+
+	// A save from before traits has none, and that is fine.
+	FString TraitError;
+	if (!FActorTraits::Validate(State, Definitions.Traits, Definitions.TraitPackages, TraitError))
+	{
+		OutError = FString::Printf(TEXT("The traits in the save do not fit. %s"), *TraitError);
 		return false;
 	}
 

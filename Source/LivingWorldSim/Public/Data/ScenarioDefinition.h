@@ -2,14 +2,18 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "Data/BaseValueFormula.h"
 #include "Data/WorldGeographyDefinition.h"
 #include "Data/ResourceDefinition.h"
 #include "Data/UnitDefinition.h"
 #include "Types/KnowledgeTypes.h"
+#include "Types/TraitTypes.h"
 #include "ScenarioDefinition.generated.h"
 
 class ULivingWorldContentSetDefinition;
 class UTerritoryControlRulesDefinition;
+class UTraitDefinition;
+class UTraitPackageDefinition;
 
 /**
  * Scenario-authored starting resource amount for a faction.
@@ -51,6 +55,58 @@ struct FScenarioUnitStart
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Unit", meta = (ClampMin = "0.0", UIMin = "0.0"))
 	float StartingCount = 0.0f;
+};
+
+/** A trait somebody starts with. */
+USTRUCT(BlueprintType)
+struct FScenarioTraitStart
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait")
+	TObjectPtr<UTraitDefinition> Trait = nullptr;
+
+	/** Multiplies the trait's amounts. Must be above 0. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait", meta = (ClampMin = "0"))
+	float Strength = 1.f;
+};
+
+/** A trait package somebody starts with. */
+USTRUCT(BlueprintType)
+struct FScenarioTraitPackageStart
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Package")
+	TObjectPtr<UTraitPackageDefinition> Package = nullptr;
+
+	/**
+	 * Who hands it out: a faction or one of the other actors. Everybody with the same issuer
+	 * shares one package, so a later change reaches them all. Empty means the scenario.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Package")
+	FTraitActor Issuer;
+};
+
+/** An organization, a person or anything else that has traits or hands them out. */
+USTRUCT(BlueprintType)
+struct FScenarioTraitActorStart
+{
+	GENERATED_BODY()
+
+	/** Any kind but Faction, which is for the faction starts. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Actor")
+	FTraitActor Actor;
+
+	/** Numbers before traits. A value that is not listed starts at 0. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Actor")
+	TArray<FTraitBaseValue> BaseValues;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Actor")
+	TArray<FScenarioTraitStart> StartingTraits;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Actor")
+	TArray<FScenarioTraitPackageStart> StartingPackages;
 };
 
 /**
@@ -172,12 +228,20 @@ struct FScenarioFactionStart
 	TArray<FMetricDisclosure> Disclosure;
 
 	/**
-	 * How much more than others this faction wants to know. Only needs with a
-	 * CuriosityWeight respond to it.
+	 * How much more than others this faction wants to know, before traits. Only needs with
+	 * a CuriosityWeight respond to it.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
 		meta = (ClampMin = "0", ClampMax = "1"))
 	float Curiosity = 0.f;
+
+	/** Traits of its own. Each once. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Traits")
+	TArray<FScenarioTraitStart> StartingTraits;
+
+	/** Traits it shares with everybody who has the same package from the same issuer. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Traits")
+	TArray<FScenarioTraitPackageStart> StartingPackages;
 };
 
 /**
@@ -267,4 +331,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scenario|Knowledge",
 		meta = (EditCondition = "bEnableKnowledge"))
 	FKnowledgeSettings Knowledge;
+
+	/** Holders and issuers of traits that are no factions. Optional. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scenario|Traits")
+	TArray<FScenarioTraitActorStart> OtherActors;
+
+	/**
+	 * Works out base values instead of using the authored numbers. A row for one kind of actor
+	 * wins over a row for all kinds. Optional.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scenario|Traits")
+	TArray<FBaseValueRule> BaseValueFormulas;
 };

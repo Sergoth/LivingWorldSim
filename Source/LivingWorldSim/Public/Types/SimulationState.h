@@ -4,6 +4,7 @@
 #include "Types/FactionTypes.h"
 #include "Types/GeographyTypes.h"
 #include "Types/KnowledgeTypes.h"
+#include "Types/TraitTypes.h"
 #include "Types/UnitTypes.h"
 #include "SimulationState.generated.h"
 
@@ -45,6 +46,10 @@ struct FLivingWorldSimulationState
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	FKnowledgeWorldState Knowledge;
+
+	/** Who has which traits. Private to each actor: never show one faction another's. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FTraitWorldState Traits;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Ids")
 	TMap<FName, int32> FactionTypeCounters;

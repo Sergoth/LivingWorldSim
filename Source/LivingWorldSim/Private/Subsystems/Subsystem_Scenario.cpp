@@ -58,6 +58,7 @@ bool ULivingWorldSimSubsystem::LoadScenarioDefinition(
 	SimulationState = MoveTemp(StagedState);
 	RememberScenario(*ScenarioDefinition);
 	ClearPlanCommitments();
+	StartScenarioTraits(*ScenarioDefinition);
 
 	UE_LOG(
 		LogTemp,

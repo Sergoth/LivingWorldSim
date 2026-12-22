@@ -195,8 +195,9 @@ struct FFactionInstanceState
 	TArray<FMetricDisclosure> Disclosure;
 
 	/**
-	 * How much more than others this faction wants to know, from 0 to 1. Starts at
-	 * the authored value. Leader traits can change it later: it is read every day.
+	 * How much more than others this faction wants to know, from 0 to 1, before traits.
+	 * The authored number: neither traits nor formulas ever write it. Decisions use
+	 * FActorTraits::Explain, which starts from it.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge")
 	float Curiosity = 0.f;

@@ -64,7 +64,9 @@ enum class ELivingWorldDefinitionDiagnosticCode : uint8
 	/** Retired in Stage 5 (the Stage 4 legacy gate was removed). Never reuse 36. */
 	LegacyDefinitionsNotRegistered = 36,
 	/** A knowledge setting, starting report, or evaluation rule the scenario cannot use. */
-	InvalidKnowledgeConfiguration = 37
+	InvalidKnowledgeConfiguration = 37,
+	/** A starting trait, package, other actor or base value formula the scenario cannot use. */
+	InvalidTraitConfiguration = 38
 };
 
 /**

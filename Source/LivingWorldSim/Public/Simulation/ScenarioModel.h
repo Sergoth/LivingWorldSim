@@ -13,6 +13,8 @@ class UResourceDefinition;
 class USimulationRuleDefinition;
 class UStatDefinition;
 class UTerritoryControlRulesDefinition;
+class UTraitDefinition;
+class UTraitPackageDefinition;
 class UUnitDefinition;
 
 /**
@@ -30,6 +32,8 @@ struct FScenarioStagingDefinitions
 	TConstArrayView<TObjectPtr<UUnitDefinition>> Units;
 	TConstArrayView<TObjectPtr<UStatDefinition>> Stats;
 	TConstArrayView<TObjectPtr<UEvaluationRuleDefinition>> EvaluationRules;
+	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits;
+	TConstArrayView<TObjectPtr<UTraitPackageDefinition>> TraitPackages;
 
 	/** Read only to check that nothing else changes a knowledge need's amounts. */
 	TConstArrayView<TObjectPtr<USimulationRuleDefinition>> SimulationRules;
@@ -64,7 +68,7 @@ public:
 	 *
 	 * InOutStagedState should be a copy of the current authoritative state. On
 	 * success it holds the new geography, factions, unit groups, derived-stat
-	 * resources, starting claims, territory control, and starting knowledge,
+	 * resources, starting claims, territory control, starting knowledge and traits,
 	 * with the day count back at zero and the same fields reset as the legacy
 	 * LoadScenarioDefinition. Other fields are kept.
 	 *

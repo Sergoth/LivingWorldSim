@@ -1,0 +1,301 @@
+#include "Simulation/ActorTraits.h"
+
+#include "Data/ScenarioDefinition.h"
+#include "Data/TraitDefinition.h"
+#include "Data/TraitPackageDefinition.h"
+#include "Simulation/KnowledgeExploration.h"
+
+const FName FActorTraits::FactionKind(TEXT("Faction"));
+
+namespace LivingWorldActorTraits
+{
+	/** The source of the traits a scenario gives. */
+	static const TCHAR* const ScenarioSource = TEXT("Scenario");
+
+	static bool Refuse(FString& OutError, const FString& Why)
+	{
+		OutError = Why;
+		return false;
+	}
+
+	/** Gives one actor what its row in the scenario says. */
+	static bool StageActor(
+		const FTraitActor& Actor,
+		TConstArrayView<FScenarioTraitStart> StartingTraits,
+		TConstArrayView<FScenarioTraitPackageStart> StartingPackages,
+		const FTraitContext& Context,
+		TConstArrayView<TObjectPtr<UTraitPackageDefinition>> Packages,
+		FTraitWorldState& State,
+		FString& OutError
+	)
+	{
+		TSet<const UObject*> Seen;
+
+		for (const FScenarioTraitStart& Start : StartingTraits)
+		{
+			if (!Start.Trait || !Context.Traits.Contains(Start.Trait))
+			{
+				return Refuse(OutError, FString::Printf(
+					TEXT("%s starts with trait '%s', which no active Content Set contains."),
+					*Actor.ToString(), *GetNameSafe(Start.Trait)));
+			}
+			if (Seen.Contains(Start.Trait))
+			{
+				return Refuse(OutError, FString::Printf(TEXT("%s starts with trait '%s' twice. Use one row and its strength."),
+					*Actor.ToString(), *Start.Trait->TraitId.ToString()));
+			}
+			Seen.Add(Start.Trait);
+
+			if (!FTraitModel::SetPersonalTrait(
+				State, Context, Actor, Start.Trait->TraitId, ScenarioSource, Start.Strength, OutError))
+			{
+				return false;
+			}
+		}
+
+		const int32 FirstAttachment = State.Attachments.Num();
+
+		for (const FScenarioTraitPackageStart& Start : StartingPackages)
+		{
+			if (!Start.Package || !Packages.Contains(Start.Package))
+			{
+				return Refuse(OutError, FString::Printf(
+					TEXT("%s starts with trait package '%s', which no active Content Set contains."),
+					*Actor.ToString(), *GetNameSafe(Start.Package)));
+			}
+
+			const FName PackageId = Start.Package->PackageId;
+			const int32 Before = State.Attachments.Num();
+
+			// The first recipient publishes it. For the others the contents are the same, so
+			// there is still one package at revision 1.
+			if (!FTraitModel::PublishPackage(State, Context, Start.Issuer, PackageId, PackageId,
+					FTraitModel::MakeGrants(*Start.Package), OutError) ||
+				!FTraitModel::AttachPackage(State, Context, Actor, Start.Issuer, PackageId, OutError))
+			{
+				return false;
+			}
+			if (State.Attachments.Num() == Before)
+			{
+				return Refuse(OutError, FString::Printf(TEXT("%s starts with package '%s' of %s twice."),
+					*Actor.ToString(), *PackageId.ToString(), *Start.Issuer.ToString()));
+			}
+		}
+		return true;
+	}
+
+	static bool CheckFormulas(TConstArrayView<FBaseValueRule> Rules, FString& OutError)
+	{
+		for (int32 Index = 0; Index < Rules.Num(); ++Index)
+		{
+			const FBaseValueRule& Rule = Rules[Index];
+			if (!Rule.Target.IsValid() || !Rule.Formula || Rule.Formula->HasAnyClassFlags(CLASS_Abstract))
+			{
+				return Refuse(OutError, FString::Printf(
+					TEXT("BaseValueFormulas[%d] needs a target and a formula that is not abstract."), Index));
+			}
+			for (int32 Other = 0; Other < Index; ++Other)
+			{
+				if (Rules[Other].Target == Rule.Target && Rules[Other].ActorKind == Rule.ActorKind)
+				{
+					return Refuse(OutError, FString::Printf(
+						TEXT("BaseValueFormulas has two rows for '%s' and kind '%s', so neither could win."),
+						*Rule.Target.ToString(), *Rule.ActorKind.ToString()));
+				}
+			}
+		}
+		return true;
+	}
+}
+
+FTraitActor FActorTraits::MakeFaction(const FName FactionId)
+{
+	return FTraitActor(FactionKind, FactionId);
+}
+
+FTraitContext FActorTraits::MakeContext(
+	const FLivingWorldSimulationState& State,
+	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits
+)
+{
+	FTraitContext Context;
+	Context.Traits = Traits;
+	Context.ExternalActors.Reserve(State.Factions.Num());
+	for (const FFactionInstanceState& Faction : State.Factions)
+	{
+		Context.ExternalActors.Add(MakeFaction(Faction.FactionId));
+	}
+	return Context;
+}
+
+bool FActorTraits::AddActor(
+	FLivingWorldSimulationState& State,
+	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
+	const FTraitActor& Actor,
+	TConstArrayView<FTraitBaseValue> BaseValues,
+	FString& OutError
+)
+{
+	if (Actor.Kind == FactionKind)
+	{
+		return LivingWorldActorTraits::Refuse(OutError, FString::Printf(
+			TEXT("'%s' cannot be added: the kind Faction is for the factions of the scenario."), *Actor.ToString()));
+	}
+	return FTraitModel::AddActor(State.Traits, MakeContext(State, Traits), Actor, BaseValues, OutError);
+}
+
+bool FActorTraits::StageStart(
+	const UScenarioDefinition& Scenario,
+	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
+	TConstArrayView<TObjectPtr<UTraitPackageDefinition>> Packages,
+	FLivingWorldSimulationState& State,
+	FString& OutError
+)
+{
+	using namespace LivingWorldActorTraits;
+
+	OutError.Reset();
+	State.Traits = FTraitWorldState();
+
+	if (!CheckFormulas(Scenario.BaseValueFormulas, OutError))
+	{
+		return false;
+	}
+
+	// Everybody first, so that any of them can be an issuer.
+	for (const FScenarioTraitActorStart& Start : Scenario.OtherActors)
+	{
+		if (!AddActor(State, Traits, Start.Actor, Start.BaseValues, OutError))
+		{
+			return false;
+		}
+	}
+
+	const FTraitContext Context = MakeContext(State, Traits);
+
+	for (const FScenarioTraitActorStart& Start : Scenario.OtherActors)
+	{
+		if (!StageActor(Start.Actor, Start.StartingTraits, Start.StartingPackages,
+			Context, Packages, State.Traits, OutError))
+		{
+			return false;
+		}
+	}
+
+	for (const FScenarioFactionStart& Start : Scenario.FactionStarts)
+	{
+		if (!StageActor(MakeFaction(Start.FactionId), Start.StartingTraits, Start.StartingPackages,
+			Context, Packages, State.Traits, OutError))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool FActorTraits::Validate(
+	const FLivingWorldSimulationState& State,
+	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
+	TConstArrayView<TObjectPtr<UTraitPackageDefinition>> Packages,
+	FString& OutError
+)
+{
+	for (const FTraitActorRecord& Record : State.Traits.OtherActors)
+	{
+		if (Record.Actor.Kind == FactionKind)
+		{
+			return LivingWorldActorTraits::Refuse(OutError, FString::Printf(
+				TEXT("There is no faction '%s'."), *Record.Actor.Id.ToString()));
+		}
+	}
+	return FTraitModel::Validate(State.Traits, MakeContext(State, Traits), Packages, OutError);
+}
+
+float FActorTraits::GetAuthoredBase(
+	const FLivingWorldSimulationState& State,
+	const FTraitActor& Actor,
+	const FGameplayTag& Target,
+	ETraitBaseSource& OutSource
+)
+{
+	OutSource = ETraitBaseSource::None;
+
+	if (Actor.Kind == FactionKind)
+	{
+		const FFactionInstanceState* Faction = Target == FKnowledgeExploration::GetCuriosityTarget()
+			? State.Factions.FindByPredicate(
+				[&Actor](const FFactionInstanceState& Candidate) { return Candidate.FactionId == Actor.Id; })
+			: nullptr;
+		OutSource = Faction ? ETraitBaseSource::Authored : ETraitBaseSource::None;
+		return Faction ? Faction->Curiosity : 0.f;
+	}
+
+	const FTraitBaseValue* Authored = FTraitModel::FindAuthoredBase(State.Traits, Actor, Target);
+	OutSource = Authored ? ETraitBaseSource::Authored : ETraitBaseSource::None;
+	return Authored ? Authored->Value : 0.f;
+}
+
+float FActorTraits::GetBase(
+	const FLivingWorldSimulationState& State,
+	const FTraitActor& Actor,
+	const FGameplayTag& Target,
+	ETraitBaseSource& OutSource
+)
+{
+	if (const FRecordedBaseValue* Recorded = FTraitModel::FindRecordedBase(State.Traits, Actor, Target))
+	{
+		OutSource = ETraitBaseSource::Formula;
+		return Recorded->Value;
+	}
+	return GetAuthoredBase(State, Actor, Target, OutSource);
+}
+
+FTraitBreakdown FActorTraits::Explain(
+	const FLivingWorldSimulationState& State,
+	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
+	const FTraitActor& Actor,
+	const FGameplayTag& Target,
+	const TOptional<float> Base
+)
+{
+	ETraitBaseSource Source = ETraitBaseSource::Caller;
+	const float BaseValue = Base.IsSet() ? Base.GetValue() : GetBase(State, Actor, Target, Source);
+
+	FTraitBreakdown Result = FTraitModel::Explain(State.Traits, Traits, Actor, Target, BaseValue);
+	Result.BaseSource = Source;
+
+	if (Target == FKnowledgeExploration::GetCuriosityTarget())
+	{
+		Result.bLimited = true;
+		Result.Minimum = FKnowledgeExploration::MinCuriosity;
+		Result.Maximum = FKnowledgeExploration::MaxCuriosity;
+		Result.EffectiveValue = FMath::Clamp(Result.EffectiveValue, Result.Minimum, Result.Maximum);
+	}
+	return Result;
+}
+
+const FBaseValueRule* FActorTraits::FindFormula(
+	TConstArrayView<FBaseValueRule> Rules,
+	const FTraitActor& Actor,
+	const FGameplayTag& Target
+)
+{
+	const FBaseValueRule* ForAll = nullptr;
+	for (const FBaseValueRule& Rule : Rules)
+	{
+		if (Rule.Target == Target && Rule.ActorKind == Actor.Kind)
+		{
+			return &Rule;
+		}
+		if (Rule.Target == Target && Rule.ActorKind.IsNone())
+		{
+			ForAll = &Rule;
+		}
+	}
+	return ForAll;
+}
+
+bool FActorTraits::IsReadBySimulation(const FGameplayTag& Target)
+{
+	return Target == FKnowledgeExploration::GetCuriosityTarget();
+}

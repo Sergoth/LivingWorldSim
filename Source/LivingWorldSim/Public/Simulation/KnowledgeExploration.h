@@ -209,6 +209,12 @@ public:
 	static FName GetSoughtFact(const FKnowledgeEffect& Effect);
 	static bool IsKnowledgeNeed(const UNeedDefinition* Need);
 
+	/** What traits name to change curiosity. */
+	static FGameplayTag GetCuriosityTarget();
+
+	static constexpr float MinCuriosity = 0.f;
+	static constexpr float MaxCuriosity = 1.f;
+
 	/** The factor curiosity puts on the need's score scale. 1 for ordinary needs. */
 	static float GetScoreScaleMultiplier(const UNeedDefinition* Need, float Curiosity);
 

@@ -125,6 +125,8 @@ namespace LivingWorldKnowledgeTestWorld
 		TArray<UActionDefinition*> MoreActions;
 		TArray<UEvaluationRuleDefinition*> MoreRules;
 		TArray<USimulationRuleDefinition*> Upkeep;
+		TArray<UTraitDefinition*> Traits;
+		TArray<UTraitPackageDefinition*> TraitPackages;
 
 		explicit FExploringWorld(const TArray<FName>& SiteIds) : FWorld(SiteIds)
 		{
@@ -208,7 +210,7 @@ namespace LivingWorldKnowledgeTestWorld
 				AllActions.Add(Gather.Get());
 			}
 			Subsystem->SetSimulationDefinitions(AllResources, AllNeeds, AllGoals, AllActions,
-				{ Crew.Get(), Scout.Get() }, { Sight.Get(), Hands.Get() }, Upkeep, nullptr, MoreRules, DecisionDays);
+				{ Crew.Get(), Scout.Get() }, { Sight.Get(), Hands.Get() }, Upkeep, nullptr, MoreRules, DecisionDays, Traits, TraitPackages);
 			// The search limits a scenario runs with unless somebody changes them.
 			Subsystem->SetHorizonPlannerSettings(DecisionDays, 1024, 4, 3);
 			return Subsystem->LoadScenarioDefinition(Scenario.Get());

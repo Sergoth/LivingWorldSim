@@ -9,6 +9,7 @@
 #include "Data/TerritoryControlRulesDefinition.h"
 #include "Data/UnitDefinition.h"
 #include "Data/WorldGeographyDefinition.h"
+#include "Simulation/ActorTraits.h"
 #include "Simulation/GeographyModel.h"
 #include "Simulation/IdGenerator.h"
 #include "Simulation/KnowledgeExploration.h"
@@ -314,6 +315,12 @@ bool FScenarioModel::StageScenarioState(
 	State.NextUnitGroupIdNumber = 1;
 	State.FactionTypeCounters.Empty();
 	State.SimulatedDayCount = 0;
+
+	// State is a copy of the running simulation, and none of its traits may stay.
+	if (!FActorTraits::StageStart(Scenario, Definitions.Traits, Definitions.TraitPackages, State, Error))
+	{
+		return Fail(Scenario, ECode::InvalidTraitConfiguration, Error, OutDiagnostics);
+	}
 
 	if (!FKnowledgeModel::InitializeWorld(Scenario, Definitions.Resources,
 		Definitions.Stats, Definitions.EvaluationRules, State, Error))

@@ -70,6 +70,8 @@ void ULivingWorldSimSubsystem::InstallDefinitionRegistry(
 	StatDefinitions = ToObjectArray(ActiveDefinitionRegistry.GetStatDefinitions());
 	SimulationRuleDefinitions = ToObjectArray(ActiveDefinitionRegistry.GetSimulationRuleDefinitions());
 	EvaluationRuleDefinitions = ToObjectArray(ActiveDefinitionRegistry.GetEvaluationRuleDefinitions());
+	TraitDefinitions = ToObjectArray(ActiveDefinitionRegistry.GetTraitDefinitions());
+	TraitPackageDefinitions = ToObjectArray(ActiveDefinitionRegistry.GetTraitPackageDefinitions());
 	TerritoryControlRules = const_cast<UTerritoryControlRulesDefinition*>(
 		ActiveDefinitionRegistry.GetSelectedTerritoryRules());
 }
@@ -83,7 +85,9 @@ void ULivingWorldSimSubsystem::RegisterManualDefinitions(
 	const TArray<UStatDefinition*>& InStats,
 	const TArray<USimulationRuleDefinition*>& InRules,
 	UTerritoryControlRulesDefinition* InTerritoryControlRules,
-	const TArray<UEvaluationRuleDefinition*>& InEvaluationRules
+	const TArray<UEvaluationRuleDefinition*>& InEvaluationRules,
+	const TArray<UTraitDefinition*>& InTraits,
+	const TArray<UTraitPackageDefinition*>& InTraitPackages
 )
 {
 	FLivingWorldDefinitionRegistryInput Input;
@@ -114,6 +118,8 @@ void ULivingWorldSimSubsystem::RegisterManualDefinitions(
 	Copy(InStats, Input.Stats);
 	Copy(InRules, Input.SimulationRules);
 	Copy(InEvaluationRules, Input.EvaluationRules);
+	Copy(InTraits, Input.Traits);
+	Copy(InTraitPackages, Input.TraitPackages);
 	if (InTerritoryControlRules)
 	{
 		Input.TerritoryRules.Add(InTerritoryControlRules);
@@ -125,7 +131,7 @@ void ULivingWorldSimSubsystem::RegisterManualDefinitions(
 	if (Input.Resources.IsEmpty() && Input.Needs.IsEmpty() && Input.Goals.IsEmpty()
 		&& Input.Actions.IsEmpty() && Input.Units.IsEmpty() && Input.Stats.IsEmpty()
 		&& Input.SimulationRules.IsEmpty() && Input.EvaluationRules.IsEmpty()
-		&& Input.TerritoryRules.IsEmpty())
+		&& Input.TerritoryRules.IsEmpty() && Input.Traits.IsEmpty() && Input.TraitPackages.IsEmpty())
 	{
 		ManualDefinitionDiagnostics.Reset();
 		ActiveDefinitionRegistry = FLivingWorldDefinitionRegistry();
@@ -138,6 +144,8 @@ void ULivingWorldSimSubsystem::RegisterManualDefinitions(
 		StatDefinitions.Reset();
 		SimulationRuleDefinitions.Reset();
 		EvaluationRuleDefinitions.Reset();
+		TraitDefinitions.Reset();
+		TraitPackageDefinitions.Reset();
 		TerritoryControlRules = nullptr;
 		UE_LOG(LogLivingWorldDefinitions, Log,
 			TEXT("SetSimulationDefinitions received no definitions: active definitions cleared."));
@@ -211,6 +219,8 @@ FScenarioStagingDefinitions ULivingWorldSimSubsystem::MakeLegacyStagingDefinitio
 	Definitions.Stats = StatDefinitions;
 	Definitions.EvaluationRules = EvaluationRuleDefinitions;
 	Definitions.SimulationRules = SimulationRuleDefinitions;
+	Definitions.Traits = TraitDefinitions;
+	Definitions.TraitPackages = TraitPackageDefinitions;
 	Definitions.TerritoryRules = TerritoryControlRules;
 	return Definitions;
 }
@@ -377,6 +387,8 @@ void ULivingWorldSimSubsystem::HandleScenarioActivationLoadComplete(
 		ToObjectArray(Candidate.GetEvaluationRuleDefinitions());
 	const TArray<TObjectPtr<USimulationRuleDefinition>> SimulationRules =
 		ToObjectArray(Candidate.GetSimulationRuleDefinitions());
+	const TArray<TObjectPtr<UTraitDefinition>> Traits = ToObjectArray(Candidate.GetTraitDefinitions());
+	const TArray<TObjectPtr<UTraitPackageDefinition>> TraitPackages = ToObjectArray(Candidate.GetTraitPackageDefinitions());
 
 	FScenarioStagingDefinitions StagingDefinitions;
 	StagingDefinitions.Resources = Resources;
@@ -387,6 +399,8 @@ void ULivingWorldSimSubsystem::HandleScenarioActivationLoadComplete(
 	StagingDefinitions.Stats = Stats;
 	StagingDefinitions.EvaluationRules = EvaluationRules;
 	StagingDefinitions.SimulationRules = SimulationRules;
+	StagingDefinitions.Traits = Traits;
+	StagingDefinitions.TraitPackages = TraitPackages;
 	StagingDefinitions.TerritoryRules = Candidate.GetSelectedTerritoryRules();
 
 	FLivingWorldSimulationState StagedState = SimulationState;
@@ -402,6 +416,7 @@ void ULivingWorldSimSubsystem::HandleScenarioActivationLoadComplete(
 	SimulationState = MoveTemp(StagedState);
 	RememberScenario(*ActiveDefinitionRegistry.GetActiveScenario());
 	ClearPlanCommitments();
+	StartScenarioTraits(*ActiveDefinitionRegistry.GetActiveScenario());
 
 	UE_LOG(LogLivingWorldDefinitions, Display,
 		TEXT("Scenario activation for %s committed: %d faction(s), %d unit group(s), %d starting claim(s), %d Content Set(s)."),

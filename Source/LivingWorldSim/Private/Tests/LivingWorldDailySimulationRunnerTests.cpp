@@ -25,6 +25,11 @@ bool FLivingWorldDailySimulationOrderTest::RunTest(
 		[&Record]() { Record(TEXT("RegenerateSites")); };
 	Operations.SyncDerivedStats =
 		[&Record](FFactionInstanceState&) { Record(TEXT("Sync")); };
+	Operations.RefreshBaseValues =
+		[&Record]() { Record(TEXT("BaseValues")); };
+	Operations.ObserveWorld =
+		[&Record]() { Record(TEXT("Observe")); };
+	State.Knowledge.bEnabled = true;
 	Operations.ApplyRules =
 		[&Record](FFactionInstanceState&, ESimulationRuleTiming Timing)
 		{
@@ -59,6 +64,8 @@ bool FLivingWorldDailySimulationOrderTest::RunTest(
 	const TArray<FString> Expected = {
 		TEXT("RegenerateSites"),
 		TEXT("Sync"),
+		TEXT("BaseValues"),
+		TEXT("Observe"),
 		TEXT("Sync"),
 		TEXT("StartRules"),
 		TEXT("Refresh"),

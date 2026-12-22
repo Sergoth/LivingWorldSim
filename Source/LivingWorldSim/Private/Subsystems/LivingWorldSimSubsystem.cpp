@@ -19,7 +19,9 @@ void ULivingWorldSimSubsystem::SetSimulationDefinitions(
 	const TArray<USimulationRuleDefinition*>& InRules,
 	UTerritoryControlRulesDefinition* InTerritoryControlRules,
 	const TArray<UEvaluationRuleDefinition*>& InEvaluationRules,
-	int32 InPlanningHorizonTicks
+	int32 InPlanningHorizonTicks,
+	const TArray<UTraitDefinition*>& InTraits,
+	const TArray<UTraitPackageDefinition*>& InTraitPackages
 )
 {
 	PlanningHorizonTicks = FMath::Max(1, InPlanningHorizonTicks);
@@ -35,7 +37,9 @@ void ULivingWorldSimSubsystem::SetSimulationDefinitions(
 		InStats,
 		InRules,
 		InTerritoryControlRules,
-		InEvaluationRules
+		InEvaluationRules,
+		InTraits,
+		InTraitPackages
 	);
 }
 
@@ -355,6 +359,7 @@ void ULivingWorldSimSubsystem::ValidateDefinitions()
 void ULivingWorldSimSubsystem::InitializeTestFactions()
 {
 	SimulationState.Factions.Empty();
+	SimulationState.Traits = FTraitWorldState();
 	SimulationState.FactionTypeCounters.Empty();
 
 	auto MakeFaction = [this](
@@ -511,6 +516,8 @@ void ULivingWorldSimSubsystem::RunDailySimulationTick()
 		{
 			SyncDerivedStatsToFactionResources(Faction);
 		};
+	Operations.RefreshBaseValues =
+		[this]() { RunBaseFormulas(FTraitActor()); };
 	Operations.ObserveWorld =
 		[this]() { ObserveWorldForAllFactions(); };
 	Operations.LogFactionUnitSummary =

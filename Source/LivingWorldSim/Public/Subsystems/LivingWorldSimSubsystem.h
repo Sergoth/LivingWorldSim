@@ -17,6 +17,8 @@
 #include "Data/EvaluationRuleDefinition.h"
 #include "Data/WorldGeographyDefinition.h"
 #include "Data/ScenarioDefinition.h"
+#include "Data/TraitDefinition.h"
+#include "Data/TraitPackageDefinition.h"
 #include "Definitions/LivingWorldDefinitionActivationTypes.h"
 #include "Definitions/LivingWorldDefinitionDiagnostics.h"
 #include "Definitions/LivingWorldDefinitionRegistry.h"
@@ -219,7 +221,9 @@ public:
 		const TArray<USimulationRuleDefinition*>& InRules,
 		UTerritoryControlRulesDefinition* InTerritoryControlRules,
 		const TArray<UEvaluationRuleDefinition*>& InEvaluationRules,
-		int32 InPlanningHorizonTicks
+		int32 InPlanningHorizonTicks,
+		const TArray<UTraitDefinition*>& InTraits = {},
+		const TArray<UTraitPackageDefinition*>& InTraitPackages = {}
 	);
 
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Planning")
@@ -356,6 +360,74 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Living World Sim|Knowledge")
 	static bool IsUnknownGroup(FName SubjectId);
 
+	// Traits. An actor is a faction (kind Faction and its ID) or anybody added below. Changes
+	// count from the next decision on. A refused one changes nothing, and OutError says why.
+
+	/**
+	 * Gives an actor a trait of its own, or changes its strength if SourceId already gave it.
+	 * SourceId is any name for where it comes from. Traits from different sources add up.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	bool SetPersonalTrait(const FTraitActor& Actor, FName TraitId, FName SourceId, float Strength, FString& OutError);
+
+	/** Takes back what one source gave. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	bool RemovePersonalTrait(const FTraitActor& Actor, FName TraitId, FName SourceId, FString& OutError);
+
+	/**
+	 * Makes an issuer hand out the package of an asset. If it already does, this sets the
+	 * contents back to the asset's for everybody who receives it. An empty issuer is the scenario.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	bool PublishTraitPackage(const FTraitActor& Issuer, const UTraitPackageDefinition* Package, FString& OutError);
+
+	/**
+	 * The same with contents the game decides. An existing package is revised for everybody who
+	 * receives it at once. PackageId needs no asset.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	bool PublishTraitPackageContents(
+		const FTraitActor& Issuer, FName PackageId, const TArray<FTraitGrant>& Traits, FString& OutError);
+
+	/** Lets an actor receive a published package, always as it is at the time. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	bool AttachTraitPackage(const FTraitActor& Actor, const FTraitActor& Issuer, FName PackageId, FString& OutError);
+
+	/** Ends that for this one actor. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	bool DetachTraitPackage(const FTraitActor& Actor, const FTraitActor& Issuer, FName PackageId, FString& OutError);
+
+	/** Adds somebody who is no faction, for example a person or an organization. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	bool AddTraitActor(const FTraitActor& Actor, const TArray<FTraitBaseValue>& BaseValues, FString& OutError);
+
+	/** Removes an added actor and its traits. Others lose the packages it issued. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	bool RemoveTraitActor(const FTraitActor& Actor, FString& OutError);
+
+	/**
+	 * Runs the scenario's formulas now, for one actor or, if it is empty, for everybody. Call
+	 * it after something they read has changed. It happens every morning anyway.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	bool RefreshBaseValues(const FTraitActor& Actor, FString& OutError);
+
+	/** The actor's value with its traits. This is the number decisions use. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	float GetEffectiveValue(const FTraitActor& Actor, FGameplayTag Target) const;
+
+	/** What the actor's traits make of a base value of yours. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	float GetModifiedValue(const FTraitActor& Actor, FGameplayTag Target, float BaseValue) const;
+
+	/** How GetEffectiveValue comes about. For designers, never for anything that plays a faction. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	FTraitBreakdown GetTraitBreakdown(const FTraitActor& Actor, FGameplayTag Target) const;
+
+	/** Logs every value of one actor with its breakdown, or everybody's if it is empty. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	void LogTraits(const FTraitActor& Actor) const;
+
 	/**
 	 * Copies the running simulation into OutSave, to be stored with the game's own save.
 	 * Call it between days. False when no scenario is running.
@@ -440,6 +512,28 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UEvaluationRuleDefinition>>
 		EvaluationRuleDefinitions;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTraitDefinition>> TraitDefinitions;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTraitPackageDefinition>> TraitPackageDefinitions;
+
+	/** The running scenario's formulas. */
+	UPROPERTY(Transient)
+	TArray<FBaseValueRule> BaseValueFormulas;
+
+	/** While set, traits can be read but not changed. */
+	bool bRunningBaseFormulas = false;
+
+	bool CanChangeTraits(FString& OutError) const;
+	bool CheckTraitActor(const FTraitActor& Actor, FString& OutError) const;
+
+	/** Records what the formulas return for one actor, or for everybody if it is empty. */
+	void RunBaseFormulas(const FTraitActor& Only);
+
+	/** Right after a scenario has started: its formulas, and notes about traits that do nothing. */
+	void StartScenarioTraits(const UScenarioDefinition& Scenario);
 
 	UPROPERTY(EditAnywhere, Category = "Living World Sim|Planning",
 		meta = (ClampMin = "1", UIMin = "1", DisplayName = "Planning Horizon Ticks"))
@@ -540,7 +634,9 @@ private:
 		const TArray<UStatDefinition*>& InStats,
 		const TArray<USimulationRuleDefinition*>& InRules,
 		UTerritoryControlRulesDefinition* InTerritoryControlRules,
-		const TArray<UEvaluationRuleDefinition*>& InEvaluationRules
+		const TArray<UEvaluationRuleDefinition*>& InEvaluationRules,
+		const TArray<UTraitDefinition*>& InTraits,
+		const TArray<UTraitPackageDefinition*>& InTraitPackages
 	);
 
 	UPROPERTY(Transient)

@@ -8,12 +8,16 @@
 #include "Data/ScenarioDefinition.h"
 #include "Data/SimulationRuleDefinition.h"
 #include "Data/StatDefinition.h"
+#include "NativeGameplayTags.h"
 #include "Simulation/KnowledgeIdentity.h"
 #include "Simulation/KnowledgeModel.h"
 #include "Simulation/ScenarioModel.h"
 
 namespace LivingWorldExploration
 {
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(CuriosityTarget, "LivingWorld.Modifier.Curiosity",
+		"How much an actor wants to know, from 0 to 1. Raises the worth of needs with a CuriosityWeight.");
+
 	/** Less than this is rounding, not something left to learn. */
 	constexpr double SmallCredit = 1.e-6;
 
@@ -950,10 +954,15 @@ bool FKnowledgeExploration::IsKnowledgeNeed(const UNeedDefinition* Need)
 	return Need && !Need->KnowledgeTerms.IsEmpty();
 }
 
+FGameplayTag FKnowledgeExploration::GetCuriosityTarget()
+{
+	return LivingWorldExploration::CuriosityTarget;
+}
+
 float FKnowledgeExploration::GetScoreScaleMultiplier(const UNeedDefinition* Need, const float Curiosity)
 {
 	return IsKnowledgeNeed(Need)
-		? 1.f + FMath::Max(0.f, Need->CuriosityWeight) * FMath::Clamp(Curiosity, 0.f, 1.f)
+		? 1.f + FMath::Max(0.f, Need->CuriosityWeight) * FMath::Clamp(Curiosity, MinCuriosity, MaxCuriosity)
 		: 1.f;
 }
 
