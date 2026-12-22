@@ -44,7 +44,7 @@ struct LIVINGWORLDSIM_API FPlanningData
 	TArray<FBeliefForecastDay> BeliefForecast;
 
 	/**
-	 * What the faction could survey, from its own book. Empty when knowledge is off.
+	 * What the faction could survey and investigate, from its own book. Empty when knowledge is off.
 	 * Plans add the work they expect to complete, never what it will find.
 	 */
 	FExplorationView Exploration;
@@ -89,8 +89,8 @@ public:
 	) const;
 
 	/**
-	 * Picks the site for a survey started in this state. True with an empty job for
-	 * an ordinary action, false for a survey that would teach nothing.
+	 * Picks what a survey or investigation started in this state looks at. True with an
+	 * empty job for an ordinary action, false for one that would teach nothing.
 	 */
 	bool ChooseKnowledgeJob(
 		const FFactionPlanningState& PlanningState,
@@ -107,11 +107,11 @@ public:
 	) const;
 
 	/**
-	 * Surveys the faction has the means for once its people are free. Being busy is
+	 * Surveys and investigations the faction has the means for once its people are free. Being busy is
 	 * not being unable: a crew away for two days must not make the faction lose
 	 * interest in exploring and find it again.
 	 */
-	TArray<const UActionDefinition*> FindUsableSurveys(const FFactionInstanceState& Faction) const;
+	TArray<const UActionDefinition*> FindUsableKnowledgeActions(const FFactionInstanceState& Faction) const;
 
 	void ProgressOneTick(FFactionPlanningState& PlanningState) const;
 

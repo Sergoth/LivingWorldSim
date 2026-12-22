@@ -34,6 +34,10 @@ class UUnitDefinition;
  *    on the real map and reports what a look around shows: the ways out, the owner,
  *    and that somebody's units are there, but not whose. Units that hide are left
  *    out without a word. If the way is broken it reports the ways out where it stopped.
+ *  - An investigation that ended yesterday travels the same way, or looks from afar.
+ *    At the site it recognises whoever it finds, corrects traces of units that are
+ *    not there, and measures the one it was sent for, or everybody if it was sent to
+ *    look at units nobody had recognised. The amount is the real one on that morning.
  *  - What a faction could only see or meet through units that hide is as guarded
  *    as those units, so that passing it on does not give them away.
  */
@@ -42,7 +46,7 @@ class LIVINGWORLDSIM_API FKnowledgeObservation
 public:
 	/**
 	 * Today's observation and exchange for every faction, dated State.SimulatedDayCount.
-	 * OutSurveys, if given, receives how each survey due today ended, for logs.
+	 * OutSurveys, if given, receives how each survey and investigation due today ended, for logs.
 	 */
 	static void ObserveDay(
 		TConstArrayView<TObjectPtr<UUnitDefinition>> Units,

@@ -81,7 +81,25 @@ enum class EKnowledgeMode : uint8
 	/** An ordinary action. */
 	None = 0,
 	/** Maps one site: its ways out, its owner, and whether somebody is there in the open. */
-	Survey = 1
+	Survey = 1,
+	/**
+	 * Looks closely at who is at one site, and measures one amount of the faction it
+	 * was sent to find, together with what kind of faction that is.
+	 */
+	Investigate = 2
+};
+
+/** How an investigation gets to look at a site. Append new values, never reorder. */
+UENUM(BlueprintType)
+enum class EScoutAccess : uint8
+{
+	/** Along ways the faction knows, from one of its own sites. */
+	Route = 0,
+	/**
+	 * From afar, at any site the faction already connects with its subject. Never
+	 * finds out by itself where somebody is. The action's own costs pay for it.
+	 */
+	Remote = 1
 };
 
 /** What a knowledge need counts. Append new modes, never reorder. */
@@ -89,7 +107,11 @@ UENUM(BlueprintType)
 enum class ECoverageMode : uint8
 {
 	/** Sites the faction knows a way to, and how many of them are surveyed. */
-	Surveyed = 0
+	Surveyed = 0,
+	/** Factions it knows where to look for, and whether it ever got a report of one amount. */
+	FirstReading = 1,
+	/** Factions it has such a report of, and how far that can still be trusted. */
+	Freshness = 2
 };
 
 /**
@@ -518,21 +540,34 @@ struct FKnowledgeEffect
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	EKnowledgeMode Mode = EKnowledgeMode::None;
 
+	/** Metric.<ResourceId> of the amount an investigation measures. Empty for a survey. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
+		meta = (EditCondition = "Mode == EKnowledgeMode::Investigate"))
+	FName FactId = NAME_None;
+
+	/** Investigations only. Remote needs a price: units, a cost or a reservation. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
+		meta = (EditCondition = "Mode == EKnowledgeMode::Investigate"))
+	EScoutAccess Access = EScoutAccess::Route;
+
 	/**
 	 * How far the result is trusted. The result itself is always what was there. The
 	 * faction's own map does not fade and trusts it in full: there this counts only
-	 * for others who are told.
+	 * for others who are told. For an investigation it applies to what is measured.
+	 * Who is at the site is plain to see and always trusted in full.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0.01", ClampMax = "1"))
 	float Reliability = 1.f;
 
-	/** Highest travel cost of the known way to the site. 0 means any distance. */
+	/** Highest travel cost of the known way to the site. 0 means any distance. 0 for Remote. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0", UIMin = "0"))
 	float MaxRouteCost = 0.f;
 
 	/**
-	 * Discovery effort one completion supplies to each fact of the site. Public facts
-	 * need 1 by default. More never reveals units that hide.
+	 * Discovery effort one completion supplies to each fact it can reveal. Public facts
+	 * need 1 by default, amounts 2. Guarded ones need more, so they take several
+	 * investigations. A survey never reveals units that hide, an investigation does
+	 * once the effort spent on them is enough.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "1", UIMin = "1"))
 	int32 DiscoveryEffort = 1;
@@ -547,6 +582,11 @@ struct FCoverageTerm
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	ECoverageMode Mode = ECoverageMode::Surveyed;
 
+	/** Metric.<ResourceId> of the amount FirstReading and Freshness are about. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
+		meta = (EditCondition = "Mode != ECoverageMode::Surveyed"))
+	FName FactId = NAME_None;
+
 	/** What one item counts for against the items of the need's other terms. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge", meta = (ClampMin = "0.01"))
 	float Weight = 1.f;
@@ -558,17 +598,44 @@ struct FKnowledgeJob
 {
 	GENERATED_BODY()
 
-	/** The site being surveyed. */
+	/** The site being surveyed, or where the subject is looked for. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	FName SiteId = NAME_None;
 
-	/** The way there as the faction believes it, from one of its own sites to SiteId. */
+	/** Investigations only: the faction looked for, or None for whoever is at the site. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FName SubjectId = NAME_None;
+
+	/** The amount an investigation measures. None for a survey. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FName FactId = NAME_None;
+
+	/**
+	 * The way there as the faction believes it, from one of its own sites to SiteId.
+	 * Only the site itself when it is looked at from afar.
+	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
 	TArray<FName> Route;
 
 	bool IsSet() const
 	{
 		return !SiteId.IsNone();
+	}
+
+	bool IsInvestigation() const
+	{
+		return !FactId.IsNone();
+	}
+
+	/**
+	 * Whether both would find out the same, so that one of them is enough. Where a
+	 * known faction is looked for makes no difference. A survey and an investigation
+	 * of one site have nothing to do with each other.
+	 */
+	bool IsSameWork(const FKnowledgeJob& Other) const
+	{
+		return FactId == Other.FactId && SubjectId == Other.SubjectId &&
+			(!SubjectId.IsNone() || SiteId == Other.SiteId);
 	}
 };
 
@@ -617,7 +684,7 @@ struct FKnowledgeWorldState
 	UPROPERTY()
 	TMap<FName, FDiscoveryLedger> EffortByObserver;
 
-	/** Surveys that finished yesterday. Empty again after every morning. */
+	/** Surveys and investigations that finished yesterday. Empty again after every morning. */
 	UPROPERTY()
 	TArray<FPendingObservation> PendingObservations;
 };

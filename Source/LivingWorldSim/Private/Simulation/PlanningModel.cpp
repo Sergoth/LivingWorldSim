@@ -36,7 +36,7 @@ FFactionPlanningState FPlanningModel::CreateState(
 	}
 
 	SyncDerivedStats(PlanningState);
-	FKnowledgeExploration::WriteCoverage(Data.Exploration, {}, PlanningState.Resources);
+	FKnowledgeExploration::WriteCoverage(Data.Exploration, {}, 0, PlanningState.Resources);
 	return PlanningState;
 }
 
@@ -117,9 +117,10 @@ bool FPlanningModel::ChooseKnowledgeJob(
 ) const
 {
 	OutJob = FKnowledgeJob();
-	return !FKnowledgeExploration::IsSurvey(ActionDef) || FKnowledgeExploration::ChooseJob(
+	return !FKnowledgeExploration::IsKnowledgeAction(ActionDef) || FKnowledgeExploration::ChooseJob(
 		Data.Exploration,
-		PlanningState.SurveyProgress,
+		PlanningState.KnowledgeProgress,
+		PlanningState.ForecastDay,
 		PlanningState.ActiveActions,
 		Data.ActionDefinitions,
 		*ActionDef,
@@ -134,9 +135,10 @@ bool FPlanningModel::IsKnowledgeJobUseful(
 	FString& OutReason
 ) const
 {
-	return !FKnowledgeExploration::IsSurvey(ActionDef) || FKnowledgeExploration::IsJobUseful(
+	return !FKnowledgeExploration::IsKnowledgeAction(ActionDef) || FKnowledgeExploration::IsJobUseful(
 		Data.Exploration,
-		PlanningState.SurveyProgress,
+		PlanningState.KnowledgeProgress,
+		PlanningState.ForecastDay,
 		PlanningState.ActiveActions,
 		Data.ActionDefinitions,
 		*ActionDef,
@@ -145,25 +147,25 @@ bool FPlanningModel::IsKnowledgeJobUseful(
 	);
 }
 
-TArray<const UActionDefinition*> FPlanningModel::FindUsableSurveys(
+TArray<const UActionDefinition*> FPlanningModel::FindUsableKnowledgeActions(
 	const FFactionInstanceState& Faction
 ) const
 {
-	TArray<const UActionDefinition*> Surveys;
+	TArray<const UActionDefinition*> Usable;
 
 	for (const FFactionActionState& Action : Faction.Actions)
 	{
 		const UActionDefinition* ActionDef = FindActionDefinition(Action.ActionId);
 
-		if (FKnowledgeExploration::IsSurvey(ActionDef))
+		if (FKnowledgeExploration::IsKnowledgeAction(ActionDef))
 		{
-			Surveys.Add(ActionDef);
+			Usable.Add(ActionDef);
 		}
 	}
 
-	if (Surveys.IsEmpty())
+	if (Usable.IsEmpty())
 	{
-		return Surveys;
+		return Usable;
 	}
 
 	// The faction with everybody back from work. What the work will produce is
@@ -196,7 +198,7 @@ TArray<const UActionDefinition*> FPlanningModel::FindUsableSurveys(
 	Free.ReservedResources.Reset();
 	SyncDerivedStats(Free);
 
-	Surveys.RemoveAll([this, &Free](const UActionDefinition* ActionDef)
+	Usable.RemoveAll([this, &Free](const UActionDefinition* ActionDef)
 	{
 		FFactionPlanningState Attempt = Free;
 		TArray<FAssignedUnitAmount> AssignedUnits;
@@ -205,7 +207,7 @@ TArray<const UActionDefinition*> FPlanningModel::FindUsableSurveys(
 			!AssignUnits(Attempt, ActionDef, AssignedUnits) ||
 			!CanAffordAction(ActionDef, Free.Resources);
 	});
-	return Surveys;
+	return Usable;
 }
 
 void FPlanningModel::ApplyAction(
@@ -318,7 +320,8 @@ void FPlanningModel::ProgressOneTick(
 					Data.Exploration,
 					*ActionDef,
 					ActiveAction.KnowledgeJob,
-					PlanningState.SurveyProgress
+					PlanningState.ForecastDay + 1,
+					PlanningState.KnowledgeProgress
 				);
 			}
 
@@ -386,7 +389,7 @@ void FPlanningModel::AdvanceForecastOneTick(
 	// After the start-of-day rules, as in the real day.
 	ApplyBeliefForecast(PlanningState);
 	FKnowledgeExploration::WriteCoverage(
-		Data.Exploration, PlanningState.SurveyProgress, PlanningState.Resources);
+		Data.Exploration, PlanningState.KnowledgeProgress, PlanningState.ForecastDay, PlanningState.Resources);
 	EvaluateInputs(PlanningState);
 }
 

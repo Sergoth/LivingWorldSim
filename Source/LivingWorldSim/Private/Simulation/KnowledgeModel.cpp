@@ -90,7 +90,10 @@ namespace LivingWorldKnowledge
 			FactId == FKnowledgeModel::SiteExistsFactId;
 	}
 
-	/** Bool facts that are only ever claimed when true. */
+	/**
+	 * Bool facts an author may only claim to be true. An investigation may report that
+	 * nobody is at a site any more, but only to take back a report that somebody was.
+	 */
 	static bool IsPositiveOnlyFact(const FName FactId)
 	{
 		return IsIdentityFact(FactId) || FactId == FKnowledgeModel::SitePresenceFactId;

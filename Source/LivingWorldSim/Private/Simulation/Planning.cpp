@@ -59,12 +59,12 @@ FHorizonPlannerInput ULivingWorldSimSubsystem::MakeHorizonPlannerInput(
 	Input.Settings.ReplanNeedChangeThreshold = ReplanNeedChangeThreshold;
 	Input.Settings.bLogPlanningSummary = bLogPlanningSummary;
 
-	// With knowledge off a survey is not even an action, so its duration must not
+	// With knowledge off finding things out is not even an action, so its duration must not
 	// stretch the days plans are compared over.
 	if (!SimulationState.Knowledge.bEnabled)
 	{
 		Input.PlanningData.ActionDefinitions.RemoveAll(
-			[](const UActionDefinition* Action) { return FKnowledgeExploration::IsSurvey(Action); });
+			[](const UActionDefinition* Action) { return FKnowledgeExploration::IsKnowledgeAction(Action); });
 	}
 
 	Input.PlanningData.BeliefForecast = MakeBeliefForecast(

@@ -40,23 +40,82 @@ struct LIVINGWORLDSIM_API FFrontierSite
 	double GetCredit(int32 AddedEffort) const;
 };
 
-/** A need that wants the frontier surveyed. */
+/** A site the faction connects with a subject, and how it would get there. */
+struct LIVINGWORLDSIM_API FBelievedArea
+{
+	FName SiteId = NAME_None;
+
+	/** False when no way there is known. Only a remote method can look at it then. */
+	bool bHasRoute = false;
+	double RouteCost = 0.0;
+	TArray<FName> Route;
+};
+
+/** Somebody the faction could measure one amount of. */
+struct LIVINGWORLDSIM_API FReadingTarget
+{
+	/** None for units that were seen at SiteId without learning whose they are. */
+	FName SubjectId = NAME_None;
+	FName SiteId = NAME_None;
+
+	/** The amount. */
+	FName FactId = NAME_None;
+
+	/**
+	 * Where to look, nearest first, then by ID: sites the subject is believed to own
+	 * and the one it was last seen at. Empty when the last trace was lost while an
+	 * investigation is still under way.
+	 */
+	TArray<FBelievedArea> Areas;
+
+	/** The independent report held, if any. An announcement is none. */
+	bool bHasReading = false;
+	double Trust = 0.0;
+	int32 AgeDays = 0;
+	double HalfLifeDays = 0.0;
+
+	/** Effort already spent, and how much the next report is expected to take. */
+	int32 Spent = 0;
+	int32 Required = 1;
+
+	/** The same for the report after that, when nothing is spent yet. */
+	int32 RequiredAfterwards = 1;
+
+	/** Reliability of the best method that can be used on this subject. */
+	double BestReliability = 0.0;
+
+	/** How far the report held today is still trusted DaysAhead days from now. */
+	double GetConfidence(int32 DaysAhead) const;
+};
+
+/** One kind of thing a need counts. */
+struct LIVINGWORLDSIM_API FExplorationTerm
+{
+	ECoverageMode Mode = ECoverageMode::Surveyed;
+	FName FactId = NAME_None;
+	double Weight = 1.0;
+};
+
+/** A need to know things. */
 struct LIVINGWORLDSIM_API FExplorationNeed
 {
 	FName NeedId = NAME_None;
 	FName KnownResourceId = NAME_None;
 	FName ReachableResourceId = NAME_None;
-	double Weight = 1.0;
+	TArray<FExplorationTerm> Terms;
 
-	/** Share of the frontier that satisfies the need. */
+	/** Share of what there is to know that satisfies the need. */
 	double DesiredCoverage = 1.0;
+
+	/** What the whole need is worth to this faction, curiosity included. */
+	double ScoreScale = 1.0;
 };
 
 /**
- * Everything a faction may use to plan surveys, worked out once per decision from
- * its own book and its own state. Planning shares it unchanged between all imagined
- * futures: they add completed work on top (FFactionPlanningState::SurveyProgress),
- * never sites, ways or owners.
+ * Everything a faction may use to plan surveys and investigations, worked out once per
+ * decision from its own book and its own state. Planning shares it unchanged between
+ * all imagined futures: they add completed work on top
+ * (FFactionPlanningState::KnowledgeProgress), never sites, ways, owners or amounts.
  */
 struct LIVINGWORLDSIM_API FExplorationView
 {
@@ -72,6 +131,9 @@ struct LIVINGWORLDSIM_API FExplorationView
 	/** Sum of GetCredit(0) over Sites. */
 	double KnownCredit = 0.0;
 
+	/** Whom it could investigate, by subject, then site, then amount. */
+	TArray<FReadingTarget> Targets;
+
 	/** Sites the faction holds or has units at. */
 	TSet<FName> Presences;
 
@@ -84,7 +146,7 @@ struct LIVINGWORLDSIM_API FExplorationView
 	TArray<FName> MakeRoute(int32 SiteIndex) const;
 };
 
-/** How one survey ended. For logs: factions learn only from the reports. */
+/** How one survey or investigation ended. For logs: factions learn only from the reports. */
 struct LIVINGWORLDSIM_API FSurveyOutcome
 {
 	enum class EResult : uint8
@@ -95,7 +157,9 @@ struct LIVINGWORLDSIM_API FSurveyOutcome
 		/** A way on the route does not exist or is closed. */
 		RouteBroken,
 		/** The real way costs more than the method allows. */
-		TooFar
+		TooFar,
+		/** An investigation got there, but did not find the faction it was looking for. */
+		SubjectNotFound
 	};
 
 	FPendingObservation Survey;
@@ -106,16 +170,18 @@ struct LIVINGWORLDSIM_API FSurveyOutcome
 };
 
 /**
- * Plain C++ rules for exploring: what a faction believes it could survey, how much
- * of that it knows, and which site is worth surveying next.
+ * Plain C++ rules for finding things out: what a faction believes it could survey and
+ * whom it could investigate, how much of that it knows, and what is worth doing next.
  *
  * It answers from one faction's book and that faction's own state. What is really
- * at a site is read by FKnowledgeObservation when a survey reports, and only then.
+ * at a site is read by FKnowledgeObservation when the work reports, and only then.
  */
 class LIVINGWORLDSIM_API FKnowledgeExploration
 {
 public:
-	static bool IsSurvey(const UActionDefinition* Action);
+	/** Any action that finds something out: a survey or an investigation. */
+	static bool IsKnowledgeAction(const UActionDefinition* Action);
+	static bool IsInvestigation(const UActionDefinition* Action);
 	static bool IsKnowledgeNeed(const UNeedDefinition* Need);
 
 	/** The factor curiosity puts on the need's score scale. 1 for ordinary needs. */
@@ -128,67 +194,90 @@ public:
 	);
 
 	/**
-	 * Follows the ways out in the faction's book from its presences. UsableSurveys
-	 * are the surveys it has the means for. With none, and none under way, there is
-	 * nothing it could do about its curiosity, so the view has no sites.
+	 * Follows the ways out in the faction's book from its presences. UsableActions
+	 * are the surveys and investigations it has the means for. With no survey, and
+	 * none under way, there is nothing it could do about its map, so the view has no
+	 * sites. The same goes for investigations and targets.
 	 *
-	 * Of Effort only work on ways out and owners is used. Work on hidden units is in
-	 * the same ledger and must never influence a decision.
+	 * Of Effort only work on ways out, owners and the amounts of known factions is
+	 * used. Work on hidden units is in the same ledger and must never influence a
+	 * decision.
 	 */
 	static FExplorationView BuildView(
 		const FFactionInstanceState& Self,
 		const TSet<FName>& Presences,
 		const FDiscoveryLedger* Effort,
 		const FKnowledgeSettings& Settings,
+		int32 Day,
 		TConstArrayView<TObjectPtr<UNeedDefinition>> Needs,
 		TConstArrayView<TObjectPtr<UActionDefinition>> Actions,
-		TConstArrayView<const UActionDefinition*> UsableSurveys
+		TConstArrayView<const UActionDefinition*> UsableActions
+	);
+
+	/**
+	 * How much of what the need counts is known, and how much there is, ForecastDay
+	 * days ahead. Reports held today have aged by then.
+	 */
+	static void GetCoverage(
+		const FExplorationView& View,
+		const FExplorationNeed& Need,
+		const FProjectedKnowledge& Progress,
+		int32 ForecastDay,
+		double& OutKnown,
+		double& OutReachable
 	);
 
 	/** Writes known and reachable amounts to the resources the needs read. */
 	static void WriteCoverage(
 		const FExplorationView& View,
-		TConstArrayView<FProjectedSurvey> Progress,
+		const FProjectedKnowledge& Progress,
+		int32 ForecastDay,
 		TArray<FResourceState>& Resources
 	);
 
 	/**
-	 * The most useful site for one more survey: the one that would become known
-	 * furthest, then the nearest, then the first by ID. Sites that are already being
-	 * surveyed are left out. False when no survey would improve any need.
+	 * What one more survey or investigation should look at.
+	 *
+	 * A survey: the site that would become known furthest, then the nearest, then the
+	 * first by ID. An investigation: the subject whose reading would relieve the needs
+	 * most on the day it arrives, then the nearest, then the first by ID. Work that is
+	 * under way already is left out. False when nothing would improve any need.
 	 */
 	static bool ChooseJob(
 		const FExplorationView& View,
-		TConstArrayView<FProjectedSurvey> Progress,
+		const FProjectedKnowledge& Progress,
+		int32 ForecastDay,
 		TConstArrayView<FActiveFactionAction> ActiveActions,
 		TConstArrayView<TObjectPtr<UActionDefinition>> Actions,
-		const UActionDefinition& Survey,
+		const UActionDefinition& Action,
 		FKnowledgeJob& OutJob
 	);
 
-	/** Whether a survey planned earlier still makes sense. OutReason says why not. */
+	/** Whether a job planned earlier still makes sense. OutReason says why not. */
 	static bool IsJobUseful(
 		const FExplorationView& View,
-		TConstArrayView<FProjectedSurvey> Progress,
+		const FProjectedKnowledge& Progress,
+		int32 ForecastDay,
 		TConstArrayView<FActiveFactionAction> ActiveActions,
 		TConstArrayView<TObjectPtr<UActionDefinition>> Actions,
-		const UActionDefinition& Survey,
+		const UActionDefinition& Action,
 		const FKnowledgeJob& Job,
 		FString& OutReason
 	);
 
-	/** Credits a survey that an imagined future completes. */
+	/** Credits work that an imagined future completes, with its report due on ReportDay. */
 	static void AddProgress(
 		const FExplorationView& View,
-		const UActionDefinition& Survey,
+		const UActionDefinition& Action,
 		const FKnowledgeJob& Job,
-		TArray<FProjectedSurvey>& InOutProgress
+		int32 ReportDay,
+		FProjectedKnowledge& InOutProgress
 	);
 
 	/** True within the limit, whatever the rounding. A limit of 0 allows any distance. */
 	static bool IsWithinRouteLimit(double Cost, float MaxRouteCost);
 
-	/** Checks survey actions, knowledge needs and curiosity of a scenario with knowledge on. */
+	/** Checks surveys, investigations, knowledge needs and curiosity of a scenario with knowledge on. */
 	static bool ValidateSetup(
 		const UScenarioDefinition& Scenario,
 		const FScenarioStagingDefinitions& Definitions,

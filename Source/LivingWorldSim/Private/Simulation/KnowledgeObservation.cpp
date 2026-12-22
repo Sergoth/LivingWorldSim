@@ -24,6 +24,13 @@ namespace LivingWorldObservation
 		TSet<FName> UnitOwnerIds;
 	};
 
+	/** One amount as it really is today, and how closely its owner guards it. */
+	struct FFrozenMetric
+	{
+		float Amount = 0.f;
+		EInformationControl Control = EInformationControl::Restricted;
+	};
+
 	struct FFrozenFaction
 	{
 		FGameplayTagContainer EntityTags;
@@ -31,6 +38,9 @@ namespace LivingWorldObservation
 
 		/** Every site the faction is present at, with how many steps it sees from there. */
 		TMap<FName, int32> SightByPresence;
+
+		/** Amounts somebody finished measuring yesterday, whether or not of this faction. */
+		TMap<FName, FFrozenMetric> Metrics;
 	};
 
 	/** The part of the world that can be observed, copied before anybody learns anything. */
@@ -145,6 +155,7 @@ namespace LivingWorldObservation
 	static FWorldSnapshot FreezeWorld(
 		TConstArrayView<TObjectPtr<UUnitDefinition>> Units,
 		TConstArrayView<TObjectPtr<UStatDefinition>> Stats,
+		const TSet<FName>& MeasuredFactIds,
 		const FLivingWorldSimulationState& State
 	)
 	{
@@ -157,6 +168,23 @@ namespace LivingWorldObservation
 			Frozen.EntityTags = Faction.EntityTags;
 			Frozen.PresenceControl = FKnowledgeModel::ResolveControl(
 				Settings, FKnowledgeModel::SitePresenceFactId, Faction.InformationControls);
+
+			if (MeasuredFactIds.IsEmpty())
+			{
+				continue;
+			}
+
+			for (const FResourceState& Resource : Faction.Resources)
+			{
+				const FName FactId = FKnowledgeModel::MakeMetricFactId(Resource.ResourceId);
+
+				if (MeasuredFactIds.Contains(FactId) && FMath::IsFinite(Resource.CurrentAmount))
+				{
+					Frozen.Metrics.Add(FactId, {
+						Resource.CurrentAmount,
+						FKnowledgeModel::ResolveControl(Settings, FactId, Faction.InformationControls) });
+				}
+			}
 		}
 
 		for (const FSiteState& Site : State.Sites)
@@ -303,7 +331,7 @@ namespace LivingWorldObservation
 		return InView;
 	}
 
-	/** One faction's observation. Knows the snapshot and its unfinished work, not the world. */
+	/** One faction's observation. Knows the snapshot, its book and its unfinished work, not the world. */
 	class FObserver
 	{
 	public:
@@ -312,12 +340,14 @@ namespace LivingWorldObservation
 			const FKnowledgeSettings& InSettings,
 			const FName InObserverId,
 			const int32 InDay,
+			const FKnowledgeBook& InBook,
 			FDiscoveryLedger& InLedger
 		)
 			: Snapshot(InSnapshot)
 			, Settings(InSettings)
 			, ObserverId(InObserverId)
 			, Day(InDay)
+			, Book(InBook)
 			, Ledger(InLedger)
 		{
 		}
@@ -370,6 +400,21 @@ namespace LivingWorldObservation
 			FSurveyOutcome Outcome;
 			Outcome.Survey = Survey;
 			const TArray<FName>& Route = Survey.Job.Route;
+			const bool bInvestigation = Survey.Effect.Mode == EKnowledgeMode::Investigate;
+
+			if (Survey.Effect.Access == EScoutAccess::Remote)
+			{
+				// Nobody travels, so nothing on the way can go wrong.
+				if (!Snapshot.Sites.Contains(Survey.Job.SiteId))
+				{
+					Outcome.Result = FSurveyOutcome::EResult::OriginLost;
+					return Outcome;
+				}
+
+				Outcome.LastSiteId = Survey.Job.SiteId;
+				Investigate(Survey, Outcome);
+				return Outcome;
+			}
 
 			if (Route.IsEmpty() || !Snapshot.Factions[ObserverId].SightByPresence.Contains(Route[0]))
 			{
@@ -397,7 +442,7 @@ namespace LivingWorldObservation
 					// site; a cost that is too high may be one about any site passed.
 					for (int32 Passed = Exit ? 0 : Leg - 1; Passed < Leg; ++Passed)
 					{
-						SurveyFact(Route[Passed], FKnowledgeModel::SiteExitsFactId, Survey.Effect);
+						LookAt(Route[Passed], FKnowledgeModel::SiteExitsFactId, Survey.Effect);
 					}
 
 					return Outcome;
@@ -406,24 +451,171 @@ namespace LivingWorldObservation
 				Outcome.LastSiteId = Route[Leg];
 			}
 
-			SurveyFact(Outcome.LastSiteId, FKnowledgeModel::SiteExistsFactId, Survey.Effect);
-			SurveyFact(Outcome.LastSiteId, FKnowledgeModel::SiteExitsFactId, Survey.Effect);
-			SurveyFact(Outcome.LastSiteId, FKnowledgeModel::SiteOwnerFactId, Survey.Effect);
+			if (bInvestigation)
+			{
+				Investigate(Survey, Outcome);
+				return Outcome;
+			}
+
+			LookAt(Outcome.LastSiteId, FKnowledgeModel::SiteExistsFactId, Survey.Effect);
+			LookAt(Outcome.LastSiteId, FKnowledgeModel::SiteExitsFactId, Survey.Effect);
+			LookAt(Outcome.LastSiteId, FKnowledgeModel::SiteOwnerFactId, Survey.Effect);
 			SurveyPresence(Outcome.LastSiteId, Survey.Effect);
 			return Outcome;
 		}
 
 	private:
-		void SurveyFact(const FName SiteId, const FName FactId, const FKnowledgeEffect& Effect)
+		/**
+		 * One fact about a place. An investigation's Reliability is about what it
+		 * measures: who holds a place is plain to see, and a correction that is trusted
+		 * less than the old mistake would send people out again and again.
+		 */
+		void LookAt(const FName SiteId, const FName FactId, const FKnowledgeEffect& Effect)
 		{
+			const bool bInvestigation = Effect.Mode == EKnowledgeMode::Investigate;
 			const EInformationControl Control = FKnowledgeModel::ResolveControl(Settings, FactId, {});
 
 			if (Spend(FKnowledgeModel::SiteSubjectKind, SiteId, FactId, NAME_None, Control, Effect.DiscoveryEffort))
 			{
 				Report(
 					FKnowledgeModel::SiteSubjectKind, SiteId, FactId, ReadSiteFact(SiteId, FactId),
-					GetSiteControl(SiteId, FactId), EObservationMethod::Survey, Effect.Reliability);
+					GetSiteControl(SiteId, FactId),
+					bInvestigation ? EObservationMethod::Investigation : EObservationMethod::Survey,
+					bInvestigation ? 1.f : Effect.Reliability);
 			}
+		}
+
+		/**
+		 * A close look at who is at a site. It counts as meeting those it finds, so it
+		 * says who they are, but nobody stops to talk: reports are exchanged only
+		 * between factions that stay near each other.
+		 *
+		 * Units that hide take as much effort as their guard asks for. Until it is
+		 * spent, every step below treats them exactly like units that are not there,
+		 * the corrections included. The only trace is the unfinished work under their
+		 * own faction's name, which nothing that decides or reports ever reads.
+		 */
+		void Investigate(const FPendingObservation& Work, FSurveyOutcome& Outcome)
+		{
+			const FName SiteId = Outcome.LastSiteId;
+			const FKnowledgeEffect& Effect = Work.Effect;
+			const FFrozenSite& Site = Snapshot.Sites[SiteId];
+			const EInformationControl ViewGuard = GuardOfView(SiteId);
+			constexpr EObservationMethod Method = EObservationMethod::Investigation;
+
+			LookAt(SiteId, FKnowledgeModel::SiteOwnerFactId, Effect);
+
+			// How guarded each faction found here was met.
+			TMap<FName, EInformationControl> Found;
+			TSet<FName> FoundUnits;
+			bool bSomebody = false;
+
+			// Holding a site is done openly, even by a faction whose units hide.
+			if (Site.OwnerId != ObserverId && Snapshot.Factions.Contains(Site.OwnerId))
+			{
+				AddNeighbour(Found, Site.OwnerId, ViewGuard);
+				ReportExistence(Site.OwnerId, ViewGuard, Method);
+			}
+
+			for (const FName& UnitOwnerId : Site.UnitOwnerIds)
+			{
+				const EInformationControl Control = GetPresenceControl(UnitOwnerId);
+
+				if (UnitOwnerId == ObserverId || !Spend(
+					FKnowledgeModel::SiteSubjectKind, SiteId,
+					FKnowledgeModel::SitePresenceFactId, UnitOwnerId, Control, Effect.DiscoveryEffort))
+				{
+					continue;
+				}
+
+				const EInformationControl Guard = FMath::Max(Control, ViewGuard);
+				bSomebody = true;
+				ReportPresence(SiteId, true, Guard, Method);
+
+				if (Snapshot.Factions.Contains(UnitOwnerId))
+				{
+					FoundUnits.Add(UnitOwnerId);
+					AddNeighbour(Found, UnitOwnerId, Guard);
+					ReportExistence(UnitOwnerId, Guard, Method);
+					ReportSighting(UnitOwnerId, SiteId, Guard, Method);
+				}
+			}
+
+			CorrectTraces(SiteId, bSomebody, FoundUnits, ViewGuard);
+
+			if (!Work.Job.SubjectId.IsNone() && !Found.Contains(Work.Job.SubjectId))
+			{
+				Outcome.Result = FSurveyOutcome::EResult::SubjectNotFound;
+				return;
+			}
+
+			for (const TPair<FName, EInformationControl>& Other : Found)
+			{
+				if (Work.Job.SubjectId.IsNone() || Work.Job.SubjectId == Other.Key)
+				{
+					Measure(Other.Key, Effect, Other.Value);
+				}
+			}
+		}
+
+		/** Takes back what the book says about units here that the investigation did not find. */
+		void CorrectTraces(
+			const FName SiteId,
+			const bool bSomebody,
+			const TSet<FName>& FoundUnits,
+			const EInformationControl ViewGuard
+		)
+		{
+			FFactKey PresenceKey;
+			PresenceKey.Subject.Kind = FKnowledgeModel::SiteSubjectKind;
+			PresenceKey.Subject.Id = SiteId;
+			PresenceKey.FactId = FKnowledgeModel::SitePresenceFactId;
+			const FKnowledgeReport* Presence = Book.Claims.Find(PresenceKey);
+
+			if (!bSomebody && Presence && Presence->Value.bValue)
+			{
+				ReportPresence(SiteId, false, ViewGuard, EObservationMethod::Investigation);
+			}
+
+			for (const TPair<FFactKey, FKnowledgeReport>& Claim : Book.Claims)
+			{
+				if (
+					Claim.Key.FactId == FKnowledgeModel::FactionSightingFactId &&
+					Claim.Value.Value.Entity.Id == SiteId &&
+					!FoundUnits.Contains(Claim.Key.Subject.Id)
+				)
+				{
+					// A dated report rather than a deletion, so that somebody else's old
+					// story cannot bring the mistake back tomorrow.
+					ReportSighting(
+						Claim.Key.Subject.Id, NAME_None, ViewGuard, EObservationMethod::Investigation);
+				}
+			}
+		}
+
+		/** The amount and the kind of one faction that was found. Each takes its own effort. */
+		void Measure(const FName FactionId, const FKnowledgeEffect& Effect, const EInformationControl Guard)
+		{
+			const FFrozenFaction& Subject = Snapshot.Factions[FactionId];
+
+			// No such amount, no report. Zero would be a claim.
+			if (const FFrozenMetric* Metric = Subject.Metrics.Find(Effect.FactId))
+			{
+				if (Spend(
+					FKnowledgeModel::FactionSubjectKind, FactionId, Effect.FactId,
+					FactionId, Metric->Control, Effect.DiscoveryEffort))
+				{
+					FFactValue Amount;
+					Amount.Kind = EFactValue::Number;
+					Amount.Number = Metric->Amount;
+					Report(
+						FKnowledgeModel::FactionSubjectKind, FactionId, Effect.FactId, Amount,
+						FMath::Max(Metric->Control, Guard), EObservationMethod::Investigation, Effect.Reliability);
+				}
+			}
+
+			ObserveClassification(
+				FactionId, Guard, Effect.DiscoveryEffort, EObservationMethod::Investigation, Effect.Reliability);
 		}
 
 		/**
@@ -445,12 +637,7 @@ namespace LivingWorldObservation
 						UnitOwnerId, Control, Effect.DiscoveryEffort)
 				)
 				{
-					FFactValue Presence;
-					Presence.Kind = EFactValue::Bool;
-					Presence.bValue = true;
-					Report(
-						FKnowledgeModel::SiteSubjectKind, SiteId, FKnowledgeModel::SitePresenceFactId, Presence,
-						GuardOfView(SiteId), EObservationMethod::Survey, Effect.Reliability);
+					ReportPresence(SiteId, true, GuardOfView(SiteId), EObservationMethod::Survey, Effect.Reliability);
 				}
 			}
 		}
@@ -596,12 +783,7 @@ namespace LivingWorldObservation
 
 				if (bInView)
 				{
-					FFactValue Presence;
-					Presence.Kind = EFactValue::Bool;
-					Presence.bValue = true;
-					Report(
-						FKnowledgeModel::SiteSubjectKind, SiteId, FKnowledgeModel::SitePresenceFactId, Presence,
-						FMath::Max(Control, GuardOfView(SiteId)));
+					ReportPresence(SiteId, true, FMath::Max(Control, GuardOfView(SiteId)));
 				}
 
 				if (!bInContact || !UnitOwner)
@@ -616,17 +798,7 @@ namespace LivingWorldObservation
 
 				if (bInView)
 				{
-					FFactValue Sighting;
-					Sighting.Kind = EFactValue::Entity;
-					Sighting.Entity.Kind = FKnowledgeModel::SiteSubjectKind;
-					Sighting.Entity.Id = SiteId;
-					Report(
-						FKnowledgeModel::FactionSubjectKind, UnitOwnerId,
-						FKnowledgeModel::FactionSightingFactId, Sighting,
-						FMath::Max3(
-							FKnowledgeModel::ResolveControl(Settings, FKnowledgeModel::FactionSightingFactId, {}),
-							MeetingGuard,
-							GuardOfView(SiteId)));
+					ReportSighting(UnitOwnerId, SiteId, FMath::Max(MeetingGuard, GuardOfView(SiteId)));
 				}
 
 				if (bSharingSite)
@@ -636,21 +808,28 @@ namespace LivingWorldObservation
 			}
 		}
 
-		void ObserveClassification(const FName FactionId, const EInformationControl Guard)
+		/** What kind of faction it is. */
+		void ObserveClassification(
+			const FName FactionId,
+			const EInformationControl Guard,
+			const int32 Effort = PassiveEffortPerDay,
+			const EObservationMethod Method = EObservationMethod::Local,
+			const float Reliability = 1.f
+		)
 		{
 			const EInformationControl Control =
 				FKnowledgeModel::ResolveControl(Settings, FKnowledgeModel::FactionTagsFactId, {});
 
 			if (Spend(
 				FKnowledgeModel::FactionSubjectKind, FactionId,
-				FKnowledgeModel::FactionTagsFactId, NAME_None, Control))
+				FKnowledgeModel::FactionTagsFactId, NAME_None, Control, Effort))
 			{
 				FFactValue Tags;
 				Tags.Kind = EFactValue::Tags;
 				Tags.Tags = Snapshot.Factions[FactionId].EntityTags;
 				Report(
 					FKnowledgeModel::FactionSubjectKind, FactionId, FKnowledgeModel::FactionTagsFactId, Tags,
-					FMath::Max(Control, Guard));
+					FMath::Max(Control, Guard), Method, Reliability);
 			}
 		}
 
@@ -658,12 +837,60 @@ namespace LivingWorldObservation
 		void Identify(const FName FactionId, const FName SiteId, const EInformationControl Guard)
 		{
 			Result.Met.FindOrAdd(FactionId).Add(SiteId);
+			ReportExistence(FactionId, Guard);
+		}
 
+		void ReportExistence(
+			const FName FactionId,
+			const EInformationControl Guard,
+			const EObservationMethod Method = EObservationMethod::Local
+		)
+		{
 			FFactValue Exists;
 			Exists.Kind = EFactValue::Bool;
 			Exists.bValue = true;
 			Report(
-				FKnowledgeModel::FactionSubjectKind, FactionId, FKnowledgeModel::FactionExistsFactId, Exists, Guard);
+				FKnowledgeModel::FactionSubjectKind, FactionId, FKnowledgeModel::FactionExistsFactId, Exists,
+				Guard, Method);
+		}
+
+		void ReportPresence(
+			const FName SiteId,
+			const bool bSomebody,
+			const EInformationControl Guard,
+			const EObservationMethod Method = EObservationMethod::Local,
+			const float Reliability = 1.f
+		)
+		{
+			FFactValue Presence;
+			Presence.Kind = EFactValue::Bool;
+			Presence.bValue = bSomebody;
+			Report(
+				FKnowledgeModel::SiteSubjectKind, SiteId, FKnowledgeModel::SitePresenceFactId, Presence,
+				Guard, Method, Reliability);
+		}
+
+		/** Where a faction's units are. No site means: not where they were believed to be. */
+		void ReportSighting(
+			const FName FactionId,
+			const FName SiteId,
+			const EInformationControl Guard,
+			const EObservationMethod Method = EObservationMethod::Local
+		)
+		{
+			FFactValue Sighting;
+			Sighting.Kind = EFactValue::Entity;
+
+			if (!SiteId.IsNone())
+			{
+				Sighting.Entity.Kind = FKnowledgeModel::SiteSubjectKind;
+				Sighting.Entity.Id = SiteId;
+			}
+
+			Report(
+				FKnowledgeModel::FactionSubjectKind, FactionId, FKnowledgeModel::FactionSightingFactId, Sighting,
+				FMath::Max(FKnowledgeModel::ResolveControl(Settings, FKnowledgeModel::FactionSightingFactId, {}), Guard),
+				Method);
 		}
 
 		bool SpendOnSite(const FName SiteId, const FName FactId)
@@ -721,6 +948,9 @@ namespace LivingWorldObservation
 		const FKnowledgeSettings& Settings;
 		const FName ObserverId;
 		const int32 Day;
+
+		/** As it was yesterday evening. Only to correct what turns out to be wrong. */
+		const FKnowledgeBook& Book;
 		FDiscoveryLedger& Ledger;
 		FObservedDay Result;
 
@@ -800,7 +1030,6 @@ namespace LivingWorldObservation
 			return;
 		}
 
-		const FWorldSnapshot Snapshot = FreezeWorld(Units, Stats, State);
 		const FKnowledgeSettings& Settings = State.Knowledge.Settings;
 		const int32 Day = State.SimulatedDayCount;
 		TArray<FObservedDay> Days;
@@ -812,15 +1041,35 @@ namespace LivingWorldObservation
 		Surveys.RemoveAll([Day](const FPendingObservation& Survey) { return Survey.DueDay > Day; });
 		Surveys.Sort([](const FPendingObservation& Left, const FPendingObservation& Right)
 		{
-			return Left.Job.SiteId != Right.Job.SiteId
-				? Left.Job.SiteId.ToString() < Right.Job.SiteId.ToString()
-				: Left.ActionId.ToString() < Right.ActionId.ToString();
+			if (Left.Job.SiteId != Right.Job.SiteId)
+			{
+				return Left.Job.SiteId.ToString() < Right.Job.SiteId.ToString();
+			}
+
+			if (Left.ActionId != Right.ActionId)
+			{
+				return Left.ActionId.ToString() < Right.ActionId.ToString();
+			}
+
+			return Left.Job.SubjectId.ToString() < Right.Job.SubjectId.ToString();
 		});
+
+		TSet<FName> MeasuredFactIds;
+
+		for (const FPendingObservation& Work : Surveys)
+		{
+			if (Work.Effect.Mode == EKnowledgeMode::Investigate)
+			{
+				MeasuredFactIds.Add(Work.Effect.FactId);
+			}
+		}
+
+		const FWorldSnapshot Snapshot = FreezeWorld(Units, Stats, MeasuredFactIds, State);
 
 		for (const FFactionInstanceState& Faction : State.Factions)
 		{
 			FDiscoveryLedger& Ledger = State.Knowledge.EffortByObserver.FindOrAdd(Faction.FactionId);
-			FObserver Observer(Snapshot, Settings, Faction.FactionId, Day, Ledger);
+			FObserver Observer(Snapshot, Settings, Faction.FactionId, Day, Faction.Knowledge, Ledger);
 
 			for (const FPendingObservation& Survey : Surveys)
 			{

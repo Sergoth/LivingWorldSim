@@ -143,7 +143,8 @@ namespace LivingWorldBookLog
 			TEXT("  %s | %s: %s | confidence %.3f | observed day %d, age %d | source %s | %s | method %s | guard %s | %s"),
 			*DescribeSubject(Report.Key.Subject),
 			*Report.Key.FactId.ToString(),
-			*DescribeValue(Report.Value),
+			Report.Key.FactId == FKnowledgeModel::FactionSightingFactId && Report.Value.Entity.Id.IsNone()
+				? TEXT("no longer where it was last seen") : *DescribeValue(Report.Value),
 			FKnowledgeModel::CalculateConfidence(Report, Policy.HalfLifeDays, Day),
 			Report.ObservedDay,
 			FMath::Max(0, Day - Report.ObservedDay),

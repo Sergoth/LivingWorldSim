@@ -10,7 +10,7 @@
 #include "Simulation/HorizonPlanner.h"
 #include "Simulation/KnowledgeExploration.h"
 #include "Subsystems/LivingWorldSimSubsystem.h"
-#include "Tests/LivingWorldKnowledgeTestWorld.h"
+#include "Tests/LivingWorldKnowledgeExploringWorld.h"
 #include "Tests/LivingWorldPhase3BContent.h"
 
 #include <limits>
@@ -26,213 +26,6 @@ namespace LivingWorldKnowledgeExplorationTests
 	using namespace LivingWorldKnowledgeTestWorld;
 	using LivingWorldPhase3BContent::FLegacyArrays;
 	using LivingWorldPhase3BContent::OrderInsensitiveFingerprint;
-
-	const TCHAR* const Explorer = TEXT("Explorers");
-
-	/** A need for surveyed sites, with a goal and a survey that serve it. */
-	struct FExplorationContent
-	{
-		TStrongObjectPtr<UResourceDefinition> Known{ NewDefinition<UResourceDefinition>() };
-		TStrongObjectPtr<UResourceDefinition> Reachable{ NewDefinition<UResourceDefinition>() };
-		TStrongObjectPtr<UNeedDefinition> Need{ NewDefinition<UNeedDefinition>() };
-		TStrongObjectPtr<UGoalDefinition> Goal{ NewDefinition<UGoalDefinition>() };
-		TStrongObjectPtr<UActionDefinition> Survey{ NewDefinition<UActionDefinition>() };
-
-		FExplorationContent()
-		{
-			Known->ResourceId = TEXT("KnownSites");
-			Reachable->ResourceId = TEXT("ReachableSites");
-
-			Need->NeedId = TEXT("Exploration");
-			Need->TrackedResource = Known.Get();
-			Need->BaselineResource = Reachable.Get();
-			Need->DesiredCoverageRatio = 1.f;
-			Need->NeedScoreScale = 20.f;
-			Need->MaxSurplusValue = 0.f;
-			Need->DeficitExposureWeight = 0.25f;
-			Need->CuriosityWeight = 1.f;
-			Need->KnowledgeTerms.AddDefaulted();
-
-			Goal->GoalId = TEXT("Explore");
-			Goal->RelevantNeeds.Add(Need.Get());
-
-			Survey->ActionId = TEXT("Survey");
-			Survey->LinkedGoal = Goal.Get();
-			Survey->MinimumPlanScore = 0.f;
-			Survey->KnowledgeEffect.Mode = EKnowledgeMode::Survey;
-		}
-	};
-
-	/** The small test world with whole days, a crew that can survey, and a rival use for it. */
-	struct FExploringWorld : FWorld
-	{
-		FExplorationContent Content;
-		TStrongObjectPtr<UStatDefinition> Hands{ NewDefinition<UStatDefinition>() };
-		TStrongObjectPtr<UResourceDefinition> Food{ NewDefinition<UResourceDefinition>() };
-		TStrongObjectPtr<UResourceDefinition> FoodWanted{ NewDefinition<UResourceDefinition>() };
-		TStrongObjectPtr<UNeedDefinition> FoodNeed{ NewDefinition<UNeedDefinition>() };
-		TStrongObjectPtr<UGoalDefinition> FoodGoal{ NewDefinition<UGoalDefinition>() };
-		TStrongObjectPtr<UActionDefinition> Gather{ NewDefinition<UActionDefinition>() };
-		TStrongObjectPtr<ULivingWorldSimSubsystem> Subsystem{ NewDefinition<ULivingWorldSimSubsystem>() };
-		bool bFood = false;
-		int32 DecisionDays = 1;
-
-		explicit FExploringWorld(const TArray<FName>& SiteIds) : FWorld(SiteIds)
-		{
-			Hands->StatId = TEXT("Hands");
-			Stats.Add(Hands.Get());
-			FStatValue OneHand;
-			OneHand.Stat = Hands.Get();
-			OneHand.Value = 1.f;
-			Crew->UnitStats = { OneHand };
-			SetScoutSight(1.f);
-			Scout->UnitStats.Add(OneHand);
-
-			// Three units, all needed: one crew, one job at a time.
-			RequireHands(*Content.Survey, 3.f);
-
-			Food->ResourceId = TEXT("Food");
-			FoodWanted->ResourceId = TEXT("FoodWanted");
-			FoodNeed->NeedId = TEXT("Supply");
-			FoodNeed->TrackedResource = Food.Get();
-			FoodNeed->BaselineResource = FoodWanted.Get();
-			FoodNeed->DesiredCoverageRatio = 1.f;
-			FoodNeed->NeedScoreScale = 100.f;
-			FoodNeed->MaxSurplusValue = 0.f;
-			FoodNeed->DeficitExposureWeight = 0.f;
-			FoodGoal->GoalId = TEXT("Supply");
-			FoodGoal->RelevantNeeds.Add(FoodNeed.Get());
-			Gather->ActionId = TEXT("Gather");
-			Gather->LinkedGoal = FoodGoal.Get();
-			Gather->MinimumPlanScore = 0.f;
-			FResourceAmount Output;
-			Output.Resource = Food.Get();
-			Output.Amount = 2.f;
-			Gather->ResourceOutputs.Add(Output);
-			RequireHands(*Gather, 3.f);
-
-			Subsystem->SetSimulationLoggingSettings(false, false, false, false, false, false);
-		}
-
-		void RequireHands(UActionDefinition& Action, float Amount) const
-		{
-			FUnitStatRequirement Requirement;
-			Requirement.RequiredStat = Hands.Get();
-			Requirement.RequiredAmount = Amount;
-			Action.UnitStatRequirements = { Requirement };
-		}
-
-		/** Gives everybody a food need with this much of the four wanted. */
-		void AddFood(float Amount)
-		{
-			bFood = true;
-			for (FScenarioFactionStart& Start : Scenario->FactionStarts)
-			{
-				FScenarioFactionResourceStart Entry;
-				Entry.ResourceDefinition = Food.Get();
-				Entry.StartingAmount = Amount;
-				Start.StartingResources.Add(Entry);
-				Entry.ResourceDefinition = FoodWanted.Get();
-				Entry.StartingAmount = 4.f;
-				Start.StartingResources.Add(Entry);
-			}
-		}
-
-		bool Load() const
-		{
-			TArray<UResourceDefinition*> AllResources = { Strength.Get(), Content.Known.Get(), Content.Reachable.Get() };
-			TArray<UNeedDefinition*> AllNeeds = { Content.Need.Get() };
-			TArray<UGoalDefinition*> AllGoals = { Content.Goal.Get() };
-			TArray<UActionDefinition*> AllActions = { Content.Survey.Get() };
-			if (bFood)
-			{
-				AllResources.Append({ Food.Get(), FoodWanted.Get() });
-				AllNeeds.Add(FoodNeed.Get());
-				AllGoals.Add(FoodGoal.Get());
-				AllActions.Add(Gather.Get());
-			}
-			Subsystem->SetSimulationDefinitions(AllResources, AllNeeds, AllGoals, AllActions,
-				{ Crew.Get(), Scout.Get() }, { Sight.Get(), Hands.Get() }, {}, nullptr, {}, DecisionDays);
-			// The search limits a scenario runs with unless somebody changes them.
-			Subsystem->SetHorizonPlannerSettings(DecisionDays, 1024, 4, 3);
-			return Subsystem->LoadScenarioDefinition(Scenario.Get());
-		}
-
-		void Tick() const
-		{
-			Subsystem->RunDailySimulationTick();
-		}
-
-		const FFactionInstanceState& Live(FName FactionId = Explorer) const
-		{
-			return *Subsystem->GetSimulationState().Factions.FindByPredicate(
-				[FactionId](const FFactionInstanceState& Candidate) { return Candidate.FactionId == FactionId; });
-		}
-
-		bool Knows(FName SiteId, FName FactId) const
-		{
-			return Live().Knowledge.Claims.Contains(SiteKey(SiteId, FactId));
-		}
-
-		/** Sites whose ways out and owner are both known. */
-		int32 CountSurveyed() const
-		{
-			int32 Count = 0;
-			for (const FSiteState& Site : Subsystem->GetSimulationState().Sites)
-			{
-				Count += Knows(Site.SiteId, FKnowledgeModel::SiteExitsFactId) &&
-					Knows(Site.SiteId, FKnowledgeModel::SiteOwnerFactId) ? 1 : 0;
-			}
-			return Count;
-		}
-
-		/** Sites of the surveys that finished today, comma-separated. */
-		FString Finished(FName FactionId = Explorer) const
-		{
-			TArray<FString> Names;
-			for (const FPendingObservation& Pending : Subsystem->GetSimulationState().Knowledge.PendingObservations)
-			{
-				if (Pending.ObserverId == FactionId)
-				{
-					Names.Add(Pending.Job.SiteId.ToString());
-				}
-			}
-			Names.Sort();
-			return FString::Join(Names, TEXT(","));
-		}
-
-		float NeedValue(FName NeedId = TEXT("Exploration")) const
-		{
-			const FFactionNeedState* Found = Live().Needs.FindByPredicate(
-				[NeedId](const FFactionNeedState& Candidate) { return Candidate.NeedId == NeedId; });
-			return Found ? Found->Value : -1.f;
-		}
-
-		/** Everything the faction believes, wants, does and plans. Not the hidden effort. */
-		FString DescribeMind(FName FactionId = Explorer) const
-		{
-			FFactionInstanceState Mind = Live(FactionId);
-			FString Jobs;
-			for (FActiveFactionAction& Active : Mind.ActiveActions)
-			{
-				Active.ActionInstanceId.Invalidate();
-				Jobs += TEXT("|") + Active.KnowledgeJob.SiteId.ToString();
-			}
-			if (const FHorizonPlanCommitment* Plan = Subsystem->FindPlanCommitment(FactionId))
-			{
-				Jobs += FString::Printf(TEXT("|%.6f|%d|%s"), Plan->PlanScore, Plan->NextDayIndex, *Plan->LastReplanReason);
-				for (const FHorizonPlanCommitmentDay& Day : Plan->Days)
-				{
-					for (int32 Index = 0; Index < Day.ActionIds.Num(); ++Index)
-					{
-						Jobs += FString::Printf(TEXT("|%s>%s=%.6f"), *Day.ActionIds[Index].ToString(),
-							*Day.KnowledgeJobs[Index].SiteId.ToString(), Day.ActionScores[Index]);
-					}
-				}
-			}
-			return FLivingWorldPlannerTestFixture::FingerprintFaction(Mind) + Jobs + TEXT("|") + Finished(FactionId);
-		}
-	};
 
 	TArray<FName> MakeChain(int32 Count)
 	{
@@ -765,7 +558,7 @@ bool FLivingWorldExplorationJobTest::RunTest(const FString& Parameters)
 		Self.FactionId = Explorer;
 		Self.ActiveActions = Active;
 		FKnowledgeModel::MergeReports(Self.Knowledge, Settings, Reports);
-		return FKnowledgeExploration::BuildView(Self, { TEXT("Home") }, Ledger, Settings, Needs, Actions, { &Survey });
+		return FKnowledgeExploration::BuildView(Self, { TEXT("Home") }, Ledger, Settings, 0, Needs, Actions, { &Survey });
 	};
 	auto Describe = [](const FExplorationView& Result)
 	{
@@ -794,7 +587,9 @@ bool FLivingWorldExplorationJobTest::RunTest(const FString& Parameters)
 	auto Choose = [&](const FExplorationView& From, TArray<FProjectedSurvey> Progress = {}, TArray<FActiveFactionAction> Active = {})
 	{
 		FKnowledgeJob Job;
-		return FKnowledgeExploration::ChooseJob(From, Progress, Active, Actions, Survey, Job) ? Job.SiteId : FName(NAME_None);
+		FProjectedKnowledge Expected;
+		Expected.Surveys = Progress;
+		return FKnowledgeExploration::ChooseJob(From, Expected, 0, Active, Actions, Survey, Job) ? Job.SiteId : FName(NAME_None);
 	};
 	TestEqual(TEXT("The nearest first"), Choose(View(nullptr)), FName(TEXT("Home")));
 	FActiveFactionAction Out;
@@ -833,18 +628,19 @@ bool FLivingWorldExplorationJobTest::RunTest(const FString& Parameters)
 	Job.SiteId = TEXT("Gate");
 	Job.Route = { TEXT("Home"), TEXT("Right"), TEXT("Gate") };
 	TestTrue(TEXT("Another believed way is fine"),
-		FKnowledgeExploration::IsJobUseful(Nothing, {}, {}, Actions, Survey, Job, Reason));
+		FKnowledgeExploration::IsJobUseful(Nothing, {}, 0, {}, Actions, Survey, Job, Reason));
 	Job.Route = { TEXT("Home"), TEXT("Gate") };
 	TestFalse(TEXT("A way nobody believes in is not"),
-		FKnowledgeExploration::IsJobUseful(Nothing, {}, {}, Actions, Survey, Job, Reason));
+		FKnowledgeExploration::IsJobUseful(Nothing, {}, 0, {}, Actions, Survey, Job, Reason));
 	TestTrue(TEXT("...and it says so"), Reason.Contains(TEXT("no longer open")));
-	FProjectedSurvey Done;
-	Done.FrontierIndex = 0;
-	Done.AddedEffort = 1;
+	FProjectedKnowledge Done;
+	FProjectedSurvey& DoneSurvey = Done.Surveys.AddDefaulted_GetRef();
+	DoneSurvey.FrontierIndex = 0;
+	DoneSurvey.AddedEffort = 1;
 	Job.SiteId = TEXT("Home");
 	Job.Route = { TEXT("Home") };
 	TestFalse(TEXT("A finished site is not"),
-		FKnowledgeExploration::IsJobUseful(Nothing, { Done }, {}, Actions, Survey, Job, Reason));
+		FKnowledgeExploration::IsJobUseful(Nothing, Done, 0, {}, Actions, Survey, Job, Reason));
 	TestTrue(TEXT("...and it says so"), Reason.Contains(TEXT("nothing left to learn")));
 
 	// Three crews on one day go to three different sites.
@@ -1218,6 +1014,38 @@ bool FLivingWorldExplorationThirtyDaysTest::RunTest(const FString& Parameters)
 		Seconds += FPlatformTime::Seconds() - Began;
 	};
 
+	// How often a faction searched for a new plan, by the reason it gave.
+	auto CountReplans = [](const ULivingWorldSimSubsystem& Subsystem, TMap<FString, int32>& Counts)
+	{
+		for (const FFactionInstanceState& Faction : Subsystem.GetSimulationState().Factions)
+		{
+			const FHorizonPlanCommitment* Plan = Subsystem.FindPlanCommitment(Faction.FactionId);
+			if (Plan && !Plan->bLastCallFollowedCommitment)
+			{
+				const FString& Reason = Plan->LastReplanReason;
+				++Counts.FindOrAdd(
+					Reason.StartsWith(TEXT("needs drifted")) ? FString(TEXT("total need drift")) :
+					Reason.StartsWith(TEXT("need ")) ? FString(TEXT("surprise about one need")) :
+					Reason.StartsWith(TEXT("committed action")) ? FString(TEXT("action impossible or pointless")) : Reason);
+			}
+		}
+	};
+	auto DescribeReplans = [](TMap<FString, int32> Counts)
+	{
+		Counts.KeySort([](const FString& A, const FString& B) { return A < B; });
+		int32 Total = 0;
+		FString Text;
+		for (const TPair<FString, int32>& Entry : Counts)
+		{
+			Total += Entry.Value;
+			Text += FString::Printf(TEXT(", %s %d"), *Entry.Key, Entry.Value);
+		}
+		return FString::Printf(TEXT("%d%s"), Total, *Text);
+	};
+	TMap<FString, int32> BeforeReplans;
+	TMap<FString, int32> ControlReplans;
+	TMap<FString, int32> ExploringReplans;
+
 	double BeforeSeconds = 0.0;
 	double ExploringSeconds = 0.0;
 	double ControlSeconds = 0.0;
@@ -1251,6 +1079,9 @@ bool FLivingWorldExplorationThirtyDaysTest::RunTest(const FString& Parameters)
 		AddShortages(*Before, BeforeShortage);
 		AddShortages(*Forward, ExploringShortage);
 		TimePlanning(*Forward, ExploringPlanning);
+		CountReplans(*Before, BeforeReplans);
+		CountReplans(*Control, ControlReplans);
+		CountReplans(*Forward, ExploringReplans);
 		Surveys += Forward->GetSimulationState().Knowledge.PendingObservations.Num();
 
 		// Two unused resources and a goal without needs are the only trace.
@@ -1291,6 +1122,8 @@ bool FLivingWorldExplorationThirtyDaysTest::RunTest(const FString& Parameters)
 		TEXT("30 days, knowledge on. Average day: %.3f ms without exploration, %.3f ms with an ordinary need and action more, %.3f ms with exploration. Planning all factions from scratch: %.3f, %.3f and %.3f ms."),
 		BeforeSeconds * 1000.0 / 30.0, ControlSeconds * 1000.0 / 30.0, ExploringSeconds * 1000.0 / 30.0,
 		BeforePlanning * 1000.0 / 30.0, ControlPlanning * 1000.0 / 30.0, ExploringPlanning * 1000.0 / 30.0));
+	AddInfo(FString::Printf(TEXT("New plans in 120 faction days. Without exploration: %s. Ordinary need and action: %s. With exploration: %s."),
+		*DescribeReplans(BeforeReplans), *DescribeReplans(ControlReplans), *DescribeReplans(ExploringReplans)));
 	AddInfo(FString::Printf(
 		TEXT("Surveys: %d. Maps held: %d without, %d with. Average other needs per faction and day: %.2f without, %.2f with."),
 		Surveys, CountMapped(*Before), CountMapped(*Forward),

@@ -295,7 +295,7 @@ void ULivingWorldSimSubsystem::ValidateDefinitions()
 			);
 		}
 
-		if (ActionDef->ResourceOutputs.Num() == 0 && !FKnowledgeExploration::IsSurvey(ActionDef))
+		if (ActionDef->ResourceOutputs.Num() == 0 && !FKnowledgeExploration::IsKnowledgeAction(ActionDef))
 		{
 			UE_LOG(
 				LogTemp,
@@ -439,7 +439,7 @@ void ULivingWorldSimSubsystem::InitializeTestFactions()
 			// Faction Actions
 			for (UActionDefinition* ActionDef : ActionDefinitions)
 			{
-				if (!ActionDef || FKnowledgeExploration::IsSurvey(ActionDef))
+				if (!ActionDef || FKnowledgeExploration::IsKnowledgeAction(ActionDef))
 				{
 					continue;
 				}

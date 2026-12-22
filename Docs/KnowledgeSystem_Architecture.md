@@ -1,6 +1,6 @@
 # Living World Sim | How the knowledge system is built
 
-**Describes:** the code in the working tree on 21 December 2026, steps 1 to 5. Steps 1 to 3 are committed as `402bd2f` and `5f11d4b`, step 4 as `fd9dae4`. Step 5, exploration, is committed together with this version of the document. Step 6 is not built.
+**Describes:** the code in the working tree on 21 December 2026, steps 1 to 6. Steps 1 to 3 are committed as `402bd2f` and `5f11d4b`, step 4 as `fd9dae4`. Step 5, exploration, is committed as `7ba6fa5`. Step 6, investigation, is committed together with this version of the document. Step 7 is not built.
 
 **Companion:** [KnowledgeSystem_Design.md](KnowledgeSystem_Design.md) says what was intended. This document says what exists. Section 12 lists where they differ.
 
@@ -19,7 +19,7 @@ How firmly the code enforces that varies:
 | Evaluation and forecast | **Structure.** `FKnowledgeModel::EvaluateRule` and `BuildForecast` receive one book, the settings and a day. They have no world to read. |
 | One faction's observation | **Mostly structure.** `FObserver` works from a frozen copy of the world, not the live state. That copy does contain hidden units, so the class itself must hold them back. Tests check this. |
 | Planner and other factions' reports | **Structure.** The planner receives predicted amounts, not reports or sources. |
-| Planning surveys | **Structure.** `FKnowledgeExploration::BuildView` receives one faction's own record, its presences and its own unfinished work. It has no world to read. The planner gets the resulting list of believed sites and can only add "work done" to it, never sites, ways or owners. |
+| Planning surveys and investigations | **Structure.** `FKnowledgeExploration::BuildView` receives one faction's own record, its presences and its own unfinished work. It has no world to read. The planner gets the resulting list of believed sites and factions. It can only add "work done" and "a report is expected on day X" to it, never sites, ways, owners or amounts. |
 | Planner and other factions' units | **Convention.** `FPlanningData::UnitGroups` holds every faction's units. `FPlanningModel::CreateState` keeps only the faction's own. No test targets this. |
 | Sharing | **Convention.** `FKnowledgeSharing::Exchange` receives whole faction records, including real amounts. Only `MakeStatements` reads those, for the speaker's own announcements. |
 | The subsystem | **Convention.** `EvaluateBeliefsForFaction` could reach the entire world. It passes on only the book. |
@@ -42,24 +42,24 @@ flowchart TD
     KM <-->|merge and read| B[("Book of each faction")]
     B --> KS
     B --> KE[FKnowledgeExploration]
-    KE -->|"known and reachable sites"| N
-    KE -->|sites worth surveying| P
+    KE -->|"how much is known, and how much could be"| N
+    KE -->|sites and factions worth a look| P
     KM -->|"belief amounts today"| N[Needs, goals, actions]
     KM -->|amounts for coming days| P[FPlanningModel and FHorizonPlanner]
     N --> P
     P --> X[Action execution]
     X --> W
-    X -->|finished surveys, for tomorrow| KO
+    X -->|finished surveys and investigations, for tomorrow| KO
 ```
 
 | Piece | Files | Owns | Must not know |
 |---|---|---|---|
 | Data types | `Types/KnowledgeTypes.h` | The shape of reports, books and settings | Any rules |
 | `FKnowledgeModel` | `Simulation/KnowledgeModel` | Trust, merging, evaluation, forecast, setup checks | The world, except during setup |
-| `FKnowledgeObservation` | `Simulation/KnowledgeObservation` | Sight, meetings, discovery effort, the order of the daily pass | What anybody will do with it |
+| `FKnowledgeObservation` | `Simulation/KnowledgeObservation` | Sight, meetings, discovery effort, what surveys and investigations find, the order of the daily pass | What anybody will do with it |
 | `FKnowledgeSharing` | `Simulation/KnowledgeSharing` | What is passed on, to whom, and the permission check | The map, and how a meeting came about |
 | `FKnowledgeBookLog` | `Simulation/KnowledgeBookLog` | The wording of the readable book log | The world, and where the lines are printed |
-| `FKnowledgeExploration` | `Simulation/KnowledgeExploration` | Which sites a faction believes it can reach, how much of that it knows, which one to survey next, setup checks for surveys | The world, and what a survey will find |
+| `FKnowledgeExploration` | `Simulation/KnowledgeExploration` | Which sites and factions a faction believes it can look at, how much of that it knows, which one is next, setup checks | The world, and what a look will find |
 | Subsystem glue | `Simulation/KnowledgeFacade.cpp` | Calling the services, writing results, logging | Knowledge rules |
 | `FDailySimulationRunner` | `Simulation/DailySimulationRunner` | The order of the day and the day counter | How any step works |
 | `FScenarioModel` | `Simulation/ScenarioModel` | Building day zero | Daily behaviour |
@@ -93,13 +93,13 @@ These facts are built in:
 | `Faction.Sighting` (the site where that faction was recognised) | 2 | Restricted |
 | `Metric.<ResourceId>` | 4 | Restricted |
 
-*Half-life* is the number of days until a report counts half as much. A *sighting* is an ordinary report whose value is a site. It is stored only when units are both in view and met. Units that are seen but not met produce only the anonymous `Site.Presence`.
+*Half-life* is the number of days until a report counts half as much. A *sighting* is an ordinary report whose value is a site. It is stored only when units are both in view and met. Units that are seen but not met produce only the anonymous `Site.Presence`. Two values take a report back: a presence of "no", and a sighting without a site. Only investigations create them.
 
 **Where things live:**
 
 - **The book** (`FKnowledgeBook`) is on each faction, in `FFactionInstanceState::Knowledge`. `Claims` holds independent evidence. `Announcements` holds what factions say about themselves. Each keeps one winning report per fact, with no history. They are separate so that a statement cannot overwrite a measurement.
 - **Unfinished discoveries** are in `FLivingWorldSimulationState::Knowledge.EffortByObserver`, outside the book. An entry such as "3 of 4 days spent on hidden units at Woods" would itself reveal the hidden units.
-- **Finished surveys that have not reported yet** are in `State.Knowledge.PendingObservations`. An entry says who looks at which site, by which way and with what method. It never says what is there. The next morning's observation reads it and clears it.
+- **Finished surveys and investigations that have not reported yet** are in `State.Knowledge.PendingObservations`. An entry says who looks at which site, for which faction and amount, by which way and with what method. It never says what is there. The next morning's observation reads it and clears it.
 - **The truth about a faction**, meaning its real tags, guard levels and announcement choices, is on the faction but outside its book. Others learn it only through reports.
 - **Belief results** are stored as ordinary resource amounts on the faction, such as `LargestPerceivedThreatLevel`. That is why needs and plans required little change.
 
@@ -117,7 +117,7 @@ sequenceDiagram
     R->>R: Day +1, regenerate sites, sync stats
     R->>O: ObserveWorldForAllFactions, ObserveDay
     O->>O: FreezeWorld (snapshot)
-    O->>O: FObserver::Resolve (finished surveys) and Observe, per faction
+    O->>O: FObserver::Resolve (finished surveys and investigations) and Observe, per faction
     O->>S: ExchangeReports, Exchange (yesterday's books)
     S-->>O: Incoming reports
     O->>M: MergeReports, per faction
@@ -134,13 +134,13 @@ sequenceDiagram
 ```
 
 1. **Snapshot.** `FreezeWorld` copies owners, usable exits, unit locations and who is close enough to meet. Units busy with an action still count at their site.
-2. **Report surveys.** For each survey that ended yesterday, `FObserver::Resolve` follows its planned way on the snapshot and reports what a look around shows. Section 5a describes this.
+2. **Report surveys and investigations.** For each one that ended yesterday, `FObserver::Resolve` follows its planned way on the snapshot and reports what it finds. The snapshot holds real amounts only of the resources that somebody measures today. Sections 5a and 5b describe this.
 3. **Observe.** A faction is *present* where it owns a site or has units. It sees that site, plus sites further along the exits if its units have sight. Guarded facts need several days of effort, supplied at 1 per day.
-4. **Share.** Two factions talk only if each noticed the other. The speaker must also be able to reach the listener within `ContactCost`. They speak from yesterday's books, so news travels one meeting per day. What a survey found this morning is therefore told to others tomorrow at the earliest. Announcements are the exception: they are made fresh from the speaker's real amounts.
+4. **Share.** Two factions talk only if each noticed the other. The speaker must also be able to reach the listener within `ContactCost`. They speak from yesterday's books, so news travels one meeting per day. What a survey or investigation found this morning is therefore told to others tomorrow at the earliest. Announcements are the exception: they are made fresh from the speaker's real amounts.
 5. **Merge.** `MergeReports` picks one winner per fact.
-6. **Evaluate.** `EvaluateRule` turns the book into an amount, which overwrites the output resource for the day. `UpdateExplorationNeeds` then writes how many sites the faction knows and how many it could, for its knowledge needs.
-7. **Forecast and plan.** `BuildForecast` repeats the evaluation for each coming day, assuming no news. `FPlanningModel::AdvanceForecastOneTick` applies those amounts as the planner imagines each day, and counts the surveys the plan would have finished.
-8. **Execute.** Actions change the real world. Others can notice from tomorrow morning. A survey that ends today is only noted down for tomorrow.
+6. **Evaluate.** `EvaluateRule` turns the book into an amount, which overwrites the output resource for the day. `UpdateExplorationNeeds` then writes, for each knowledge need, how much the faction knows and how much it could.
+7. **Forecast and plan.** `BuildForecast` repeats the evaluation for each coming day, assuming no news. `FPlanningModel::AdvanceForecastOneTick` applies those amounts as the planner imagines each day, and counts the surveys and investigations the plan would have finished.
+8. **Execute.** Actions change the real world. Others can notice from tomorrow morning. A survey or investigation that ends today is only noted down for tomorrow.
 
 **Aging is computed when a report is read. It is never stored.** `CalculateConfidence` works it out from `ObservedDay` and the day being asked about, so reading twice cannot age a report twice. Two results are stored: the lower `PathReliability` of a retold copy, and the evaluated amount, which stays until the next evaluation.
 
@@ -191,7 +191,7 @@ It cannot go below 0. The cost per day of living with a shortfall (deficit expos
 
 **4. Being unable is not the same as being busy.** The frontier is empty, and the need 0, only when the faction lacks the means for any survey even with all its people back from work, and none is under way. A crew that is away changes nothing. Without that rule the need would vanish and return with every trip, and each time the faction would drop its plan.
 
-**5. Choosing the site.** When the planner considers a survey, `ChooseJob` picks the site where one more survey adds the most credit. Ties go to the lower travel cost, then to the site name. Sites that a running or already planned survey covers are left out. If nothing would improve, the survey is not a candidate at all, and does not take the place of something useful.
+**5. Choosing the site.** When the planner considers a survey, `ChooseJob` picks the site where one more survey adds the most credit. Ties go to the lower travel cost, then to the site name. Sites that a running or already planned survey covers are left out. If nothing would improve, the survey is not a candidate at all, and does not take the place of something useful. A survey and an investigation of the same site do not block each other.
 
 **6. Imagining the result.** In an imagined future, a finished survey adds its effort to the credit of that one site. The planner does not imagine what will be found: no new sites, owners or threats. Two futures that differ only in which site is surveyed are different futures to the search.
 
@@ -206,7 +206,7 @@ It cannot go below 0. The cost per day of living with a shortfall (deficit expos
 | The real way costs more than `MaxRouteCost` | The true ways out of every site it passed. Nothing about the target |
 | Nobody of the faction is left where it set out | Nothing |
 
-**Hidden units are left out in silence.** If units guard their presence, a survey reports exactly what it would report from an empty site, however much effort it has. Nothing marks that something was missed, in the book or in the unfinished work. A survey is not the way to find them.
+**Hidden units are left out in silence.** If units guard their presence, a survey reports exactly what it would report from an empty site, however much effort it has. Nothing marks that something was missed, in the book or in the unfinished work. A survey is not the way to find them. An investigation can be, see section 5b.
 
 **One example, traced.** This is the first case in the test `ScoresFollowWhatIsLeftToLearnAndCuriosity`. Scouts at A see A and B. From B, ways lead on to C and D. The need has scale 20, wants everything known, and costs 0.25 × scale × shortfall² per day. The plan covers one day.
 
@@ -219,6 +219,52 @@ It cannot go below 0. The cost per day of living with a shortfall (deficit expos
 - **Morning, day 2.** The report arrives, dated day 2. Three of four sites are known, so the need is 5, as forecast. D is next.
 
 **Against other needs.** With gathering food worth 10, the faction above gathers, and a fully curious one surveys. In `UrgentNeedsComeFirst` a hungry faction gathers for two days and starts exploring on day 3. In `ACalmFactionMapsEverythingAndStops` a faction maps a chain of ten sites, one a day, and then stays at home.
+
+## 5b. Investigating, from choice to report
+
+**An investigation sends people to where another faction is believed to be, and measures one amount of it.** It uses the same path as a survey: the same kind of job, the same planning and commitment, the same execution, and a report the next morning. Only the choice of target and the report differ.
+
+**1. Whom it could look at.** `BuildView` lists every faction the book connects with a place: a site it is said to own, or its latest sighting. A name or an announcement alone gives no place, so nobody can be sent. Units seen at a site that no known faction explains count as one more target, "whoever is there". A target counts only if some investigation the faction has the means for can get there, by a known way within `MaxRouteCost`, or from afar.
+
+**2. The need.** There are two new ways to count, beside Surveyed:
+
+| Mode | Counts each target as known | Purpose |
+|---|---|---|
+| `FirstReading` | Fully, once there is any independent report of the amount, however old. Before that, by the share of the effort already spent | Meet everybody once |
+| `Freshness` | By today's trust in the report. Only factions with a report are counted | Keep reports up to date |
+
+The formula is the one in section 5a. With `Freshness` and a `DesiredCoverageRatio` of 0.65, a report with a half-life of 4 days is content for two days and wanting on the third. Announcements count for neither.
+
+**3. Choosing whom.** `ChooseJob` picks the target that relieves the knowledge needs most on the day the report would arrive. Ties go to the lower travel cost, then to the name. It goes to the nearest place that target is believed to be. Somebody already being investigated is left out, wherever that is happening. The planner then decides by its normal score whether this is worth more than gathering food.
+
+**4. Imagining the result.** The plan expects a fresh report on a certain day, and that is all. It does not expect a value. The threat therefore stays as it is believed today, aging as before, and investigating never scores as if a threat had gone down.
+
+**5. The report.** The next morning `FObserver::Investigate` looks at the real site:
+
+- **The owner** is reported, as on a survey. Holding a site is done openly, so an owner counts as found.
+- **Units** are found if the effort covers the guard on their presence. Being found counts as contact, so it says who they are. It does not count as a meeting for exchanging reports.
+- **The amount and the tags** of the faction it was sent for are measured, each if enough effort has been spent. The value is the real one that morning, never zero for "none". If it was sent for "whoever is there", it measures everybody it found.
+- **Guards cost effort, never more.** Effort adds up over visits. With 2 effort per investigation, the five levels take 1, 1, 2, 2 and 3 visits. Until then the faction knows only that it is not done yet.
+- **Wrong traces are taken back.** If the book says units are here and none were found, a dated report says "nobody", or "no longer where it was last seen". Being newer and first-hand, it beats old stories that neighbours still tell. Where they went is not revealed.
+
+**6. Hidden and gone look the same.** If units hide better than the effort spent so far, every report is exactly the one an empty site would give, including the corrections. The book, the needs, the plan and its scores are then identical, and `HiddenUnitsLeaveNoHintUntilTheyAreFound` compares them for ten days. The effort is kept outside the book, where nothing that decides can read it. A later visit continues from there and can find them.
+
+**7. Surprises.** A plan is dropped when total need drifts more than 25% from its forecast. In that total, a large hunger can hide a rival that turns out much stronger. `FindSurprise` therefore also checks each need alone, if it reads a belief or a knowledge amount:
+
+`|need today − need the plan expected| / max(1, NeedScoreScale × curiosity factor) > ReplanNeedChangeThreshold`
+
+The expected value already contains aging and the work under way, so neither triggers it. People being away does not either, because the means are judged as if everybody were back. Exactly 25% is not enough. The log names the need, for example "need Safety is 41.67 instead of the expected 0.00, a change of 42% of its scale (threshold 25%)".
+
+**One example, traced.** This is the test `MeasuringARivalChangesALaterDecision`. A faction with defence 70 knows that Rivals own a fort nearby, and nothing about their strength. The threat rule has prior and floor 40. The real strength is 120.
+
+| Morning | Report | Threat | Safety need | Discovery need | What it does |
+|---|---|---:|---:|---:|---|
+| Day 1 | none | 40 | 0 | 20 | Investigates |
+| Day 2 | 120, from day 2 | 120 | 41.67 | 0 | Drops its plan and fortifies |
+| Day 3 | same | 107.3 | 6.78 | 0 | Nothing, its defence is at its limit of 100 |
+| Day 4 | same | 96.6 | 0 | 0 | Investigates again before the report gets too old |
+
+`41.67 = 100 × (1 − 70/120)`. With a real strength of 30 the same faction investigates too and never fortifies. Without the investigation it never fortifies, even against 120.
 
 ## 6. When reports conflict
 
@@ -249,8 +295,8 @@ An 80 trusted at 0.5 therefore beats a newer 150 trusted at 0.4. A fresh direct 
 | `EvaluateFactionEvaluationRules` | The original evaluation runs |
 | `MakeBeliefForecast` | Returns nothing, so plans hold beliefs constant |
 | `MakeExplorationView` | Returns nothing |
-| `FScenarioModel::BuildFactions` | Factions get no knowledge needs and no survey actions |
-| `MakeHorizonPlannerInput` | Survey actions are removed, so their duration cannot stretch the days a plan is judged over |
+| `FScenarioModel::BuildFactions` | Factions get no knowledge needs and no survey or investigation actions |
+| `MakeHorizonPlannerInput` | Survey and investigation actions are removed, so their duration cannot stretch the days a plan is judged over |
 | `ObserveWorldForAllFactions`, `LogKnowledgeBook` | The daily book log prints nothing. Asked directly, it says in one line that knowledge is off |
 
 The day counter, the empty data fields and the planner's forecast-day counter still exist when it is off.
@@ -307,30 +353,34 @@ Each row in `Facts` has `FactId`, `SubjectKind`, `ValueKind` (Number), `HalfLife
 
 The entity filters, `bOnlyKnownEntities` and the prior settings do nothing when knowledge is off.
 
-**Exploration.** Five assets are needed, and none exists in the content yet: a need, two resources for it, an action, and a goal that connects need and action.
+**Exploration and investigation.** Five assets are needed for either, and none exists in the content yet: a need, two resources for it, an action, and a goal that connects need and action.
 
 *On the need* (`UNeedDefinition`):
 
 | Field | Default | Effect |
 |---|---|---|
-| `KnowledgeTerms` | empty | One entry with `Mode` Surveyed makes it a knowledge need. `Weight` (1) only matters once there are several modes |
+| `KnowledgeTerms` | empty | At least one entry makes it a knowledge need. `Mode` is Surveyed, FirstReading or Freshness. `FactId` is `Metric.<ResourceId>` for the last two, and empty for Surveyed. `Weight` (1) balances several entries |
 | `CuriosityWeight` | 0 | 0 means every faction cares the same. 1 means the most curious care twice as much |
 | `TrackedResource`, `BaselineResource` | none | Two resources used for nothing else. They receive "known" and "reachable" |
-| `DesiredCoverageRatio` | 3 | **Must be changed.** At most 1. 0.5 means content with half |
-| `NeedScoreScale` | 100 | How much exploring matters against other needs. The tests use 20 |
+| `DesiredCoverageRatio` | 3 | **Must be changed.** At most 1. 0.5 means content with half. The tests use 1 for Surveyed and FirstReading, 0.65 for Freshness |
+| `NeedScoreScale` | 100 | How much knowing matters against other needs. The tests use 20, and 8 for Freshness |
 
 *On the action* (`UActionDefinition`), under `KnowledgeEffect`:
 
 | Field | Default | Effect |
 |---|---|---|
-| `Mode` | None | Survey makes it a survey |
-| `Reliability` | 1 | Trust in the result. For the faction's own map see section 6 |
+| `Mode` | None | Survey maps a site. Investigate measures a faction |
+| `FactId` | none | What an investigation measures: `Metric.<ResourceId>`, required. Leave empty on a survey |
+| `Access` | Route | Remote looks from afar and needs no way, only a place the book names. Investigations only. It needs a price (units, a cost or a reservation) and `MaxRouteCost` 0 |
+| `Reliability` | 1 | Trust in the result. For the faction's own map see section 6. On an investigation it applies to the amount and the tags |
 | `MaxRouteCost` | 0 | Farthest site by travel cost. 0 means any distance |
-| `DiscoveryEffort` | 1 | Effort per survey for each fact. More helps against guarded facts, not against hidden units |
+| `DiscoveryEffort` | 1 | Effort per survey for each fact. More helps against guarded facts. Hidden units are found only by investigations. The tests use 2 for those, enough for the default guard on amounts |
 
-What a survey costs, whom it needs and how long it takes are the action's normal settings. `DurationDays` must be at least 1. Leave `TargetMode` at None, because the planner chooses the site. Set `MinimumPlanScore` to 0: its default of 1 would stop a faction before the last few sites, which are worth little each.
+What a survey costs, whom it needs and how long it takes are the action's normal settings. `DurationDays` must be at least 1. Leave `TargetMode` at None, because the planner chooses the site and the faction. Set `MinimumPlanScore` to 0: its default of 1 would stop a faction before the last few sites, which are worth little each.
 
-A scenario with knowledge on is refused if any of this is inconsistent, for example if something else uses one of the two resources, or if no survey serves the need.
+A scenario with knowledge on is refused if any of this is inconsistent, for example if something else uses one of the two resources, or if no action of the right kind, for the same amount, serves the need.
+
+**When a surprise causes a new plan** is set by the planner setting `ReplanNeedChangeThreshold` (0.25). The check for single needs uses the same number as the check for the total.
 
 **Smallest setup that shows something.** Duplicate a scenario and turn on `bEnableKnowledge`. Give one faction a starting report: subject kind `Faction`, another faction's ID as subject, fact `Metric.MilitaryStrength`, value 120. If the threat rule has `bOnlyKnownEntities` on, add a `Faction.Exists` report set to true. Run one day with evaluation logging. That faction shows one reading. The others show a fallback, unless somebody told them something.
 
@@ -342,12 +392,13 @@ A scenario with knowledge on is refused if any of this is inconsistent, for exam
 |---|---|---|
 | `Knowledge Book \| Day` | Book log | Per faction: every report, then every belief and what decided it |
 | `Observation \| Day` | Evaluation details | Per faction: counts of known facts, reports learned today, announcements held |
-| `Survey \| Day` | Evaluation details | A finished survey: the site, the way, and whether it arrived. This is for you. The faction sees only its reports |
-| `Exploration \| Day` | Evaluation details | Known and reachable sites, open sites, curiosity, and whether the means are missing |
+| `Survey \| Day`, `Investigation \| Day` | Evaluation details | A finished survey or investigation: the site, whom it looked for, the way, and how it ended. This is for you. The faction sees only its reports |
+| `Investigation target \| Day` | Evaluation details | Each faction it could investigate: where, how old and trusted its report is, effort spent and expected |
+| `Exploration \| Day` | Evaluation details | Per knowledge need: how much is known and could be, open sites, factions to investigate, curiosity, and whether the means are missing |
 | `Belief Evaluation \| Day` | Evaluation details | Old and new amount, readings used, whether the fallback or floor applied |
 | `Need Eval` | Evaluation details | How the belief became a need |
 | `Pre-Planning Threat Diagnostic` | Planning summary | Threat, strength and top action |
-| `<Faction> replans:` | Planning summary | Why a plan was dropped. A survey is named with its site, and with the reason it no longer makes sense |
+| `<Faction> replans:` | Planning summary | Why a plan was dropped. A surprise names the need. A survey or investigation is named with its target, and with the reason it no longer makes sense |
 | `Horizon forecast` | Planning details | Expected resources on later days |
 | `Knowledge \| Day` | always | Designer facts forgotten over the limit |
 
@@ -363,15 +414,20 @@ Tests are under `LivingWorldSim.Knowledge`:
 | What can a faction see? | `Observation.PresenceSeesItsSurroundings` |
 | Do hidden units leak? | `Observation.HiddenUnitsTakeLongerAndLeaveNoHint`, `Sharing.HiddenUnitsAreNotGivenAway`, `BookLog.HiddenUnitsDoNotShow`, `Exploration.ASurveyReportsWhatALookAroundShows` |
 | What does a survey find, and does it fix a wrong map? | `Exploration.ASurveyReportsWhatALookAroundShows`, `Exploration.AStaleMapIsCorrected` |
-| Does a plan know what it should not? | `Exploration.PlansDoNotUseUnseenTruth` |
+| Does a plan know what it should not? | `Exploration.PlansDoNotUseUnseenTruth`, `Investigation.PlansUseNoUnseenTruth` |
 | When does a faction explore, and when does it stop? | `Exploration.ACalmFactionMapsEverythingAndStops`, `Exploration.UrgentNeedsComeFirst`, `Exploration.ScoresFollowWhatIsLeftToLearnAndCuriosity` |
 | Where does it go? | `Exploration.SurveysGoWhereTheyTeachMost` |
 | Does a busy crew cause a new plan? | `Exploration.ABusyCrewIsNoReasonToReplan` |
+| Does an investigation change a decision? | `Investigation.MeasuringARivalChangesALaterDecision`, `Investigation.AStaleReportIsCorrected` |
+| What do guards and hiding cost? | `Investigation.GuardedAmountsTakeMoreEffort`, `Investigation.HiddenUnitsLeaveNoHintUntilTheyAreFound` |
+| What if they moved away? | `Investigation.ARivalWhoMovedOrVanishedIsNotMeasured` |
+| When does a faction investigate, and whom? | `Investigation.HungerComesFirstAndFreshReportsAreLeftAlone`, `Investigation.TheMostUsefulSubjectIsChosen` |
+| What counts as a surprise? | `Investigation.OnlyARealSurpriseCausesANewPlan` |
 | How does news travel? | `Sharing.ReportsTravelOneMeetingADay`, `Sharing.ReportsFollowTheRoads` |
-| Who may be told? | `Sharing.GuardedReportsNeedPermissionAtEveryStep` |
-| Does order matter? | `Sharing.ThirtyDaysInAnyOrder`, `Observation.FiveRegionThirtyDaysInAnyOrder`, `Exploration.FiveRegionThirtyDaysInAnyOrder`, `Exploration.LessTrustedSurveysDoNotDependOnArrival` |
+| Who may be told? | `Sharing.GuardedReportsNeedPermissionAtEveryStep`, `Investigation.ResultsAreSharedOnlyWithinPermission` |
+| Does order matter? | `Sharing.ThirtyDaysInAnyOrder`, `Observation.FiveRegionThirtyDaysInAnyOrder`, `Exploration.FiveRegionThirtyDaysInAnyOrder`, `Investigation.FiveRegionThirtyDaysInAnyOrder`, `Exploration.LessTrustedSurveysDoNotDependOnArrival` |
 | Is the book log right, and harmless? | `BookLog.EveryReportIsOneReadableLine`, `BookLog.BeliefsNameTheReportsBehindThem`, `BookLog.LoggingChangesNothing` |
-| Why was my setup refused? | The four `InvalidSetup…` tests list the refused cases |
+| Why was my setup refused? | The five `InvalidSetup…` tests list the refused cases |
 
 **To inspect a book, read the book log.** Two Blueprint functions on the subsystem, under Living World Sim, Logging, print it. Python scripts in a headless run can call them too, as `set_knowledge_book_logging(True)` and `log_knowledge_book("Human1")`.
 
@@ -391,14 +447,17 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
 
 ## 10. Limits and rough edges
 
-**The largest limit is that factions observe more than they use.** Metrics, `Faction.Exists` and `Faction.Tags` affect decisions, and since step 5 so do maps and owners, for exploring only. Presences and sightings are still only recorded. Nothing yet measures another faction's strength, so amounts come only from starting reports, announcements, and retellings of those.
+**The largest limit is what factions do with what they learn.** Amounts, `Faction.Exists` and `Faction.Tags` reach decisions through evaluation rules. Maps, owners, presences and sightings only steer where to look next. Nothing yet makes a faction move, settle or attack because of them.
 
 **Behaviour to expect:**
 
 - Units do not travel, so meetings change only when units are created or lost, or when ownership or connections change.
 - At the default relay trust, a second-hand map report never replaces a first-hand one, even a newer one, because it is less trusted and maps do not age. If a road closes out of sight, a faction that once saw it open must look again itself.
 - Forecasts assume no news. If a neighbour announces every day, plans still expect that belief to fade, so they underestimate it.
-- News alone does not cause a new plan. A faction plans again when total need drifts more than 25% from its forecast, when the plan runs out, or when an action becomes impossible or a planned survey pointless.
+- News alone does not cause a new plan. A faction plans again when total need drifts more than 25% from its forecast, when one need that depends on knowledge changes by more than 25% of its scale, when the plan runs out, or when an action becomes impossible or a planned look pointless.
+- Units that hide better than one visit can find make a true trace look wrong. The faction then gives up the lead. It finds them only if something sends it there again, or if it stays near them long enough.
+- An investigation goes to the nearest place first, even if a farther one was reported more recently. A failed visit corrects the units reported there. A wrong owner is corrected by the owner report, which takes several visits if the scenario guards `Site.Owner`.
+- A faction whose every trace is gone is not searched for. Its old report stays and fades.
 - A survey that discovers new places usually does cause a new plan, because there is suddenly more to learn than forecast. That is a real change, unlike a busy crew.
 - A site counts as surveyed for good. Nobody goes back because a report is old. A wrong map of a place that seems fully known is corrected only when a survey passing through fails there, when the faction sees the place again, or when a better trusted report arrives.
 - A survey sends nobody across the map. The units stay where they are and are busy for the action's duration. Distance limits which sites can be surveyed and decides ties, but a far site takes no longer than a near one.
@@ -414,8 +473,18 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
 - **Fixed in step 5:** for facts that never age, the winner could depend on arrival order, once a faction's own look was less than fully trusted. Surveys can be, so this mattered now. The cause was a separate rule that threw out everything older than the own look, even when the better report it had beaten was already gone. That rule is replaced by the one in section 6. `LessTrustedSurveysDoNotDependOnArrival` tries every order of four such reports.
 - `KnowledgeModel.cpp` is about 1,580 lines and mixes four jobs: fact policies, merging, evaluation and setup validation.
 - Facts are identified by text names, and policies are looked up by comparing text, often. With 50 factions all in contact, the last test runs averaged 19 to 23 ms per day for the knowledge pass, in an editor build.
-- Any further action makes planning slower, because the search has more to compare. On FiveRegionTest, planning all four factions from scratch took 71 ms without exploration, 153 ms with an ordinary need and action added, and 154 ms with exploration instead. So exploring itself costs about 1 ms of that. An average whole day took 52, 71 and 96 ms: explorers make new plans more often. All in an editor build, on one machine.
-- All 178 tests pass, including the 13 exploration tests from step 5, and all 155 lines of the 30-day record match. The suite ran as three groups at the same time, each in its own process, not as one run.
+- Any further action makes planning slower, because the search has more to compare. Run alone on FiveRegionTest, in an editor build on one machine, an average whole day took:
+
+  | Step 6 code | Whole day | Planning all four from scratch |
+  |---|---:|---:|
+  | Knowledge on, no exploring | 64 ms | 88 ms |
+  | An ordinary need and action more | 87 ms | 186 ms |
+  | Surveys instead | 108 to 129 ms | 171 to 204 ms |
+  | Surveys and investigations | 133 ms | 195 ms |
+
+  The machine varied by about a quarter between runs, so only compare within one run. There, investigations add about 25 ms to a day with surveys. Exploring now costs 44 to 48% more than an ordinary need and action, against 34% with the step 5 code, so step 6 also made surveys somewhat slower.
+- **Plans are dropped often, mostly over food, and the planner's forecast is the cause.** In 120 faction days, explorers made 59 new plans: 33 because total need drifted, and in 28 of those food differed most from the forecast. Food was not short. Its surplus is worth less while income is stable (`bTrackedIncomeStable`), and the forecast keeps that flag as it was on the day of planning, while the real one changes when people stop gathering to explore. Letting the forecast update it would change plans with knowledge off too, so it is not changed here.
+- All 193 tests pass, including the 15 investigation tests from step 6, and all 155 lines of the 30-day record match. The suite ran as four groups at the same time, each in its own process, not as one run.
 
 | Easy to change later | Hard to change later |
 |---|---|
@@ -425,19 +494,15 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
 | Adding a designer fact | The names of built-in facts, once content or saves use them |
 | Adding a new observation method at the end of the list | Everybody observing before anybody acts |
 
-## 11. Where step 6 plugs in (planned, not built)
+## 11. Where step 7 plugs in (planned, not built)
 
-**It adds a way to learn. It should not need a new way to believe.** The spec numbers its stages differently: sharing is its stage 3. I therefore read step 5 as its stage 4, discovery, and step 6 as its stage 5, investigation. Its stage 6, product checks, would still follow.
+**Step 7 makes the system usable without C++. It should add no rules.** It is the spec's stage 6. The spec numbers its stages differently: its stage 4 is step 5 here, and its stage 5 is step 6.
 
 | Planned | Where it would attach |
 |---|---|
-| **Step 6:** an action that investigates | A new `EKnowledgeMode` beside Survey, and a subject on `FKnowledgeJob`. Planning, commitment, execution and the morning report already carry a job |
-| **Step 6:** wanting to know about somebody | A new `ECoverageMode` beside Surveyed |
-| **Step 6:** measuring strength | `EObservationMethod::Investigation` and `AddDiscoveryEffort`, which already accepts more than 1 effort |
-| **Step 6:** finding whom to investigate | `Site.Owner` and `Faction.Sighting` |
-| **Step 6:** reacting to surprises | A check per need, beside today's total drift check |
-
-Blueprint queries, saving and an example content set belong to the spec's stage 6.
+| Blueprint queries | The subsystem, reading `FFactionInstanceState::Knowledge`. They must not offer `EffortByObserver`, which would reveal hidden units |
+| Saving | `FLivingWorldSimulationState::Knowledge`, each faction's book, and the job on every action under way |
+| An example content set | The assets listed in section 8 |
 
 ## 12. Differences from the design spec
 
@@ -454,9 +519,14 @@ Blueprint queries, saving and an example content set belong to the spec's stage 
 | Guard override is part of `FMetricDisclosure` | A separate `InformationControls` list, which also covers hiding units |
 | Nearby factions exchange reports | Both must also have noticed each other |
 | A survey reports ways out and the owner | It also reports that units in the open are there, without saying whose. Trevor decided this |
-| A survey can target an area, or be done from afar | One known site per survey, always by a known way |
-| Effects and need terms name a fact | They name only a mode. Surveyed always means ways out and owner |
-| A change in which surveys are possible counts as drift | Not when people are only busy. Approved by Trevor |
+| A survey can target an area, or be done from afar | One known site per survey, always by a known way. Only investigations can be done from afar |
+| Investigations need an identified subject | They can also go to units nobody has recognised, and identify them. This is a reading of Trevor's rule about contact, not yet confirmed |
+| Hidden units: not described for investigations | They take effort like any guarded fact, and leave no hint until found |
+| An absent subject invalidates the ownership at once | The ordinary owner report replaces it, so a guarded owner can take several visits |
+| Clear a sighting that proved wrong | A dated report says so, or a neighbour's old story would bring it back |
+| Expected effort follows any classified report | Not if the faction's own guard could explain the classification |
+| Jobs are ranked by need value plus one day's exposure | By need value alone. The planner's score then includes exposure |
+| A change in which surveys or investigations are possible counts as drift | Not when people are only busy. Approved by Trevor |
 | Only the last site reached is corrected when a way fails | Also every site passed, when the way was longer than believed. Otherwise the same mistake could repeat every day |
 | An own look only displaces older reports of facts that never age | It counts as fully trusted there, so arrival order cannot matter |
 | Control comes from the fact or its subject | What only hidden units could have seen is also as guarded as those units |

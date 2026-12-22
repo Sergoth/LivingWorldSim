@@ -434,7 +434,7 @@ bool FScenarioModel::BuildFactions(
 
 		for (UActionDefinition* Definition : ActionDefinitions)
 		{
-			if (!Definition || (!Scenario.bEnableKnowledge && FKnowledgeExploration::IsSurvey(Definition)))
+			if (!Definition || (!Scenario.bEnableKnowledge && FKnowledgeExploration::IsKnowledgeAction(Definition)))
 			{
 				continue;
 			}

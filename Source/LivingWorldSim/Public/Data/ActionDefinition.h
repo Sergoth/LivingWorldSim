@@ -159,10 +159,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Units")
 	TArray<FUnitStatRequirement> UnitStatRequirements;
 
-	// What completing the action finds out. A survey needs DurationDays of at least
-	// 1, and the planner chooses the site. Ignored, with the whole action, when the
-	// scenario has knowledge off. Lower MinimumPlanScore to 0 for surveys: a nearly
-	// finished map gives them small scores.
+	// What completing the action finds out. A survey or investigation needs DurationDays
+	// of at least 1, and the planner chooses the site and the faction. Ignored, with the
+	// whole action, when the scenario has knowledge off. Lower MinimumPlanScore to 0 for
+	// these actions: somebody who knows nearly everything gives them small scores.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Knowledge")
 	FKnowledgeEffect KnowledgeEffect;
 };

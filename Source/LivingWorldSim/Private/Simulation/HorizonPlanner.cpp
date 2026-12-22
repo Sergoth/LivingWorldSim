@@ -40,9 +40,15 @@ namespace LivingWorldHorizonPlanner
 
 	static FString DescribeAction(const FName ActionId, const FKnowledgeJob& Job)
 	{
-		return Job.IsSet()
-			? FString::Printf(TEXT("%s (%s)"), *ActionId.ToString(), *Job.SiteId.ToString())
-			: ActionId.ToString();
+		if (!Job.IsSet())
+		{
+			return ActionId.ToString();
+		}
+
+		return Job.IsInvestigation()
+			? FString::Printf(TEXT("%s (%s at %s)"), *ActionId.ToString(),
+				Job.SubjectId.IsNone() ? TEXT("whoever is") : *Job.SubjectId.ToString(), *Job.SiteId.ToString())
+			: FString::Printf(TEXT("%s (%s)"), *ActionId.ToString(), *Job.SiteId.ToString());
 	}
 
 	/**
@@ -221,18 +227,25 @@ namespace LivingWorldHorizonPlanner
 				);
 			}
 
-			// Surveying another site is another future, even at the same total.
+			// Finding out something else is another future, even at the same total.
 			if (Active.KnowledgeJob.IsSet())
 			{
-				ActivePart += TEXT("|@") + Active.KnowledgeJob.SiteId.ToString();
+				ActivePart += TEXT("|@") + Active.KnowledgeJob.SiteId.ToString() +
+					TEXT("|") + Active.KnowledgeJob.SubjectId.ToString();
 			}
 
 			Parts.Add(ActivePart);
 		}
 
-		for (const FProjectedSurvey& Survey : Node.State.SurveyProgress)
+		for (const FProjectedSurvey& Survey : Node.State.KnowledgeProgress.Surveys)
 		{
 			Parts.Add(FString::Printf(TEXT("S|%d|%d"), Survey.FrontierIndex, Survey.AddedEffort));
+		}
+
+		for (const FProjectedReading& Reading : Node.State.KnowledgeProgress.Readings)
+		{
+			Parts.Add(FString::Printf(TEXT("I|%d|%d|%d|%.6f"),
+				Reading.TargetIndex, Reading.AddedEffort, Reading.ReportDay, Reading.Reliability));
 		}
 
 		for (const FPlannedConversion& Conversion : Node.Conversions)
@@ -295,6 +308,84 @@ namespace LivingWorldHorizonPlanner
 		return Difference / FMath::Max(ExpectedMagnitude, 1.f);
 	}
 
+	/**
+	 * The one need that what the faction found out has changed most, against the plan's
+	 * forecast, or empty when none changed by more than Threshold of its own scale.
+	 *
+	 * Measured alone, because in the total one important surprise can disappear behind
+	 * large needs it has nothing to do with. Only needs that read a conclusion or a
+	 * coverage are checked: others change by the faction's own doing. What was expected
+	 * already includes the aging of reports and the work under way, so neither counts.
+	 */
+	static FString FindSurprise(
+		const TArray<FFactionNeedState>& Actual,
+		const TArray<FFactionNeedState>& Expected,
+		const FPlanningData& Data,
+		const float Threshold
+	)
+	{
+		TSet<FName> Informed;
+
+		if (!Data.BeliefForecast.IsEmpty())
+		{
+			Data.BeliefForecast[0].AmountByResource.GetKeys(Informed);
+		}
+
+		for (const FExplorationNeed& Need : Data.Exploration.Needs)
+		{
+			Informed.Add(Need.KnownResourceId);
+			Informed.Add(Need.ReachableResourceId);
+		}
+
+		if (Informed.IsEmpty())
+		{
+			return FString();
+		}
+
+		auto Reads = [&Informed](const UResourceDefinition* Resource)
+		{
+			return Resource && Informed.Contains(Resource->ResourceId);
+		};
+
+		FString Surprise;
+		FString SurpriseId;
+		float Largest = 0.f;
+
+		for (const FFactionNeedState& Need : Actual)
+		{
+			const TObjectPtr<UNeedDefinition>* Definition = Data.NeedDefinitions.FindByPredicate(
+				[&Need](const UNeedDefinition* Candidate) { return Candidate && Candidate->NeedId == Need.NeedId; });
+			const FFactionNeedState* Forecast = Expected.FindByPredicate(
+				[&Need](const FFactionNeedState& Candidate) { return Candidate.NeedId == Need.NeedId; });
+
+			if (!Definition || !Forecast ||
+				(!Reads((*Definition)->TrackedResource) && !Reads((*Definition)->BaselineResource)))
+			{
+				continue;
+			}
+
+			const float Scale = FMath::Max(1.f, (*Definition)->NeedScoreScale * Need.ScoreScaleMultiplier);
+			const float Change = FMath::Abs(Need.Value - Forecast->Value) / Scale;
+			const FString NeedId = Need.NeedId.ToString();
+
+			// Exactly the threshold is not above it, whatever the rounding.
+			if (
+				Change <= Threshold + 1.e-5f || Change < Largest ||
+				(Change == Largest && SurpriseId < NeedId)
+			)
+			{
+				continue;
+			}
+
+			Largest = Change;
+			SurpriseId = NeedId;
+			Surprise = FString::Printf(
+				TEXT("need %s is %.2f instead of the expected %.2f, a change of %.0f%% of its scale (threshold %.0f%%)"),
+				*NeedId, Need.Value, Forecast->Value, Change * 100.f, Threshold * 100.f);
+		}
+
+		return Surprise;
+	}
 }
 
 int32 FHorizonPlanner::CalculateEvaluationDays(
@@ -444,6 +535,12 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 					NeedChange * 100.f,
 					Input.Settings.ReplanNeedChangeThreshold * 100.f
 				);
+			}
+			else if (const FString Surprise = FindSurprise(
+				Nodes[0].State.Needs, Day.ExpectedNeeds, Input.PlanningData, Input.Settings.ReplanNeedChangeThreshold);
+				!Surprise.IsEmpty())
+			{
+				ReplanReason = Surprise;
 			}
 			else
 			{
@@ -734,11 +831,11 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 
 				FKnowledgeJob Job;
 
-				// Before the list is cut to size, so that a survey with nothing to
-				// find does not take the place of something useful.
+				// Before the list is cut to size, so that an action with nothing
+				// to find does not take the place of something useful.
 				if (!Model.ChooseKnowledgeJob(PlanningState, ActionDef, Job))
 				{
-					LogRejection(ActionDef->ActionId, TEXT("no known site left that is worth surveying"));
+					LogRejection(ActionDef->ActionId, TEXT("nothing known that is worth looking at"));
 					continue;
 				}
 

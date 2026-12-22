@@ -410,19 +410,20 @@ void FActionExecutor::ExecutePlan(
 			continue;
 		}
 
-		// Checked before anything is paid. A survey never gets another site here.
-		if (FKnowledgeExploration::IsSurvey(ActionDef) && (
+		// Checked before anything is paid. Nothing is chosen anew here.
+		if (FKnowledgeExploration::IsKnowledgeAction(ActionDef) && (
 			!PlannedAction.KnowledgeJob.IsSet() ||
+			PlannedAction.KnowledgeJob.FactId != ActionDef->KnowledgeEffect.FactId ||
 			ActionDef->DurationDays < 1 ||
 			Faction.ActiveActions.ContainsByPredicate([&PlannedAction](const FActiveFactionAction& Active)
 			{
-				return Active.KnowledgeJob.SiteId == PlannedAction.KnowledgeJob.SiteId;
+				return Active.KnowledgeJob.IsSet() && Active.KnowledgeJob.IsSameWork(PlannedAction.KnowledgeJob);
 			})))
 		{
 			UE_LOG(
 				LogTemp,
 				Warning,
-				TEXT("%s could not execute planned action %s: it has no site of its own to survey, or no duration."),
+				TEXT("%s could not execute planned action %s: it has nothing of its own to look at, or no duration."),
 				*Faction.FactionName,
 				*PlannedAction.ActionId.ToString()
 			);

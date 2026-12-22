@@ -15,6 +15,7 @@ namespace LivingWorldKnowledgeFacade
 		case FSurveyOutcome::EResult::OriginLost: return TEXT("lost, nobody is left where it set out");
 		case FSurveyOutcome::EResult::RouteBroken: return TEXT("stopped, the way on is not there");
 		case FSurveyOutcome::EResult::TooFar: return TEXT("stopped, the way on costs more than its limit");
+		case FSurveyOutcome::EResult::SubjectNotFound: return TEXT("arrived, but did not find whom it was looking for");
 		}
 
 		return TEXT("unknown");
@@ -50,11 +51,15 @@ void ULivingWorldSimSubsystem::ObserveWorldForAllFactions()
 		UE_LOG(
 			LogTemp,
 			Warning,
-			TEXT("Survey | Day: %d | Faction: %s | Action: %s | Site: %s | Way: %s | Result: %s | Got to: %s"),
+			TEXT("%s | Day: %d | Faction: %s | Action: %s | Site: %s | Looking for: %s | Way: %s | Result: %s | Got to: %s"),
+			Outcome.Survey.Job.IsInvestigation() ? TEXT("Investigation") : TEXT("Survey"),
 			SimulationState.SimulatedDayCount,
 			*Outcome.Survey.ObserverId.ToString(),
 			*Outcome.Survey.ActionId.ToString(),
 			*Outcome.Survey.Job.SiteId.ToString(),
+			!Outcome.Survey.Job.IsInvestigation() ? TEXT("the site itself")
+				: Outcome.Survey.Job.SubjectId.IsNone() ? TEXT("whoever is there")
+				: *Outcome.Survey.Job.SubjectId.ToString(),
 			*FString::Join(Route, TEXT(" > ")),
 			LivingWorldKnowledgeFacade::DescribeResult(Outcome.Result),
 			*Outcome.LastSiteId.ToString()
@@ -68,7 +73,11 @@ void ULivingWorldSimSubsystem::ObserveWorldForAllFactions()
 
 		for (const TPair<FFactKey, FKnowledgeReport>& Claim : Faction.Knowledge.Claims)
 		{
-			++CountByFact.FindOrAdd(Claim.Key.FactId);
+			// A report that nobody is there, or no longer where they were, is not one more of them.
+			const bool bNobody =
+				(Claim.Key.FactId == FKnowledgeModel::SitePresenceFactId && !Claim.Value.Value.bValue) ||
+				(Claim.Key.FactId == FKnowledgeModel::FactionSightingFactId && Claim.Value.Value.Entity.Id.IsNone());
+			CountByFact.FindOrAdd(Claim.Key.FactId) += bNobody ? 0 : 1;
 			ReceivedToday += Claim.Value.Hops > 0 && Claim.Value.ReceivedDay == SimulationState.SimulatedDayCount ? 1 : 0;
 		}
 
@@ -212,16 +221,46 @@ FExplorationView ULivingWorldSimSubsystem::MakeExplorationView(const FFactionIns
 		FKnowledgeExploration::FindPresences(SimulationState, Faction),
 		SimulationState.Knowledge.EffortByObserver.Find(Faction.FactionId),
 		SimulationState.Knowledge.Settings,
+		SimulationState.SimulatedDayCount,
 		NeedDefinitions,
 		ActionDefinitions,
-		FPlanningModel(Means).FindUsableSurveys(Faction)
+		FPlanningModel(Means).FindUsableKnowledgeActions(Faction)
 	);
 }
 
 void ULivingWorldSimSubsystem::UpdateExplorationNeeds(FFactionInstanceState& Faction) const
 {
 	const FExplorationView View = MakeExplorationView(Faction);
-	FKnowledgeExploration::WriteCoverage(View, {}, Faction.Resources);
+	FKnowledgeExploration::WriteCoverage(View, {}, 0, Faction.Resources);
+
+	if (bLogEvaluationDetails)
+	{
+		for (const FReadingTarget& Target : View.Targets)
+		{
+			TArray<FString> Areas;
+
+			for (const FBelievedArea& Area : Target.Areas)
+			{
+				Areas.Add(Area.SiteId.ToString());
+			}
+
+			UE_LOG(
+				LogTemp,
+				Warning,
+				TEXT("Investigation target | Day: %d | Faction: %s | Subject: %s | Amount: %s | Look at: %s | Reading: %s | Effort: %d of %d expected"),
+				SimulationState.SimulatedDayCount,
+				*Faction.FactionName,
+				Target.SubjectId.IsNone() ? TEXT("somebody unidentified") : *Target.SubjectId.ToString(),
+				*Target.FactId.ToString(),
+				Areas.IsEmpty() ? TEXT("no trace left") : *FString::Join(Areas, TEXT(", ")),
+				Target.bHasReading
+					? *FString::Printf(TEXT("%d days old, confidence %.3f"), Target.AgeDays, Target.GetConfidence(0))
+					: TEXT("none"),
+				Target.Spent,
+				Target.Required
+			);
+		}
+	}
 
 	for (const UNeedDefinition* Definition : NeedDefinitions)
 	{
@@ -240,21 +279,29 @@ void ULivingWorldSimSubsystem::UpdateExplorationNeeds(FFactionInstanceState& Fac
 		Need->ScoreScaleMultiplier =
 			FKnowledgeExploration::GetScoreScaleMultiplier(Definition, Faction.Curiosity);
 
-		if (bLogEvaluationDetails)
+		const FExplorationNeed* Counted = View.Needs.FindByPredicate(
+			[Definition](const FExplorationNeed& Candidate) { return Candidate.NeedId == Definition->NeedId; });
+
+		if (bLogEvaluationDetails && Counted)
 		{
+			double Known = 0.0;
+			double Reachable = 0.0;
+			FKnowledgeExploration::GetCoverage(View, *Counted, {}, 0, Known, Reachable);
 			UE_LOG(
 				LogTemp,
 				Warning,
-				TEXT("Exploration | Day: %d | Faction: %s | Need: %s | Known: %.2f of %d sites within reach | Open: %d | Curiosity: %.2f, score scale x%.2f%s"),
+				TEXT("Exploration | Day: %d | Faction: %s | Need: %s | Known: %.2f of %.2f | Sites within reach: %d, open: %d | Factions to investigate: %d | Curiosity: %.2f, score scale x%.2f%s"),
 				SimulationState.SimulatedDayCount,
 				*Faction.FactionName,
 				*Need->NeedId.ToString(),
-				View.KnownCredit,
+				Known,
+				Reachable,
 				View.Sites.Num(),
 				View.OpenSites.Num(),
+				View.Targets.Num(),
 				Faction.Curiosity,
 				Need->ScoreScaleMultiplier,
-				View.Sites.IsEmpty() ? TEXT(" | no survey it has the means for") : TEXT("")
+				Reachable <= 0.0 ? TEXT(" | nothing it has the means to find out") : TEXT("")
 			);
 		}
 	}
