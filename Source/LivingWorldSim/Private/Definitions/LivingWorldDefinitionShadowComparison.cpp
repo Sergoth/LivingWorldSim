@@ -9,6 +9,8 @@
 #include "Data/SimulationRuleDefinition.h"
 #include "Data/StatDefinition.h"
 #include "Data/TerritoryControlRulesDefinition.h"
+#include "Data/TraitDefinition.h"
+#include "Data/TraitPackageDefinition.h"
 #include "Data/UnitDefinition.h"
 #include "Definitions/LivingWorldDefinitionRegistry.h"
 
@@ -147,6 +149,8 @@ FLivingWorldDefinitionShadowReport FLivingWorldDefinitionShadowComparison::Compa
 	CompareCategory(Registry.GetStatDefinitions(), Legacy.Stats, ECategory::Stat, TEXT("StatDefinitions"), false, Report);
 	CompareCategory(Registry.GetSimulationRuleDefinitions(), Legacy.SimulationRules, ECategory::SimulationRule, TEXT("SimulationRuleDefinitions"), true, Report);
 	CompareCategory(Registry.GetEvaluationRuleDefinitions(), Legacy.EvaluationRules, ECategory::EvaluationRule, TEXT("EvaluationRuleDefinitions"), true, Report);
+	CompareCategory(Registry.GetTraitDefinitions(), Legacy.Traits, ECategory::Trait, TEXT("TraitDefinitions"), false, Report);
+	CompareCategory(Registry.GetTraitPackageDefinitions(), Legacy.TraitPackages, ECategory::TraitPackage, TEXT("TraitPackageDefinitions"), false, Report);
 
 	const UTerritoryControlRulesDefinition* RegistryTerritory = Registry.GetSelectedTerritoryRules();
 	if (RegistryTerritory != Legacy.TerritoryRules)

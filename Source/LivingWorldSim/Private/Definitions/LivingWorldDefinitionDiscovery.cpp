@@ -11,6 +11,8 @@
 #include "Data/SimulationRuleDefinition.h"
 #include "Data/StatDefinition.h"
 #include "Data/TerritoryControlRulesDefinition.h"
+#include "Data/TraitDefinition.h"
+#include "Data/TraitPackageDefinition.h"
 #include "Data/UnitDefinition.h"
 #include "Data/WorldGeographyDefinition.h"
 #include "Definitions/LivingWorldDefinitionIdentity.h"
@@ -34,7 +36,9 @@ namespace
 			{ ELivingWorldDefinitionCategory::TerritoryRules, TEXT("TerritoryControlRulesDefinition"), UTerritoryControlRulesDefinition::StaticClass(), TEXT("/Game/DataAssets/Rules/TerritoryRules") },
 			{ ELivingWorldDefinitionCategory::Scenario, TEXT("ScenarioDefinition"), UScenarioDefinition::StaticClass(), TEXT("/Game/DataAssets/Scenarios") },
 			{ ELivingWorldDefinitionCategory::Geography, TEXT("WorldGeographyDefinition"), UWorldGeographyDefinition::StaticClass(), TEXT("/Game/DataAssets/Geography") },
-			{ ELivingWorldDefinitionCategory::ContentSet, TEXT("LivingWorldContentSetDefinition"), ULivingWorldContentSetDefinition::StaticClass(), TEXT("/Game/DataAssets/ContentSets") }
+			{ ELivingWorldDefinitionCategory::ContentSet, TEXT("LivingWorldContentSetDefinition"), ULivingWorldContentSetDefinition::StaticClass(), TEXT("/Game/DataAssets/ContentSets") },
+			{ ELivingWorldDefinitionCategory::Trait, TEXT("TraitDefinition"), UTraitDefinition::StaticClass(), TEXT("/Game/DataAssets/Traits") },
+			{ ELivingWorldDefinitionCategory::TraitPackage, TEXT("TraitPackageDefinition"), UTraitPackageDefinition::StaticClass(), TEXT("/Game/DataAssets/TraitPackages") }
 		};
 		return Contracts;
 	}

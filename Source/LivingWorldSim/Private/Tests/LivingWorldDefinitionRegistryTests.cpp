@@ -10,6 +10,8 @@
 #include "Data/SimulationRuleDefinition.h"
 #include "Data/StatDefinition.h"
 #include "Data/TerritoryControlRulesDefinition.h"
+#include "Data/TraitDefinition.h"
+#include "Data/TraitPackageDefinition.h"
 #include "Data/UnitDefinition.h"
 #include "Data/WorldGeographyDefinition.h"
 #include "Definitions/LivingWorldDefinitionBundles.h"
@@ -21,6 +23,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UnrealType.h"
 
+#include <limits>
 #include <type_traits>
 #include <utility>
 
@@ -1604,6 +1607,87 @@ bool FLivingWorldRegistryEvaluationRulePriorityTest::RunTest(
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldRegistryTraitTest,
+	"LivingWorldSim.Definitions.Registry.TraitsAndPackages",
+	DefinitionRegistryTestFlags
+)
+
+bool FLivingWorldRegistryTraitTest::RunTest(const FString& Parameters)
+{
+	using ECode = ELivingWorldDefinitionDiagnosticCode;
+	struct FTraitGraph : FCompleteGraph
+	{
+		UTraitDefinition* Bold = MakeDefinition<UTraitDefinition>(Owner.Get(), TEXT("RegistryBold"));
+		UTraitDefinition* Calm = MakeDefinition<UTraitDefinition>(Owner.Get(), TEXT("RegistryCalm"));
+		UTraitPackageDefinition* Oath = MakeDefinition<UTraitPackageDefinition>(Owner.Get(), TEXT("RegistryOath"));
+
+		FTraitGraph()
+		{
+			Bold->TraitId = TEXT("Trait.Bold");
+			Calm->TraitId = TEXT("Trait.Calm");
+			Oath->PackageId = TEXT("Package.Oath");
+			FTraitEffect Effect;
+			// Any existing tag will do, the registry does not know what targets mean.
+			Effect.Target = FGameplayTag::RequestGameplayTag(TEXT("Unit.Labor"));
+			Effect.Amount = -0.5f;
+			Effect.Conditions.AddDefaulted_GetRef().Trait = Calm;
+			Bold->Effects = { Effect };
+			Oath->Traits.AddDefaulted_GetRef().Trait = Bold;
+			Oath->Traits.AddDefaulted_GetRef().Trait = Calm;
+			Input.Traits = { Calm, Bold };
+			Input.TraitPackages = { Oath };
+		}
+	};
+
+	{
+		FTraitGraph Graph;
+		FLivingWorldDefinitionRegistry Registry;
+		TArray<FLivingWorldDefinitionDiagnostic> Diagnostics;
+		TestTrue(TEXT("Traits and packages build"), Build(Graph.Input, Registry, Diagnostics));
+		TestTrue(TEXT("...and are found by ID"), Registry.FindTraitById(TEXT("Trait.Bold")) == Graph.Bold &&
+			Registry.FindTraitPackageById(TEXT("Package.Oath")) == Graph.Oath);
+		TestTrue(TEXT("...in canonical order"), Registry.GetTraitDefinitions().Num() == 2 &&
+			Registry.GetTraitDefinitions()[0] == Graph.Bold);
+	}
+
+	struct FCase
+	{
+		const TCHAR* Label;
+		ECode Code;
+		TFunction<void(FTraitGraph&)> Break;
+	};
+	const FCase Cases[] = {
+		{ TEXT("trait without an ID"), ECode::MissingSemanticId, [](FTraitGraph& G) { G.Bold->TraitId = NAME_None; } },
+		{ TEXT("two traits with one ID"), ECode::DuplicateSemanticId, [](FTraitGraph& G) { G.Bold->TraitId = G.Calm->TraitId; } },
+		{ TEXT("two packages with one ID"), ECode::DuplicateSemanticId, [](FTraitGraph& G)
+			{
+				UTraitPackageDefinition* Twin = MakeDefinition<UTraitPackageDefinition>(G.Owner.Get(), TEXT("RegistryTwin"));
+				Twin->PackageId = G.Oath->PackageId;
+				G.Input.TraitPackages.Add(Twin);
+			} },
+		{ TEXT("effect without a target"), ECode::InvalidAuthoredValue, [](FTraitGraph& G) { G.Bold->Effects[0].Target = FGameplayTag(); } },
+		{ TEXT("amount that is no number"), ECode::InvalidAuthoredValue,
+			[](FTraitGraph& G) { G.Bold->Effects[0].Amount = std::numeric_limits<float>::quiet_NaN(); } },
+		{ TEXT("empty condition"), ECode::MissingDependency, [](FTraitGraph& G) { G.Bold->Effects[0].Conditions[0].Trait = nullptr; } },
+		{ TEXT("trait outside the active sets"), ECode::MissingDependency, [](FTraitGraph& G) { G.Input.Traits.Remove(G.Calm); } },
+		{ TEXT("empty package row"), ECode::MissingDependency, [](FTraitGraph& G) { G.Oath->Traits[0].Trait = nullptr; } },
+		{ TEXT("trait twice in a package"), ECode::InvalidAuthoredValue, [](FTraitGraph& G) { G.Oath->Traits[1].Trait = G.Bold; } },
+		{ TEXT("no strength"), ECode::InvalidAuthoredValue, [](FTraitGraph& G) { G.Oath->Traits[0].Strength = 0.f; } },
+		{ TEXT("negative strength"), ECode::InvalidAuthoredValue, [](FTraitGraph& G) { G.Oath->Traits[0].Strength = -1.f; } },
+	};
+	for (const FCase& Case : Cases)
+	{
+		FTraitGraph Graph;
+		Case.Break(Graph);
+		FLivingWorldDefinitionRegistry Registry;
+		TArray<FLivingWorldDefinitionDiagnostic> Diagnostics;
+		TestFalse(*FString::Printf(TEXT("Refused: %s"), Case.Label), Build(Graph.Input, Registry, Diagnostics));
+		TestTrue(*FString::Printf(TEXT("...with the right reason: %s"), Case.Label), HasCode(Diagnostics, Case.Code));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLivingWorldRegistryActivationSchemaReflectionTest,
 	"LivingWorldSim.Definitions.Registry.ActivationSchemaReflection",
 	DefinitionRegistryTestFlags
@@ -1694,7 +1778,9 @@ bool FLivingWorldRegistryBundleMetadataContractTest::RunTest(
 		TEXT("Stats"),
 		TEXT("SimulationRules"),
 		TEXT("EvaluationRules"),
-		TEXT("TerritoryRules")
+		TEXT("TerritoryRules"),
+		TEXT("Traits"),
+		TEXT("TraitPackages")
 	};
 	for (const FName PropertyName : BundledProperties)
 	{

@@ -14,6 +14,8 @@ class UScenarioDefinition;
 class USimulationRuleDefinition;
 class UStatDefinition;
 class UTerritoryControlRulesDefinition;
+class UTraitDefinition;
+class UTraitPackageDefinition;
 class UUnitDefinition;
 class UWorldGeographyDefinition;
 
@@ -182,6 +184,12 @@ struct LIVINGWORLDSIM_API FLivingWorldDefinitionRegistryInput
 	TArray<TObjectPtr<UTerritoryControlRulesDefinition>> TerritoryRules;
 
 	UPROPERTY()
+	TArray<TObjectPtr<UTraitDefinition>> Traits;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UTraitPackageDefinition>> TraitPackages;
+
+	UPROPERTY()
 	TObjectPtr<UScenarioDefinition> ActiveScenario = nullptr;
 
 	UPROPERTY()
@@ -226,6 +234,8 @@ public:
 	TLivingWorldConstDefinitionView<USimulationRuleDefinition> GetSimulationRuleDefinitions() const;
 	TLivingWorldConstDefinitionView<UEvaluationRuleDefinition> GetEvaluationRuleDefinitions() const;
 	TLivingWorldConstDefinitionView<UTerritoryControlRulesDefinition> GetTerritoryRuleDefinitions() const;
+	TLivingWorldConstDefinitionView<UTraitDefinition> GetTraitDefinitions() const;
+	TLivingWorldConstDefinitionView<UTraitPackageDefinition> GetTraitPackageDefinitions() const;
 
 	const UResourceDefinition* FindResourceById(FName ResourceId) const;
 	const UNeedDefinition* FindNeedById(FName NeedId) const;
@@ -236,6 +246,8 @@ public:
 	const USimulationRuleDefinition* FindSimulationRuleById(FName RuleId) const;
 	const UEvaluationRuleDefinition* FindEvaluationRuleById(FName RuleId) const;
 	const UTerritoryControlRulesDefinition* FindTerritoryRulesById(FName TerritoryRulesId) const;
+	const UTraitDefinition* FindTraitById(FName TraitId) const;
+	const UTraitPackageDefinition* FindTraitPackageById(FName PackageId) const;
 
 	const UScenarioDefinition* GetActiveScenario() const;
 	const UWorldGeographyDefinition* GetActiveGeography() const;
@@ -293,6 +305,12 @@ private:
 	TArray<TObjectPtr<UTerritoryControlRulesDefinition>> TerritoryRuleDefinitions;
 
 	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTraitDefinition>> TraitDefinitions;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTraitPackageDefinition>> TraitPackageDefinitions;
+
+	UPROPERTY(Transient)
 	TMap<FName, TObjectPtr<UResourceDefinition>> ResourcesById;
 
 	UPROPERTY(Transient)
@@ -318,6 +336,12 @@ private:
 
 	UPROPERTY(Transient)
 	TMap<FName, TObjectPtr<UTerritoryControlRulesDefinition>> TerritoryRulesById;
+
+	UPROPERTY(Transient)
+	TMap<FName, TObjectPtr<UTraitDefinition>> TraitsById;
+
+	UPROPERTY(Transient)
+	TMap<FName, TObjectPtr<UTraitPackageDefinition>> TraitPackagesById;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UScenarioDefinition> ActiveScenario = nullptr;

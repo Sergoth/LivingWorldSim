@@ -10,6 +10,8 @@
 #include "Data/SimulationRuleDefinition.h"
 #include "Data/StatDefinition.h"
 #include "Data/TerritoryControlRulesDefinition.h"
+#include "Data/TraitDefinition.h"
+#include "Data/TraitPackageDefinition.h"
 #include "Data/UnitDefinition.h"
 #include "Data/WorldGeographyDefinition.h"
 #include "Definitions/LivingWorldDefinitionBundles.h"
@@ -85,6 +87,8 @@ namespace LivingWorldDefinitionLoader
 		case ECategory::SimulationRule: return AddTyped(Object, Input.SimulationRules);
 		case ECategory::EvaluationRule: return AddTyped(Object, Input.EvaluationRules);
 		case ECategory::TerritoryRules: return AddTyped(Object, Input.TerritoryRules);
+		case ECategory::Trait: return AddTyped(Object, Input.Traits);
+		case ECategory::TraitPackage: return AddTyped(Object, Input.TraitPackages);
 		default: return false;
 		}
 	}

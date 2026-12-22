@@ -273,6 +273,8 @@ FLivingWorldContentSetNode FLivingWorldContentSetGraph::MakeNode(
 	AddMembers(ContentSet.SimulationRules, ECategory::SimulationRule, TEXT("SimulationRules"), ResolveId, Node.Members);
 	AddMembers(ContentSet.EvaluationRules, ECategory::EvaluationRule, TEXT("EvaluationRules"), ResolveId, Node.Members);
 	AddMembers(ContentSet.TerritoryRules, ECategory::TerritoryRules, TEXT("TerritoryRules"), ResolveId, Node.Members);
+	AddMembers(ContentSet.Traits, ECategory::Trait, TEXT("Traits"), ResolveId, Node.Members);
+	AddMembers(ContentSet.TraitPackages, ECategory::TraitPackage, TEXT("TraitPackages"), ResolveId, Node.Members);
 	return Node;
 }
 

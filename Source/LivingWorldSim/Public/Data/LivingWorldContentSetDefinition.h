@@ -14,6 +14,8 @@ class UResourceDefinition;
 class USimulationRuleDefinition;
 class UStatDefinition;
 class UTerritoryControlRulesDefinition;
+class UTraitDefinition;
+class UTraitPackageDefinition;
 class UUnitDefinition;
 
 /**
@@ -90,4 +92,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Content Set|Definitions", meta = (AssetBundles = "Definitions", ToolTip = "Territory Rule profiles available for Scenario selection. Array order establishes no precedence."))
 	TArray<TSoftObjectPtr<UTerritoryControlRulesDefinition>> TerritoryRules;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Content Set|Definitions", meta = (AssetBundles = "Definitions", ToolTip = "Traits available when this Content Set is activated. Array order establishes no precedence."))
+	TArray<TSoftObjectPtr<UTraitDefinition>> Traits;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Content Set|Definitions", meta = (AssetBundles = "Definitions", ToolTip = "Trait packages available when this Content Set is activated. Array order establishes no precedence."))
+	TArray<TSoftObjectPtr<UTraitPackageDefinition>> TraitPackages;
 };

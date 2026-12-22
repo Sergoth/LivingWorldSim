@@ -9,6 +9,8 @@
 #include "Data/SimulationRuleDefinition.h"
 #include "Data/StatDefinition.h"
 #include "Data/TerritoryControlRulesDefinition.h"
+#include "Data/TraitDefinition.h"
+#include "Data/TraitPackageDefinition.h"
 #include "Data/UnitDefinition.h"
 #include "Data/WorldGeographyDefinition.h"
 
@@ -512,6 +514,84 @@ namespace LivingWorldDefinitionRegistry
 		));
 	}
 
+	void ValidateTraits(
+		const FLivingWorldDefinitionRegistry& Registry,
+		const TSet<const UObject*>& UnavailableObjects,
+		TArray<FLivingWorldDefinitionDiagnostic>& Diagnostics
+	)
+	{
+		using ECategory = ELivingWorldDefinitionCategory;
+
+		const TSet<const UTraitDefinition*> Traits = MakeActiveSet(Registry.GetTraitDefinitions());
+		auto Invalid = [&Diagnostics](
+			const UObject* Owner, const FName OwnerId, const ECategory Category,
+			const FString& PropertyPath, const int32 Index, const FString& Problem)
+		{
+			Diagnostics.Add(MakeDiagnostic(
+				ELivingWorldDefinitionDiagnosticCode::InvalidAuthoredValue,
+				FString::Printf(TEXT("%s '%s': %s %s."), *GetCategoryName(Category).ToString(),
+					*OwnerId.ToString(), *PropertyPath, *Problem),
+				Owner, Owner, FName(*PropertyPath), OwnerId, Category, Index, PropertyPath));
+		};
+
+		for (const UTraitDefinition* Trait : Registry.GetTraitDefinitions())
+		{
+			for (int32 Index = 0; Index < Trait->Effects.Num(); ++Index)
+			{
+				const FTraitEffect& Effect = Trait->Effects[Index];
+				const FString Path = FString::Printf(TEXT("Effects[%d]"), Index);
+
+				if (!Effect.Target.IsValid())
+				{
+					Invalid(Trait, Trait->TraitId, ECategory::Trait, Path + TEXT(".Target"), Index, TEXT("is not set"));
+				}
+				if (!FMath::IsFinite(Effect.Amount))
+				{
+					Invalid(Trait, Trait->TraitId, ECategory::Trait, Path + TEXT(".Amount"), Index, TEXT("is not a number"));
+				}
+
+				for (int32 ConditionIndex = 0; ConditionIndex < Effect.Conditions.Num(); ++ConditionIndex)
+				{
+					const UTraitDefinition* Needed = Effect.Conditions[ConditionIndex].Trait;
+					if (!Traits.Contains(Needed))
+					{
+						AddDependencyDiagnostic(Trait, Trait->TraitId,
+							FString::Printf(TEXT("%s.Conditions[%d].Trait"), *Path, ConditionIndex),
+							ConditionIndex, Needed, ECategory::Trait, UnavailableObjects, Diagnostics);
+					}
+				}
+			}
+		}
+
+		for (const UTraitPackageDefinition* Package : Registry.GetTraitPackageDefinitions())
+		{
+			TSet<const UTraitDefinition*> Seen;
+			for (int32 Index = 0; Index < Package->Traits.Num(); ++Index)
+			{
+				const FTraitPackageEntry& Entry = Package->Traits[Index];
+				const FString Path = FString::Printf(TEXT("Traits[%d]"), Index);
+
+				if (!Traits.Contains(Entry.Trait))
+				{
+					AddDependencyDiagnostic(Package, Package->PackageId, Path + TEXT(".Trait"),
+						Index, Entry.Trait, ECategory::Trait, UnavailableObjects, Diagnostics);
+				}
+				else if (Seen.Contains(Entry.Trait))
+				{
+					Invalid(Package, Package->PackageId, ECategory::TraitPackage, Path + TEXT(".Trait"), Index,
+						FString::Printf(TEXT("repeats trait '%s'"), *Entry.Trait->TraitId.ToString()));
+				}
+				Seen.Add(Entry.Trait);
+
+				if (!FMath::IsFinite(Entry.Strength) || Entry.Strength <= 0.f)
+				{
+					Invalid(Package, Package->PackageId, ECategory::TraitPackage, Path + TEXT(".Strength"), Index,
+						TEXT("must be above 0"));
+				}
+			}
+		}
+	}
+
 	void ValidateDefinitionDependencies(
 		const FLivingWorldDefinitionRegistry& Registry,
 		const TSet<const UObject*>& UnavailableObjects,
@@ -799,6 +879,8 @@ namespace LivingWorldDefinitionRegistry
 				);
 			}
 		}
+
+		ValidateTraits(Registry, UnavailableObjects, Diagnostics);
 	}
 
 	void ValidateDerivedStatCycles(
@@ -1117,6 +1199,8 @@ namespace LivingWorldDefinitionRegistry
 		AddActiveProvenanceObjects(Registry.GetSimulationRuleDefinitions(), ELivingWorldDefinitionCategory::SimulationRule, ActiveObjects);
 		AddActiveProvenanceObjects(Registry.GetEvaluationRuleDefinitions(), ELivingWorldDefinitionCategory::EvaluationRule, ActiveObjects);
 		AddActiveProvenanceObjects(Registry.GetTerritoryRuleDefinitions(), ELivingWorldDefinitionCategory::TerritoryRules, ActiveObjects);
+		AddActiveProvenanceObjects(Registry.GetTraitDefinitions(), ELivingWorldDefinitionCategory::Trait, ActiveObjects);
+		AddActiveProvenanceObjects(Registry.GetTraitPackageDefinitions(), ELivingWorldDefinitionCategory::TraitPackage, ActiveObjects);
 
 		if (Registry.GetActiveScenario())
 		{
@@ -1253,6 +1337,8 @@ bool FLivingWorldDefinitionRegistry::IsEmpty() const
 		&& SimulationRuleDefinitions.IsEmpty()
 		&& EvaluationRuleDefinitions.IsEmpty()
 		&& TerritoryRuleDefinitions.IsEmpty()
+		&& TraitDefinitions.IsEmpty()
+		&& TraitPackageDefinitions.IsEmpty()
 		&& !ActiveScenario
 		&& !ActiveGeography
 		&& !SelectedTerritoryRules
@@ -1319,6 +1405,18 @@ FLivingWorldDefinitionRegistry::GetTerritoryRuleDefinitions() const
 	);
 }
 
+TLivingWorldConstDefinitionView<UTraitDefinition>
+FLivingWorldDefinitionRegistry::GetTraitDefinitions() const
+{
+	return TLivingWorldConstDefinitionView<UTraitDefinition>(TraitDefinitions);
+}
+
+TLivingWorldConstDefinitionView<UTraitPackageDefinition>
+FLivingWorldDefinitionRegistry::GetTraitPackageDefinitions() const
+{
+	return TLivingWorldConstDefinitionView<UTraitPackageDefinition>(TraitPackageDefinitions);
+}
+
 const UResourceDefinition* FLivingWorldDefinitionRegistry::FindResourceById(
 	FName ResourceId
 ) const
@@ -1382,6 +1480,19 @@ FLivingWorldDefinitionRegistry::FindTerritoryRulesById(FName TerritoryRulesId) c
 {
 	const TObjectPtr<UTerritoryControlRulesDefinition>* Found =
 		TerritoryRulesById.Find(TerritoryRulesId);
+	return Found ? Found->Get() : nullptr;
+}
+
+const UTraitDefinition* FLivingWorldDefinitionRegistry::FindTraitById(FName TraitId) const
+{
+	const TObjectPtr<UTraitDefinition>* Found = TraitsById.Find(TraitId);
+	return Found ? Found->Get() : nullptr;
+}
+
+const UTraitPackageDefinition*
+FLivingWorldDefinitionRegistry::FindTraitPackageById(FName PackageId) const
+{
+	const TObjectPtr<UTraitPackageDefinition>* Found = TraitPackagesById.Find(PackageId);
 	return Found ? Found->Get() : nullptr;
 }
 
@@ -1497,7 +1608,9 @@ bool FLivingWorldDefinitionRegistry::Build(
 		+ Input.Stats.Num()
 		+ Input.SimulationRules.Num()
 		+ Input.EvaluationRules.Num()
-		+ Input.TerritoryRules.Num();
+		+ Input.TerritoryRules.Num()
+		+ Input.Traits.Num()
+		+ Input.TraitPackages.Num();
 	if (DefinitionCount == 0 && !Input.ActiveScenario && !Input.ActiveGeography)
 	{
 		OutDiagnostics.Add(MakeDiagnostic(
@@ -1526,6 +1639,8 @@ bool FLivingWorldDefinitionRegistry::Build(
 	GatherIdentityCandidates(Input.SimulationRules, ELivingWorldDefinitionCategory::SimulationRule, SeenIdentityObjects, IdentityCandidates);
 	GatherIdentityCandidates(Input.EvaluationRules, ELivingWorldDefinitionCategory::EvaluationRule, SeenIdentityObjects, IdentityCandidates);
 	GatherIdentityCandidates(Input.TerritoryRules, ELivingWorldDefinitionCategory::TerritoryRules, SeenIdentityObjects, IdentityCandidates);
+	GatherIdentityCandidates(Input.Traits, ELivingWorldDefinitionCategory::Trait, SeenIdentityObjects, IdentityCandidates);
+	GatherIdentityCandidates(Input.TraitPackages, ELivingWorldDefinitionCategory::TraitPackage, SeenIdentityObjects, IdentityCandidates);
 	GatherIdentityRoot(Input.ActiveScenario, ELivingWorldDefinitionCategory::Scenario, SeenIdentityObjects, IdentityCandidates);
 	GatherIdentityRoot(Input.ActiveGeography, ELivingWorldDefinitionCategory::Geography, SeenIdentityObjects, IdentityCandidates);
 
@@ -1576,6 +1691,14 @@ bool FLivingWorldDefinitionRegistry::Build(
 		},
 		UnavailableObjects, Candidate.TerritoryRuleDefinitions,
 		Candidate.TerritoryRulesById, OutDiagnostics, TEXT("TerritoryRulesId"));
+	BuildCategory(Input.Traits, ELivingWorldDefinitionCategory::Trait,
+		[](const UTraitDefinition* Definition) { return Definition->TraitId; },
+		UnavailableObjects, Candidate.TraitDefinitions, Candidate.TraitsById,
+		OutDiagnostics, TEXT("TraitId"));
+	BuildCategory(Input.TraitPackages, ELivingWorldDefinitionCategory::TraitPackage,
+		[](const UTraitPackageDefinition* Definition) { return Definition->PackageId; },
+		UnavailableObjects, Candidate.TraitPackageDefinitions, Candidate.TraitPackagesById,
+		OutDiagnostics, TEXT("PackageId"));
 
 	SortRuleDefinitions(
 		Candidate.SimulationRuleDefinitions,

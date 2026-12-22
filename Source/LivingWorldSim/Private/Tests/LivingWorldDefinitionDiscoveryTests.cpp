@@ -122,13 +122,13 @@ bool FLivingWorldDiscoveryConfigurationTest::RunTest(const FString& Parameters)
 {
 	const UAssetManagerSettings* Settings = GetDefault<UAssetManagerSettings>();
 	TArray<FLivingWorldDefinitionDiagnostic> Diagnostics;
-	TestTrue(TEXT("All twelve narrow type contracts are configured"),
+	TestTrue(TEXT("All fourteen narrow type contracts are configured"),
 		FLivingWorldDefinitionDiscovery::AuditConfiguration(
 			Settings->PrimaryAssetTypesToScan,
 			Diagnostics));
 	TestEqual(TEXT("No configuration diagnostics"), Diagnostics.Num(), 0);
-	TestEqual(TEXT("Twelve LivingWorldSim type contracts"),
-		FLivingWorldDefinitionDiscovery::GetContracts().Num(), 12);
+	TestEqual(TEXT("Fourteen LivingWorldSim type contracts"),
+		FLivingWorldDefinitionDiscovery::GetContracts().Num(), 14);
 	return true;
 }
 
@@ -153,7 +153,8 @@ bool FLivingWorldDiscoveryInventoryTest::RunTest(const FString& Parameters)
 		{ TEXT("UnitDefinition"), 4 + 3 }, { TEXT("StatDefinition"), 7 + 7 },
 		{ TEXT("SimulationRuleDefinition"), 1 + 1 }, { TEXT("EvaluationRuleDefinition"), 1 + 1 },
 		{ TEXT("TerritoryControlRulesDefinition"), 1 }, { TEXT("ScenarioDefinition"), 1 + 1 },
-		{ TEXT("WorldGeographyDefinition"), 2 + 1 }, { TEXT("LivingWorldContentSetDefinition"), 2 + 1 }
+		{ TEXT("WorldGeographyDefinition"), 2 + 1 }, { TEXT("LivingWorldContentSetDefinition"), 2 + 1 },
+		{ TEXT("TraitDefinition"), 0 }, { TEXT("TraitPackageDefinition"), 0 }
 	};
 	for (const FExpectedCount& Expected : Counts)
 	{
@@ -382,7 +383,7 @@ bool FLivingWorldDiscoveryMissingConfigurationTest::RunTest(const FString& Param
 	TArray<FLivingWorldDefinitionDiagnostic> Diagnostics;
 	TestFalse(TEXT("Missing configuration fails"),
 		FLivingWorldDefinitionDiscovery::AuditConfiguration(Empty, Diagnostics));
-	TestEqual(TEXT("Every missing type is diagnosed"), Diagnostics.Num(), 12);
+	TestEqual(TEXT("Every missing type is diagnosed"), Diagnostics.Num(), 14);
 	TestTrue(TEXT("Missing configuration uses stable code"),
 		Diagnostics.ContainsByPredicate(
 			[](const FLivingWorldDefinitionDiagnostic& Diagnostic)
