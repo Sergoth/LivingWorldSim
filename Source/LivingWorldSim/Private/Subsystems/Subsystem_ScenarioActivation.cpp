@@ -209,6 +209,8 @@ FScenarioStagingDefinitions ULivingWorldSimSubsystem::MakeLegacyStagingDefinitio
 	Definitions.Actions = ActionDefinitions;
 	Definitions.Units = UnitDefinitions;
 	Definitions.Stats = StatDefinitions;
+	Definitions.EvaluationRules = EvaluationRuleDefinitions;
+	Definitions.SimulationRules = SimulationRuleDefinitions;
 	Definitions.TerritoryRules = TerritoryControlRules;
 	return Definitions;
 }
@@ -371,6 +373,10 @@ void ULivingWorldSimSubsystem::HandleScenarioActivationLoadComplete(
 	const TArray<TObjectPtr<UActionDefinition>> Actions = ToObjectArray(Candidate.GetActionDefinitions());
 	const TArray<TObjectPtr<UUnitDefinition>> Units = ToObjectArray(Candidate.GetUnitDefinitions());
 	const TArray<TObjectPtr<UStatDefinition>> Stats = ToObjectArray(Candidate.GetStatDefinitions());
+	const TArray<TObjectPtr<UEvaluationRuleDefinition>> EvaluationRules =
+		ToObjectArray(Candidate.GetEvaluationRuleDefinitions());
+	const TArray<TObjectPtr<USimulationRuleDefinition>> SimulationRules =
+		ToObjectArray(Candidate.GetSimulationRuleDefinitions());
 
 	FScenarioStagingDefinitions StagingDefinitions;
 	StagingDefinitions.Resources = Resources;
@@ -379,6 +385,8 @@ void ULivingWorldSimSubsystem::HandleScenarioActivationLoadComplete(
 	StagingDefinitions.Actions = Actions;
 	StagingDefinitions.Units = Units;
 	StagingDefinitions.Stats = Stats;
+	StagingDefinitions.EvaluationRules = EvaluationRules;
+	StagingDefinitions.SimulationRules = SimulationRules;
 	StagingDefinitions.TerritoryRules = Candidate.GetSelectedTerritoryRules();
 
 	FLivingWorldSimulationState StagedState = SimulationState;
@@ -392,6 +400,7 @@ void ULivingWorldSimSubsystem::HandleScenarioActivationLoadComplete(
 	// Commit registry and state together. The registry becomes the active definitions.
 	InstallDefinitionRegistry(Candidate, ELivingWorldDefinitionSource::ContentSets);
 	SimulationState = MoveTemp(StagedState);
+	RememberScenario(*ActiveDefinitionRegistry.GetActiveScenario());
 	ClearPlanCommitments();
 
 	UE_LOG(LogLivingWorldDefinitions, Display,

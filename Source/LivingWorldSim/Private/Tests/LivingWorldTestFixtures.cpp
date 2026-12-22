@@ -594,6 +594,47 @@ FString FLivingWorldPlannerTestFixture::FingerprintFaction(
 		);
 	}
 
+	// Sorted, because a map's order is not part of the state.
+	TArray<FString> Claims;
+
+	TArray<TPair<FFactKey, FKnowledgeReport>> HeldReports = Faction.Knowledge.Claims.Array();
+	HeldReports.Append(Faction.Knowledge.Announcements.Array());
+
+	for (const TPair<FFactKey, FKnowledgeReport>& Claim : HeldReports)
+	{
+		const FKnowledgeReport& Report = Claim.Value;
+		FString Routes;
+		for (const FKnownRoute& Route : Report.Value.Routes)
+		{
+			Routes += FString::Printf(TEXT("%s=%.6f,"), *Route.ToSiteId.ToString(), Route.Cost);
+		}
+		Claims.Add(FString::Printf(
+			TEXT("|K:%s:%s:%s:%d:%.6f:%d:%s:%s:%s:%s:%s:%d:%.6f:%.6f:%d:%d:%s:%d:%d"),
+			*Claim.Key.Subject.Kind.ToString(),
+			*Claim.Key.Subject.Id.ToString(),
+			*Claim.Key.FactId.ToString(),
+			static_cast<int32>(Report.Value.Kind),
+			Report.Value.Number,
+			Report.Value.bValue ? 1 : 0,
+			*Report.Value.Tags.ToStringSimple(),
+			*Report.Value.Entity.Kind.ToString(),
+			*Report.Value.Entity.Id.ToString(),
+			*Routes,
+			*Report.OriginId.ToString(),
+			Report.ObservedDay,
+			Report.SourceReliability,
+			Report.PathReliability,
+			static_cast<int32>(Report.Method),
+			Report.Hops,
+			*Report.ViaId.ToString(),
+			Report.ReceivedDay,
+			static_cast<int32>(Report.InformationControl)
+		));
+	}
+
+	Claims.Sort();
+	Fingerprint += FString::Join(Claims, TEXT(""));
+
 	return Fingerprint;
 }
 

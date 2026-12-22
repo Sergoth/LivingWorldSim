@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Types/KnowledgeTypes.h"
 #include "Types/ResourceTypes.h"
 #include "FactionTypes.generated.h"
 
@@ -26,6 +27,13 @@ struct FFactionNeedState
 	/** Cost of spending one day in the current shortfall (see UNeedDefinition::DeficitExposureWeight). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	float DeficitExposure = 0.f;
+
+	/**
+	 * Factor on UNeedDefinition::NeedScoreScale for this faction. 1 unless the need
+	 * is a knowledge need and the faction is curious.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+	float ScoreScaleMultiplier = 1.f;
 };
 
 USTRUCT(BlueprintType)
@@ -120,6 +128,10 @@ struct FActiveFactionAction
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	TArray<FAssignedUnitAmount> AssignedUnits;
 
+	/** What the action is finding out. Empty for ordinary actions. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FKnowledgeJob KnowledgeJob;
+
 	FActiveFactionAction()
 	{
 		ActionInstanceId = FGuid::NewGuid();
@@ -154,4 +166,38 @@ struct FFactionInstanceState
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	TArray<FActiveFactionAction> ActiveActions;
+
+	/** What this faction believes. Empty unless the scenario enables knowledge. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FKnowledgeBook Knowledge;
+
+	/**
+	 * What kind of faction this really is. Others only know it once they have
+	 * observed it. Empty unless the scenario enables knowledge.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FGameplayTagContainer EntityTags;
+
+	/** Facts this faction guards differently from the scenario's default. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	TArray<FInformationControlOverride> InformationControls;
+
+	/**
+	 * Decides in which order others number several unknown groups they first see on one
+	 * morning. Made from how the faction starts, never from its ID or its place in a list,
+	 * and hidden, because it is nobody's business. 0 unless the scenario enables knowledge.
+	 */
+	UPROPERTY()
+	uint64 BannerKey = 0;
+
+	/** What this faction announces about itself, and who may be told the rest. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	TArray<FMetricDisclosure> Disclosure;
+
+	/**
+	 * How much more than others this faction wants to know, from 0 to 1. Starts at
+	 * the authored value. Leader traits can change it later: it is read every day.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knowledge")
+	float Curiosity = 0.f;
 };

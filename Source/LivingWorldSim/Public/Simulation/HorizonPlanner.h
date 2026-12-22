@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Simulation/PlanningModel.h"
+#include "HorizonPlanner.generated.h"
 
 /** Search limits used by the horizon planner. */
 struct LIVINGWORLDSIM_API FHorizonPlannerSettings
@@ -98,19 +99,49 @@ struct LIVINGWORLDSIM_API FHorizonConversionMemory
 	int32 DaysAgo = 1;
 };
 
-/** One day of a committed horizon plan. */
-struct LIVINGWORLDSIM_API FHorizonPlanCommitmentDay
+/** A unit conversion a faction decided, stamped with the simulated day. */
+USTRUCT()
+struct FLivingWorldRecordedConversion
 {
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FName FromUnitTypeId = NAME_None;
+
+	UPROPERTY()
+	FName ToUnitTypeId = NAME_None;
+
+	UPROPERTY()
+	float Value = 0.f;
+
+	UPROPERTY()
+	int32 DecidedOnDay = 0;
+};
+
+/** One day of a committed horizon plan. Reflected, so that a save can carry it. */
+USTRUCT()
+struct FHorizonPlanCommitmentDay
+{
+	GENERATED_BODY()
+
 	/** Actions the plan starts on this day, in schedule order. */
+	UPROPERTY()
 	TArray<FName> ActionIds;
 
 	/** Plan delta the planner credited each action with, parallel to ActionIds. */
+	UPROPERTY()
 	TArray<float> ActionScores;
 
 	/** Reversal cost of each action, parallel to ActionIds. */
+	UPROPERTY()
 	TArray<float> ActionReversalCosts;
 
+	/** What each action is to find out, parallel to ActionIds. Empty for ordinary actions. */
+	UPROPERTY()
+	TArray<FKnowledgeJob> KnowledgeJobs;
+
 	/** Need values the plan forecast for the start of this day, before its actions. */
+	UPROPERTY()
 	TArray<FFactionNeedState> ExpectedNeeds;
 };
 
@@ -119,24 +150,33 @@ struct LIVINGWORLDSIM_API FHorizonPlanCommitmentDay
  * calls. Each call to GeneratePlan with a commitment is treated as the next
  * simulated day.
  */
-struct LIVINGWORLDSIM_API FHorizonPlanCommitment
+USTRUCT()
+struct FHorizonPlanCommitment
 {
+	GENERATED_BODY()
+
 	/** Day 0 is the day the plan was made. */
+	UPROPERTY()
 	TArray<FHorizonPlanCommitmentDay> Days;
 
 	/** Index into Days of the day the next planning call executes. */
+	UPROPERTY()
 	int32 NextDayIndex = 0;
 
 	/** Score of the plan when it was chosen. */
+	UPROPERTY()
 	float PlanScore = 0.f;
 
 	/** Whether the most recent planning call followed the commitment instead of searching. */
+	UPROPERTY()
 	bool bLastCallFollowedCommitment = false;
 
 	/** Why the most recent planning call searched again (empty when it followed the plan). */
+	UPROPERTY()
 	FString LastReplanReason;
 
 	/** Need drift measured on the most recent call that had a commitment to check. */
+	UPROPERTY()
 	float LastNeedChange = 0.f;
 
 	bool HasRemainingDays() const
@@ -196,6 +236,15 @@ public:
 		const FHorizonPlannerInput& Input,
 		FHorizonPlanCommitment* Commitment = nullptr
 	) const;
+
+	/**
+	 * Days every candidate plan is scored over: the decision days and, when
+	 * enabled, long enough for an action started on the last one to complete.
+	 */
+	static int32 CalculateEvaluationDays(
+		const FHorizonPlannerSettings& Settings,
+		TConstArrayView<TObjectPtr<UActionDefinition>> ActionDefinitions
+	);
 
 	/** Distinct (From, To) unit type conversions an action performs. */
 	static void GetActionConversions(

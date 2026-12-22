@@ -62,7 +62,9 @@ enum class ELivingWorldDefinitionDiagnosticCode : uint8
 	GeographyValidationFailed = 34,
 	ScenarioStagingFailed = 35,
 	/** Retired in Stage 5 (the Stage 4 legacy gate was removed). Never reuse 36. */
-	LegacyDefinitionsNotRegistered = 36
+	LegacyDefinitionsNotRegistered = 36,
+	/** A knowledge setting, starting report, or evaluation rule the scenario cannot use. */
+	InvalidKnowledgeConfiguration = 37
 };
 
 /**

@@ -28,6 +28,9 @@ void FDailySimulationRunner::ResetPlanningScores(
 
 void FDailySimulationRunner::RunDay() const
 {
+	// First, so everything that happens today is dated today.
+	++State.SimulatedDayCount;
+
 	if (Logging.bSimulationSummary)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("----- LivingWorldSim Daily Tick -----"));
@@ -44,6 +47,13 @@ void FDailySimulationRunner::RunDay() const
 		{
 			Operations.SyncDerivedStats(Faction);
 		}
+	}
+
+	// Before anybody pays upkeep or acts, so what a faction learns today does
+	// not depend on whether its turn comes early or late.
+	if (State.Knowledge.bEnabled && Operations.ObserveWorld)
+	{
+		Operations.ObserveWorld();
 	}
 
 	if (Logging.bPlanningSummary)

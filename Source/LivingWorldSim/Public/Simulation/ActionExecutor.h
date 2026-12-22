@@ -18,6 +18,12 @@ struct LIVINGWORLDSIM_API FActionExecutionData
 	TArray<FWorldUnitGroupState>* UnitGroups = nullptr;
 	int32* NextUnitGroupIdNumber = nullptr;
 
+	/** Receives what completed surveys are to look at tomorrow morning. Null drops it. */
+	TArray<FPendingObservation>* PendingObservations = nullptr;
+
+	/** The day being simulated. Used only to date the above. */
+	int32 Day = 0;
+
 	bool bLogPlanningSummary = false;
 	bool bLogPlanningDetails = false;
 	bool bLogResourceDetails = false;

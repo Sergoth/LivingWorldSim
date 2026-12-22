@@ -5,6 +5,7 @@
 #include "Data/WorldGeographyDefinition.h"
 #include "Data/ResourceDefinition.h"
 #include "Data/UnitDefinition.h"
+#include "Types/KnowledgeTypes.h"
 #include "ScenarioDefinition.generated.h"
 
 class ULivingWorldContentSetDefinition;
@@ -141,6 +142,42 @@ struct FScenarioFactionStart
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Units")
 	TArray<FScenarioUnitStart> StartingUnits;
+
+	/**
+	 * What this faction already believes about others when the scenario starts.
+	 * Private to this faction, and ignored unless the scenario enables knowledge.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	TArray<FKnowledgeSeed> StartingReports;
+
+	/**
+	 * What kind of faction this is, in the designer's own tags. Others can filter
+	 * by it only after observing it, and an empty set is observed as "no tags".
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FGameplayTagContainer EntityTags;
+
+	/**
+	 * Facts this faction guards more or less closely than the scenario's default.
+	 * A higher level on Site.Presence means its units try to hide.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	TArray<FInformationControlOverride> InformationControls;
+
+	/**
+	 * Amounts this faction announces, and factions that may be told about the
+	 * guarded ones. An amount without a row is private and authorizes nobody.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	TArray<FMetricDisclosure> Disclosure;
+
+	/**
+	 * How much more than others this faction wants to know. Only needs with a
+	 * CuriosityWeight respond to it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Knowledge",
+		meta = (ClampMin = "0", ClampMax = "1"))
+	float Curiosity = 0.f;
 };
 
 /**
@@ -219,4 +256,15 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scenario|Starts")
 	TArray<FScenarioFactionStart> FactionStarts;
+
+	/**
+	 * When true, factions evaluate each other from the reports they hold instead
+	 * of reading every faction's real amounts. Off keeps the original behaviour.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scenario|Knowledge")
+	bool bEnableKnowledge = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scenario|Knowledge",
+		meta = (EditCondition = "bEnableKnowledge"))
+	FKnowledgeSettings Knowledge;
 };

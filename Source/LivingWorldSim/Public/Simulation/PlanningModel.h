@@ -9,7 +9,14 @@
 #include "Data/SimulationRuleDefinition.h"
 #include "Data/StatDefinition.h"
 #include "Data/UnitDefinition.h"
+#include "Simulation/KnowledgeExploration.h"
 #include "Types/PlanningTypes.h"
+
+/** What a faction's evaluation rules are expected to conclude on one day. */
+struct LIVINGWORLDSIM_API FBeliefForecastDay
+{
+	TMap<FName, float> AmountByResource;
+};
 
 /**
  * Read-only definition and world-state views required to simulate a faction's
@@ -27,6 +34,20 @@ struct LIVINGWORLDSIM_API FPlanningData
 	TArray<TObjectPtr<UStatDefinition>> StatDefinitions;
 	TArray<TObjectPtr<USimulationRuleDefinition>> SimulationRuleDefinitions;
 	TConstArrayView<FWorldUnitGroupState> UnitGroups;
+
+	/**
+	 * Belief outputs by days ahead (0 = today), so a plan expects its reports to
+	 * age. Empty when knowledge is off, which leaves those resources frozen at
+	 * today's amounts. Holds conclusions only: a planner never sees the reports
+	 * or the factions behind them.
+	 */
+	TArray<FBeliefForecastDay> BeliefForecast;
+
+	/**
+	 * What the faction could survey and investigate, from its own book. Empty when knowledge is off.
+	 * Plans add the work they expect to complete, never what it will find.
+	 */
+	FExplorationView Exploration;
 
 	bool bLogPlanningDetails = false;
 	bool bLogEvaluationDetails = false;
@@ -60,10 +81,37 @@ public:
 		const FFactionPlanningState& PlanningState
 	) const;
 
+	/** Job is what a survey is to find out. Ordinary actions need none. */
 	void ApplyAction(
 		FFactionPlanningState& PlanningState,
-		const UActionDefinition* ActionDef
+		const UActionDefinition* ActionDef,
+		const FKnowledgeJob& Job = FKnowledgeJob()
 	) const;
+
+	/**
+	 * Picks what a survey or investigation started in this state looks at. True with an
+	 * empty job for an ordinary action, false for one that would teach nothing.
+	 */
+	bool ChooseKnowledgeJob(
+		const FFactionPlanningState& PlanningState,
+		const UActionDefinition* ActionDef,
+		FKnowledgeJob& OutJob
+	) const;
+
+	/** Whether the job chosen for an action earlier still makes sense. */
+	bool IsKnowledgeJobUseful(
+		const FFactionPlanningState& PlanningState,
+		const UActionDefinition* ActionDef,
+		const FKnowledgeJob& Job,
+		FString& OutReason
+	) const;
+
+	/**
+	 * Surveys and investigations the faction has the means for once its people are free. Being busy is
+	 * not being unable: a crew away for two days must not make the faction lose
+	 * interest in exploring and find it again.
+	 */
+	TArray<const UActionDefinition*> FindUsableKnowledgeActions(const FFactionInstanceState& Faction) const;
 
 	void ProgressOneTick(FFactionPlanningState& PlanningState) const;
 
@@ -100,6 +148,18 @@ public:
 		const UActionDefinition* ActionDef,
 		const TArray<FResourceState>& Resources
 	) const;
+
+	/**
+	 * Notes this morning's tracked amounts and decides whether each need's income is
+	 * stable. Once per day, after upkeep and before EvaluateNeeds. Real and imagined
+	 * days both call this: with a rule of their own, plans expected a value of a
+	 * surplus that the real day then did not give it.
+	 */
+	static void UpdateIncomeHistory(
+		TArray<FFactionNeedState>& Needs,
+		const TArray<FResourceState>& Resources,
+		TConstArrayView<TObjectPtr<UNeedDefinition>> Definitions
+	);
 
 	static void EvaluateNeeds(
 		TArray<FFactionNeedState>& Needs,
@@ -150,6 +210,8 @@ private:
 	) const;
 
 	void ApplySimulationRules(FFactionPlanningState& PlanningState) const;
+
+	void ApplyBeliefForecast(FFactionPlanningState& PlanningState) const;
 
 	void ApplyUnitOutputs(
 		FFactionPlanningState& PlanningState,

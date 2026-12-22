@@ -1,6 +1,7 @@
 #include "Simulation/ScenarioModel.h"
 
 #include "Data/ActionDefinition.h"
+#include "Data/EvaluationRuleDefinition.h"
 #include "Data/GoalDefinition.h"
 #include "Data/NeedDefinition.h"
 #include "Data/ResourceDefinition.h"
@@ -10,6 +11,9 @@
 #include "Data/WorldGeographyDefinition.h"
 #include "Simulation/GeographyModel.h"
 #include "Simulation/IdGenerator.h"
+#include "Simulation/KnowledgeExploration.h"
+#include "Simulation/KnowledgeModel.h"
+#include "Simulation/KnowledgeObservation.h"
 #include "Simulation/TerritoryModel.h"
 #include "Simulation/UnitModel.h"
 
@@ -309,6 +313,18 @@ bool FScenarioModel::StageScenarioState(
 	State.UnitGroups.Reset();
 	State.NextUnitGroupIdNumber = 1;
 	State.FactionTypeCounters.Empty();
+	State.SimulatedDayCount = 0;
+
+	if (!FKnowledgeModel::InitializeWorld(Scenario, Definitions.Resources,
+		Definitions.Stats, Definitions.EvaluationRules, State, Error))
+	{
+		return Fail(Scenario, ECode::InvalidKnowledgeConfiguration, Error, OutDiagnostics);
+	}
+
+	if (State.Knowledge.bEnabled && !FKnowledgeExploration::ValidateSetup(Scenario, Definitions, Error))
+	{
+		return Fail(Scenario, ECode::InvalidKnowledgeConfiguration, Error, OutDiagnostics);
+	}
 
 	for (const FScenarioFactionStart& Start : Scenario.FactionStarts)
 	{
@@ -352,6 +368,13 @@ bool FScenarioModel::StageScenarioState(
 		FTerritoryModel::RecalculateRegionControl(State, Region, RegionRules);
 	}
 
+	// Last, so factions see the finished start: everybody's units and claims.
+	if (State.Knowledge.bEnabled)
+	{
+		FKnowledgeObservation::ObserveScenarioStart(
+			Scenario, Definitions.Units, Definitions.Stats, State);
+	}
+
 	return true;
 }
 
@@ -374,6 +397,7 @@ bool FScenarioModel::BuildFactions(
 		Faction.FactionId = Start.FactionId;
 		Faction.FactionType = Start.FactionType;
 		Faction.FactionName = Start.FactionName;
+		Faction.Curiosity = Start.Curiosity;
 
 		for (UResourceDefinition* Definition : ResourceDefinitions)
 		{
@@ -389,7 +413,8 @@ bool FScenarioModel::BuildFactions(
 
 		for (UNeedDefinition* Definition : NeedDefinitions)
 		{
-			if (Definition)
+			// Without books there is nothing to find out, so nobody wants to.
+			if (Definition && (Scenario.bEnableKnowledge || !FKnowledgeExploration::IsKnowledgeNeed(Definition)))
 			{
 				FFactionNeedState Need;
 				Need.NeedId = Definition->NeedId;
@@ -409,7 +434,7 @@ bool FScenarioModel::BuildFactions(
 
 		for (UActionDefinition* Definition : ActionDefinitions)
 		{
-			if (!Definition)
+			if (!Definition || (!Scenario.bEnableKnowledge && FKnowledgeExploration::IsKnowledgeAction(Definition)))
 			{
 				continue;
 			}

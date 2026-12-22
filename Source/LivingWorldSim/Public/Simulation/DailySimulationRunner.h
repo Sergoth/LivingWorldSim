@@ -16,6 +16,9 @@ struct LIVINGWORLDSIM_API FDailySimulationOperations
 {
 	TFunction<void()> RegenerateSiteResources;
 	TFunction<void(FFactionInstanceState&)> SyncDerivedStats;
+
+	/** All factions observe at once. Called only when knowledge is enabled. */
+	TFunction<void()> ObserveWorld;
 	TFunction<void(const FFactionInstanceState&)> LogFactionUnitSummary;
 	TFunction<void(FFactionInstanceState&, ESimulationRuleTiming)> ApplyRules;
 	TFunction<void(FFactionInstanceState&)> RefreshDailyCapacity;

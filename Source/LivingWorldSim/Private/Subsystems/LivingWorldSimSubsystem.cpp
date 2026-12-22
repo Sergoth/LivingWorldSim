@@ -295,7 +295,7 @@ void ULivingWorldSimSubsystem::ValidateDefinitions()
 			);
 		}
 
-		if (ActionDef->ResourceOutputs.Num() == 0)
+		if (ActionDef->ResourceOutputs.Num() == 0 && !FKnowledgeExploration::IsKnowledgeAction(ActionDef))
 		{
 			UE_LOG(
 				LogTemp,
@@ -408,7 +408,8 @@ void ULivingWorldSimSubsystem::InitializeTestFactions()
 			// Faction Needs
 			for (UNeedDefinition* NeedDef : NeedDefinitions)
 			{
-				if (!NeedDef)
+				// These factions keep no books, so they have no use for exploring.
+				if (!NeedDef || FKnowledgeExploration::IsKnowledgeNeed(NeedDef))
 				{
 					continue;
 				}
@@ -438,7 +439,7 @@ void ULivingWorldSimSubsystem::InitializeTestFactions()
 			// Faction Actions
 			for (UActionDefinition* ActionDef : ActionDefinitions)
 			{
-				if (!ActionDef)
+				if (!ActionDef || FKnowledgeExploration::IsKnowledgeAction(ActionDef))
 				{
 					continue;
 				}
@@ -502,8 +503,6 @@ void ULivingWorldSimSubsystem::InitializeTestFactions()
 //This includes evaluating needs, goals, and actions, generating and executing an action plan, applying passive simulation rules, and refreshing renewable resources.
 void ULivingWorldSimSubsystem::RunDailySimulationTick()
 {
-	++SimulatedDayCount;
-
 	FDailySimulationOperations Operations;
 	Operations.RegenerateSiteResources =
 		[this]() { RegenerateSiteResources(); };
@@ -512,6 +511,8 @@ void ULivingWorldSimSubsystem::RunDailySimulationTick()
 		{
 			SyncDerivedStatsToFactionResources(Faction);
 		};
+	Operations.ObserveWorld =
+		[this]() { ObserveWorldForAllFactions(); };
 	Operations.LogFactionUnitSummary =
 		[this](const FFactionInstanceState& Faction)
 		{
@@ -668,6 +669,12 @@ void ULivingWorldSimSubsystem::EvaluateFactionEvaluationRules(
 	FFactionInstanceState& Faction
 )
 {
+	if (SimulationState.Knowledge.bEnabled)
+	{
+		EvaluateBeliefsForFaction(Faction);
+		return;
+	}
+
 	for (const UEvaluationRuleDefinition* Rule : EvaluationRuleDefinitions)
 	{
 		if (!Rule)

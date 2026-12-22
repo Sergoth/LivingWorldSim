@@ -22,6 +22,61 @@ struct FPlannedFactionAction
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	float ReversalCost = 0.f;
+
+	/** What the action is to find out. Empty for ordinary actions. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Knowledge")
+	FKnowledgeJob KnowledgeJob;
+};
+
+/** Effort a plan expects to have spent on one site that is not surveyed yet. */
+USTRUCT(BlueprintType)
+struct FProjectedSurvey
+{
+	GENERATED_BODY()
+
+	/** Position in the frontier the faction started planning with. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Planning")
+	int32 FrontierIndex = INDEX_NONE;
+
+	/** Beyond what was already spent when planning started. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Planning")
+	int32 AddedEffort = 0;
+};
+
+/** Investigations a plan expects to have finished about one subject. */
+USTRUCT(BlueprintType)
+struct FProjectedReading
+{
+	GENERATED_BODY()
+
+	/** Position in the targets the faction started planning with. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Planning")
+	int32 TargetIndex = INDEX_NONE;
+
+	/** Work towards the next report, beyond what was already spent. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Planning")
+	int32 AddedEffort = 0;
+
+	/** Day ahead on which a report is expected, or INDEX_NONE. Never what it will say. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Planning")
+	int32 ReportDay = INDEX_NONE;
+
+	/** How far that report will be trusted when it arrives. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Planning")
+	float Reliability = 0.f;
+};
+
+/** Work an imagined future expects to have done. It says so, never what was found. */
+USTRUCT(BlueprintType)
+struct FProjectedKnowledge
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Planning")
+	TArray<FProjectedSurvey> Surveys;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Planning")
+	TArray<FProjectedReading> Readings;
 };
 
 USTRUCT(BlueprintType)
@@ -64,4 +119,12 @@ struct FFactionPlanningState
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Planning")
 	TArray<FActiveFactionAction> ActiveActions;
+
+	/** Days this state lies in the future (0 = the day being planned). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Planning")
+	int32 ForecastDay = 0;
+
+	/** Surveys and investigations this future expects to be finished. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Planning")
+	FProjectedKnowledge KnowledgeProgress;
 };

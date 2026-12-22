@@ -59,6 +59,20 @@ FHorizonPlannerInput ULivingWorldSimSubsystem::MakeHorizonPlannerInput(
 	Input.Settings.ReplanNeedChangeThreshold = ReplanNeedChangeThreshold;
 	Input.Settings.bLogPlanningSummary = bLogPlanningSummary;
 
+	// With knowledge off finding things out is not even an action, so its duration must not
+	// stretch the days plans are compared over.
+	if (!SimulationState.Knowledge.bEnabled)
+	{
+		Input.PlanningData.ActionDefinitions.RemoveAll(
+			[](const UActionDefinition* Action) { return FKnowledgeExploration::IsKnowledgeAction(Action); });
+	}
+
+	Input.PlanningData.BeliefForecast = MakeBeliefForecast(
+		Faction,
+		FHorizonPlanner::CalculateEvaluationDays(Input.Settings, Input.PlanningData.ActionDefinitions)
+	);
+	Input.PlanningData.Exploration = MakeExplorationView(Faction);
+
 	if (const TArray<FLivingWorldRecordedConversion>* Recorded = ConversionMemory.Find(Faction.FactionId))
 	{
 		for (const FLivingWorldRecordedConversion& Entry : *Recorded)
@@ -67,7 +81,7 @@ FHorizonPlannerInput ULivingWorldSimSubsystem::MakeHorizonPlannerInput(
 			Memory.FromUnitTypeId = Entry.FromUnitTypeId;
 			Memory.ToUnitTypeId = Entry.ToUnitTypeId;
 			Memory.Value = Entry.Value;
-			Memory.DaysAgo = FMath::Max(0, SimulatedDayCount - Entry.DecidedOnDay);
+			Memory.DaysAgo = FMath::Max(0, SimulationState.SimulatedDayCount - Entry.DecidedOnDay);
 			Input.ConversionMemory.Add(Memory);
 		}
 	}
@@ -118,7 +132,7 @@ void ULivingWorldSimSubsystem::RecordConversionDecisions(
 			Entry.FromUnitTypeId = Conversion.Key;
 			Entry.ToUnitTypeId = Conversion.Value;
 			Entry.Value = PlannedAction.Score + PlannedAction.ReversalCost;
-			Entry.DecidedOnDay = SimulatedDayCount;
+			Entry.DecidedOnDay = SimulationState.SimulatedDayCount;
 			Recorded.Add(Entry);
 		}
 	}
@@ -132,7 +146,7 @@ void ULivingWorldSimSubsystem::RecordConversionDecisions(
 	Recorded.RemoveAll(
 		[this, MaxMemoryDays](const FLivingWorldRecordedConversion& Entry)
 		{
-			return SimulatedDayCount - Entry.DecidedOnDay > MaxMemoryDays;
+			return SimulationState.SimulatedDayCount - Entry.DecidedOnDay > MaxMemoryDays;
 		}
 	);
 }
@@ -198,7 +212,7 @@ FFactionActionPlan ULivingWorldSimSubsystem::GenerateGreedyActionPlan(
 {
 	FFactionActionPlan Plan;
 
-	const FPlanningData PlanningData = LivingWorldPlanning::MakePlanningData(
+	FPlanningData PlanningData = LivingWorldPlanning::MakePlanningData(
 		NeedDefinitions,
 		GoalDefinitions,
 		ActionDefinitions,
@@ -210,6 +224,8 @@ FFactionActionPlan ULivingWorldSimSubsystem::GenerateGreedyActionPlan(
 		bLogEvaluationDetails,
 		bLogResourceDetails
 	);
+	PlanningData.BeliefForecast = MakeBeliefForecast(Faction, PlanningHorizonTicks);
+	PlanningData.Exploration = MakeExplorationView(Faction);
 	const FPlanningModel Model(PlanningData);
 	FFactionPlanningState PlanningState =
 		Model.CreateState(Faction);
@@ -232,6 +248,7 @@ FFactionActionPlan ULivingWorldSimSubsystem::GenerateGreedyActionPlan(
 			);
 
 		const UActionDefinition* BestActionDef = nullptr;
+		FKnowledgeJob BestJob;
 		float BestFinalScore = -FLT_MAX;
 		float BestImmediateActionScore = 0.f;
 		float BestOutcomeDelta = 0.f;
@@ -268,11 +285,19 @@ FFactionActionPlan ULivingWorldSimSubsystem::GenerateGreedyActionPlan(
 				continue;
 			}
 
+			FKnowledgeJob Job;
+
+			if (!Model.ChooseKnowledgeJob(PlanningState, ActionDef, Job))
+			{
+				continue;
+			}
+
 			FFactionPlanningState CandidatePlanningState = PlanningState;
 
 			Model.ApplyAction(
 				CandidatePlanningState,
-				ActionDef
+				ActionDef,
+				Job
 			);
 
 			Model.EvaluateInputs(CandidatePlanningState);
@@ -289,7 +314,8 @@ FFactionActionPlan ULivingWorldSimSubsystem::GenerateGreedyActionPlan(
 
 			Model.ApplyAction(
 				HorizonState,
-				ActionDef
+				ActionDef,
+				Job
 			);
 
 			const float CandidateHorizonUtility =
@@ -335,6 +361,7 @@ FFactionActionPlan ULivingWorldSimSubsystem::GenerateGreedyActionPlan(
 				BestImmediateActionScore = ActionState.Score;
 				BestOutcomeDelta = OutcomeDelta;
 				BestActionDef = ActionDef;
+				BestJob = Job;
 				BestHorizonUtility = CandidateHorizonUtility;
 				BestHorizonDelta = HorizonDelta;
 			}
@@ -361,6 +388,7 @@ FFactionActionPlan ULivingWorldSimSubsystem::GenerateGreedyActionPlan(
 		FPlannedFactionAction PlannedAction;
 		PlannedAction.ActionId = BestActionDef->ActionId;
 		PlannedAction.Score = BestFinalScore;
+		PlannedAction.KnowledgeJob = BestJob;
 
 		Plan.Actions.Add(PlannedAction);
 		Plan.PlanScore += BestFinalScore;
@@ -383,7 +411,8 @@ FFactionActionPlan ULivingWorldSimSubsystem::GenerateGreedyActionPlan(
 
 		Model.ApplyAction(
 			PlanningState,
-			BestActionDef
+			BestActionDef,
+			BestJob
 		);
 	}
 
