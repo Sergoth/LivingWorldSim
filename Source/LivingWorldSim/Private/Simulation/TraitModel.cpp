@@ -1,0 +1,665 @@
+#include "Simulation/TraitModel.h"
+
+#include "Data/TraitDefinition.h"
+#include "Data/TraitPackageDefinition.h"
+
+namespace LivingWorldTraits
+{
+	static bool Refuse(FString& OutError, const FString& Why)
+	{
+		OutError = Why;
+		return false;
+	}
+
+	static const UTraitDefinition* FindTrait(TConstArrayView<TObjectPtr<UTraitDefinition>> Traits, const FName TraitId)
+	{
+		const TObjectPtr<UTraitDefinition>* Found = Traits.FindByPredicate(
+			[TraitId](const UTraitDefinition* Candidate) { return Candidate && Candidate->TraitId == TraitId; });
+		return Found ? Found->Get() : nullptr;
+	}
+
+	static bool CheckGrant(const FTraitContext& Context, const FName TraitId, const float Strength, FString& OutError)
+	{
+		if (!FindTrait(Context.Traits, TraitId))
+		{
+			return Refuse(OutError, FString::Printf(TEXT("Trait '%s' is not in the active content."), *TraitId.ToString()));
+		}
+		if (!FMath::IsFinite(Strength) || Strength <= 0.f)
+		{
+			return Refuse(OutError, FString::Printf(
+				TEXT("The strength of trait '%s' must be above 0. A trait lowers a value through a negative amount."),
+				*TraitId.ToString()));
+		}
+		return true;
+	}
+
+	static bool CheckGrants(const FTraitContext& Context, TConstArrayView<FTraitGrant> Grants, FString& OutError)
+	{
+		TSet<FName> Seen;
+		for (const FTraitGrant& Grant : Grants)
+		{
+			if (!CheckGrant(Context, Grant.TraitId, Grant.Strength, OutError))
+			{
+				return false;
+			}
+			if (Seen.Contains(Grant.TraitId))
+			{
+				return Refuse(OutError, FString::Printf(TEXT("Trait '%s' is in the package twice."), *Grant.TraitId.ToString()));
+			}
+			Seen.Add(Grant.TraitId);
+		}
+		return true;
+	}
+
+	static bool CheckBaseValues(const FTraitActor& Actor, TConstArrayView<FTraitBaseValue> BaseValues, FString& OutError)
+	{
+		TSet<FGameplayTag> Seen;
+		for (const FTraitBaseValue& Entry : BaseValues)
+		{
+			if (!Entry.Target.IsValid() || !FMath::IsFinite(Entry.Value) || Seen.Contains(Entry.Target))
+			{
+				return Refuse(OutError, FString::Printf(
+					TEXT("%s has a base value for '%s' that has no target, is not a number or is given twice."),
+					*Actor.ToString(), *Entry.Target.ToString()));
+			}
+			Seen.Add(Entry.Target);
+		}
+		return true;
+	}
+
+	static bool CheckNewActor(const FTraitActor& Actor, FString& OutError)
+	{
+		return Actor.IsSet() || Refuse(OutError, TEXT("An actor needs both a kind and an ID."));
+	}
+
+	static bool CheckActor(
+		const FTraitWorldState& State, const FTraitContext& Context, const FTraitActor& Actor, FString& OutError)
+	{
+		return FTraitModel::Exists(State, Context, Actor) || Refuse(OutError, FString::Printf(
+			TEXT("There is no actor '%s'. Everybody but factions has to be added first."), *Actor.ToString()));
+	}
+
+	static bool CheckIssuer(
+		const FTraitWorldState& State, const FTraitContext& Context, const FTraitActor& Issuer, FString& OutError)
+	{
+		return Issuer.IsScenario() || CheckActor(State, Context, Issuer, OutError);
+	}
+
+	static bool IsSame(const FTraitAttachment& Entry, const FTraitActor& Actor, const FTraitActor& Issuer, const FName PackageId)
+	{
+		return Entry.Actor == Actor && Entry.Issuer == Issuer && Entry.PackageId == PackageId;
+	}
+
+	static bool IsSame(const FPersonalTrait& Entry, const FTraitActor& Actor, const FName TraitId, const FName SourceId)
+	{
+		return Entry.Actor == Actor && Entry.TraitId == TraitId && Entry.SourceId == SourceId;
+	}
+
+	static FString DescribePackage(const FTraitActor& Issuer, const FName PackageId)
+	{
+		return FString::Printf(TEXT("package '%s' of %s"), *PackageId.ToString(), *Issuer.ToString());
+	}
+
+	/** Calls Visit(trait ID, strength, contribution with its origin filled in) for everything the actor has. */
+	template <typename TVisit>
+	static void ForEachGrant(const FTraitWorldState& State, const FTraitActor& Actor, TVisit Visit)
+	{
+		for (const FPersonalTrait& Entry : State.PersonalTraits)
+		{
+			if (Entry.Actor == Actor)
+			{
+				FTraitContribution Origin;
+				Origin.TraitId = Entry.TraitId;
+				Origin.SourceId = Entry.SourceId;
+				Visit(Entry.TraitId, Entry.Strength, Origin);
+			}
+		}
+
+		for (const FTraitAttachment& Attachment : State.Attachments)
+		{
+			const FLiveTraitPackage* Package = Attachment.Actor == Actor
+				? FTraitModel::FindPackage(State, Attachment.Issuer, Attachment.PackageId)
+				: nullptr;
+
+			if (!Package)
+			{
+				continue;
+			}
+
+			for (const FTraitGrant& Grant : Package->Traits)
+			{
+				FTraitContribution Origin;
+				Origin.TraitId = Grant.TraitId;
+				Origin.bFromPackage = true;
+				Origin.Issuer = Package->Issuer;
+				Origin.PackageId = Package->PackageId;
+				Origin.Revision = Package->Revision;
+				Visit(Grant.TraitId, Grant.Strength, Origin);
+			}
+		}
+	}
+
+	/** Own traits by source, then packages by issuer. By name throughout, amounts last. */
+	static bool ComesBefore(const FTraitContribution& A, const FTraitContribution& B)
+	{
+		if (A.bFromPackage != B.bFromPackage)
+		{
+			return !A.bFromPackage;
+		}
+		if (A.SourceId != B.SourceId)
+		{
+			return A.SourceId.LexicalLess(B.SourceId);
+		}
+		if (A.Issuer != B.Issuer)
+		{
+			return A.Issuer < B.Issuer;
+		}
+		if (A.PackageId != B.PackageId)
+		{
+			return A.PackageId.LexicalLess(B.PackageId);
+		}
+		if (A.TraitId != B.TraitId)
+		{
+			return A.TraitId.LexicalLess(B.TraitId);
+		}
+		if (A.bActive != B.bActive)
+		{
+			return A.bActive;
+		}
+		return A.Amount < B.Amount;
+	}
+}
+
+bool FTraitModel::AddActor(
+	FTraitWorldState& State,
+	const FTraitContext& Context,
+	const FTraitActor& Actor,
+	TConstArrayView<FTraitBaseValue> BaseValues,
+	FString& OutError
+)
+{
+	using namespace LivingWorldTraits;
+	OutError.Reset();
+
+	if (!CheckNewActor(Actor, OutError) || !CheckBaseValues(Actor, BaseValues, OutError))
+	{
+		return false;
+	}
+	if (Exists(State, Context, Actor))
+	{
+		return Refuse(OutError, FString::Printf(TEXT("There is already an actor '%s'."), *Actor.ToString()));
+	}
+
+	FTraitActorRecord& Record = State.OtherActors.AddDefaulted_GetRef();
+	Record.Actor = Actor;
+	Record.BaseValues = TArray<FTraitBaseValue>(BaseValues);
+	return true;
+}
+
+bool FTraitModel::RemoveActor(
+	FTraitWorldState& State,
+	const FTraitActor& Actor,
+	int32& OutLostAttachments,
+	FString& OutError
+)
+{
+	using namespace LivingWorldTraits;
+	OutError.Reset();
+	OutLostAttachments = 0;
+
+	if (!FindActor(State, Actor))
+	{
+		return Refuse(OutError, FString::Printf(
+			TEXT("There is no added actor '%s'. Factions cannot be removed here."), *Actor.ToString()));
+	}
+
+	State.OtherActors.RemoveAll([&Actor](const FTraitActorRecord& Entry) { return Entry.Actor == Actor; });
+	State.PersonalTraits.RemoveAll([&Actor](const FPersonalTrait& Entry) { return Entry.Actor == Actor; });
+	State.RecordedBases.RemoveAll([&Actor](const FRecordedBaseValue& Entry) { return Entry.Actor == Actor; });
+	State.Packages.RemoveAll([&Actor](const FLiveTraitPackage& Entry) { return Entry.Issuer == Actor; });
+	State.Attachments.RemoveAll([&Actor](const FTraitAttachment& Entry) { return Entry.Actor == Actor; });
+	OutLostAttachments = State.Attachments.RemoveAll(
+		[&Actor](const FTraitAttachment& Entry) { return Entry.Issuer == Actor; });
+	return true;
+}
+
+bool FTraitModel::SetPersonalTrait(
+	FTraitWorldState& State,
+	const FTraitContext& Context,
+	const FTraitActor& Actor,
+	const FName TraitId,
+	const FName SourceId,
+	const float Strength,
+	FString& OutError
+)
+{
+	using namespace LivingWorldTraits;
+	OutError.Reset();
+
+	if (!CheckActor(State, Context, Actor, OutError) || !CheckGrant(Context, TraitId, Strength, OutError))
+	{
+		return false;
+	}
+
+	FPersonalTrait* Entry = State.PersonalTraits.FindByPredicate(
+		[&](const FPersonalTrait& Candidate) { return IsSame(Candidate, Actor, TraitId, SourceId); });
+
+	if (!Entry)
+	{
+		Entry = &State.PersonalTraits.AddDefaulted_GetRef();
+		Entry->Actor = Actor;
+		Entry->TraitId = TraitId;
+		Entry->SourceId = SourceId;
+	}
+
+	Entry->Strength = Strength;
+	return true;
+}
+
+bool FTraitModel::RemovePersonalTrait(
+	FTraitWorldState& State,
+	const FTraitActor& Actor,
+	const FName TraitId,
+	const FName SourceId,
+	FString& OutError
+)
+{
+	using namespace LivingWorldTraits;
+	OutError.Reset();
+	const int32 Removed = State.PersonalTraits.RemoveAll(
+		[&](const FPersonalTrait& Candidate) { return IsSame(Candidate, Actor, TraitId, SourceId); });
+	return Removed > 0 || Refuse(OutError, FString::Printf(TEXT("%s has no trait '%s' of its own from source '%s'."),
+		*Actor.ToString(), *TraitId.ToString(), *SourceId.ToString()));
+}
+
+TArray<FTraitGrant> FTraitModel::MakeGrants(const UTraitPackageDefinition& Package)
+{
+	TArray<FTraitGrant> Grants;
+	for (const FTraitPackageEntry& Entry : Package.Traits)
+	{
+		FTraitGrant& Grant = Grants.AddDefaulted_GetRef();
+		Grant.TraitId = Entry.Trait ? Entry.Trait->TraitId : NAME_None;
+		Grant.Strength = Entry.Strength;
+	}
+	return Grants;
+}
+
+bool FTraitModel::PublishPackage(
+	FTraitWorldState& State,
+	const FTraitContext& Context,
+	const FTraitActor& Issuer,
+	const FName PackageId,
+	const FName DefinitionId,
+	TConstArrayView<FTraitGrant> Traits,
+	FString& OutError
+)
+{
+	using namespace LivingWorldTraits;
+	OutError.Reset();
+
+	if (PackageId.IsNone())
+	{
+		return Refuse(OutError, TEXT("A package needs an ID."));
+	}
+	if (!CheckIssuer(State, Context, Issuer, OutError) || !CheckGrants(Context, Traits, OutError))
+	{
+		return false;
+	}
+
+	TArray<FTraitGrant> Contents(Traits);
+	Contents.Sort([](const FTraitGrant& A, const FTraitGrant& B) { return A.TraitId.LexicalLess(B.TraitId); });
+
+	FLiveTraitPackage* Package = State.Packages.FindByPredicate([&](const FLiveTraitPackage& Candidate)
+	{
+		return Candidate.Issuer == Issuer && Candidate.PackageId == PackageId;
+	});
+
+	if (!Package)
+	{
+		Package = &State.Packages.AddDefaulted_GetRef();
+		Package->Issuer = Issuer;
+		Package->PackageId = PackageId;
+	}
+	else
+	{
+		bool bSame = Package->Traits.Num() == Contents.Num();
+		for (int32 Index = 0; bSame && Index < Contents.Num(); ++Index)
+		{
+			bSame = Package->Traits[Index].TraitId == Contents[Index].TraitId &&
+				Package->Traits[Index].Strength == Contents[Index].Strength;
+		}
+		Package->Revision += bSame ? 0 : 1;
+	}
+
+	Package->DefinitionId = DefinitionId.IsNone() ? Package->DefinitionId : DefinitionId;
+	Package->Traits = MoveTemp(Contents);
+	return true;
+}
+
+bool FTraitModel::AttachPackage(
+	FTraitWorldState& State,
+	const FTraitContext& Context,
+	const FTraitActor& Actor,
+	const FTraitActor& Issuer,
+	const FName PackageId,
+	FString& OutError
+)
+{
+	using namespace LivingWorldTraits;
+	OutError.Reset();
+
+	if (!CheckActor(State, Context, Actor, OutError) || !CheckIssuer(State, Context, Issuer, OutError))
+	{
+		return false;
+	}
+	if (!FindPackage(State, Issuer, PackageId))
+	{
+		return Refuse(OutError, FString::Printf(TEXT("There is no %s. Publish it first."), *DescribePackage(Issuer, PackageId)));
+	}
+
+	if (!State.Attachments.ContainsByPredicate(
+		[&](const FTraitAttachment& Entry) { return IsSame(Entry, Actor, Issuer, PackageId); }))
+	{
+		FTraitAttachment& Attachment = State.Attachments.AddDefaulted_GetRef();
+		Attachment.Actor = Actor;
+		Attachment.Issuer = Issuer;
+		Attachment.PackageId = PackageId;
+	}
+	return true;
+}
+
+bool FTraitModel::DetachPackage(
+	FTraitWorldState& State,
+	const FTraitActor& Actor,
+	const FTraitActor& Issuer,
+	const FName PackageId,
+	FString& OutError
+)
+{
+	using namespace LivingWorldTraits;
+	OutError.Reset();
+	const int32 Removed = State.Attachments.RemoveAll(
+		[&](const FTraitAttachment& Entry) { return IsSame(Entry, Actor, Issuer, PackageId); });
+	return Removed > 0 || Refuse(OutError, FString::Printf(TEXT("%s does not receive %s."),
+		*Actor.ToString(), *DescribePackage(Issuer, PackageId)));
+}
+
+bool FTraitModel::Validate(
+	const FTraitWorldState& State,
+	const FTraitContext& Context,
+	TConstArrayView<TObjectPtr<UTraitPackageDefinition>> Packages,
+	FString& OutError
+)
+{
+	using namespace LivingWorldTraits;
+	OutError.Reset();
+
+	TArray<FTraitActor> Actors = Context.ExternalActors;
+	for (const FTraitActorRecord& Record : State.OtherActors)
+	{
+		if (!CheckNewActor(Record.Actor, OutError) || !CheckBaseValues(Record.Actor, Record.BaseValues, OutError))
+		{
+			return false;
+		}
+		if (Actors.Contains(Record.Actor))
+		{
+			return Refuse(OutError, FString::Printf(TEXT("Actor '%s' exists twice."), *Record.Actor.ToString()));
+		}
+		Actors.Add(Record.Actor);
+	}
+
+	for (int32 Index = 0; Index < State.PersonalTraits.Num(); ++Index)
+	{
+		const FPersonalTrait& Entry = State.PersonalTraits[Index];
+		if (!CheckActor(State, Context, Entry.Actor, OutError) || !CheckGrant(Context, Entry.TraitId, Entry.Strength, OutError))
+		{
+			return false;
+		}
+		if (State.PersonalTraits.IndexOfByPredicate([&Entry](const FPersonalTrait& Other)
+			{
+				return IsSame(Other, Entry.Actor, Entry.TraitId, Entry.SourceId);
+			}) != Index)
+		{
+			return Refuse(OutError, FString::Printf(TEXT("%s has trait '%s' twice from source '%s'."),
+				*Entry.Actor.ToString(), *Entry.TraitId.ToString(), *Entry.SourceId.ToString()));
+		}
+	}
+
+	for (const FLiveTraitPackage& Package : State.Packages)
+	{
+		if (Package.PackageId.IsNone())
+		{
+			return Refuse(OutError, TEXT("A package has no ID."));
+		}
+		if (!CheckIssuer(State, Context, Package.Issuer, OutError) || !CheckGrants(Context, Package.Traits, OutError))
+		{
+			return false;
+		}
+		if (FindPackage(State, Package.Issuer, Package.PackageId) != &Package)
+		{
+			return Refuse(OutError, FString::Printf(TEXT("There are two of %s."), *DescribePackage(Package.Issuer, Package.PackageId)));
+		}
+		if (!Package.DefinitionId.IsNone() && !Packages.ContainsByPredicate([&Package](const UTraitPackageDefinition* Candidate)
+			{
+				return Candidate && Candidate->PackageId == Package.DefinitionId;
+			}))
+		{
+			return Refuse(OutError, FString::Printf(
+				TEXT("Trait package '%s' is not in the active content."), *Package.DefinitionId.ToString()));
+		}
+	}
+
+	for (int32 Index = 0; Index < State.Attachments.Num(); ++Index)
+	{
+		const FTraitAttachment& Entry = State.Attachments[Index];
+		if (!CheckActor(State, Context, Entry.Actor, OutError))
+		{
+			return false;
+		}
+		if (!FindPackage(State, Entry.Issuer, Entry.PackageId))
+		{
+			return Refuse(OutError, FString::Printf(TEXT("%s receives %s, which does not exist."),
+				*Entry.Actor.ToString(), *DescribePackage(Entry.Issuer, Entry.PackageId)));
+		}
+		if (State.Attachments.IndexOfByPredicate([&Entry](const FTraitAttachment& Other)
+			{
+				return IsSame(Other, Entry.Actor, Entry.Issuer, Entry.PackageId);
+			}) != Index)
+		{
+			return Refuse(OutError, FString::Printf(TEXT("%s receives %s twice."),
+				*Entry.Actor.ToString(), *DescribePackage(Entry.Issuer, Entry.PackageId)));
+		}
+	}
+
+	for (const FRecordedBaseValue& Entry : State.RecordedBases)
+	{
+		if (!CheckActor(State, Context, Entry.Actor, OutError))
+		{
+			return false;
+		}
+		if (!Entry.Target.IsValid() || !FMath::IsFinite(Entry.Value) ||
+			FindRecordedBase(State, Entry.Actor, Entry.Target) != &Entry)
+		{
+			return Refuse(OutError, FString::Printf(TEXT("The recorded base value '%s' of %s is invalid or there are two."),
+				*Entry.Target.ToString(), *Entry.Actor.ToString()));
+		}
+	}
+	return true;
+}
+
+bool FTraitModel::Exists(const FTraitWorldState& State, const FTraitContext& Context, const FTraitActor& Actor)
+{
+	return Actor.IsSet() && (Context.ExternalActors.Contains(Actor) || FindActor(State, Actor));
+}
+
+const FTraitActorRecord* FTraitModel::FindActor(const FTraitWorldState& State, const FTraitActor& Actor)
+{
+	return State.OtherActors.FindByPredicate([&Actor](const FTraitActorRecord& Entry) { return Entry.Actor == Actor; });
+}
+
+const FLiveTraitPackage* FTraitModel::FindPackage(
+	const FTraitWorldState& State, const FTraitActor& Issuer, const FName PackageId)
+{
+	return State.Packages.FindByPredicate([&Issuer, PackageId](const FLiveTraitPackage& Entry)
+	{
+		return Entry.Issuer == Issuer && Entry.PackageId == PackageId;
+	});
+}
+
+const FTraitBaseValue* FTraitModel::FindAuthoredBase(
+	const FTraitWorldState& State, const FTraitActor& Actor, const FGameplayTag& Target)
+{
+	const FTraitActorRecord* Record = FindActor(State, Actor);
+	return Record
+		? Record->BaseValues.FindByPredicate([&Target](const FTraitBaseValue& Entry) { return Entry.Target == Target; })
+		: nullptr;
+}
+
+const FRecordedBaseValue* FTraitModel::FindRecordedBase(
+	const FTraitWorldState& State, const FTraitActor& Actor, const FGameplayTag& Target)
+{
+	return State.RecordedBases.FindByPredicate([&Actor, &Target](const FRecordedBaseValue& Entry)
+	{
+		return Entry.Actor == Actor && Entry.Target == Target;
+	});
+}
+
+FTraitBreakdown FTraitModel::Explain(
+	const FTraitWorldState& State,
+	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
+	const FTraitActor& Actor,
+	const FGameplayTag& Target,
+	const float Base
+)
+{
+	using namespace LivingWorldTraits;
+
+	FTraitBreakdown Result;
+	Result.Actor = Actor;
+	Result.Target = Target;
+	Result.BaseValue = Base;
+	Result.BaseSource = ETraitBaseSource::Caller;
+
+	// Who has what comes first. A trait counts as present even when its own effects do not
+	// apply, so conditions can never depend on each other in a circle.
+	TSet<FName> Present;
+	ForEachGrant(State, Actor, [&Present](const FName TraitId, float, const FTraitContribution&) { Present.Add(TraitId); });
+
+	ForEachGrant(State, Actor, [&](const FName TraitId, const float Strength, const FTraitContribution& Origin)
+	{
+		const UTraitDefinition* Trait = FindTrait(Traits, TraitId);
+		if (!Trait)
+		{
+			return;
+		}
+
+		for (const FTraitEffect& Effect : Trait->Effects)
+		{
+			if (Effect.Target != Target)
+			{
+				continue;
+			}
+
+			FTraitContribution& Entry = Result.Contributions.Add_GetRef(Origin);
+			Entry.Amount = static_cast<double>(Effect.Amount) * Strength;
+
+			for (const FTraitCondition& Condition : Effect.Conditions)
+			{
+				const FName Needed = Condition.Trait ? Condition.Trait->TraitId : NAME_None;
+				if (!Present.Contains(Needed))
+				{
+					Entry.MissingTraits.AddUnique(Needed);
+					Entry.bActive = false;
+				}
+			}
+		}
+	});
+
+	Result.Contributions.Sort(ComesBefore);
+	Result.Sum = Base;
+
+	for (const FTraitContribution& Entry : Result.Contributions)
+	{
+		Result.Sum += Entry.bActive ? Entry.Amount : 0.0;
+	}
+
+	Result.EffectiveValue = static_cast<float>(Result.Sum);
+	return Result;
+}
+
+TArray<FGameplayTag> FTraitModel::FindTargets(
+	const FTraitWorldState& State,
+	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
+	const FTraitActor& Actor
+)
+{
+	using namespace LivingWorldTraits;
+
+	TArray<FGameplayTag> Targets;
+	ForEachGrant(State, Actor, [&](const FName TraitId, float, const FTraitContribution&)
+	{
+		if (const UTraitDefinition* Trait = FindTrait(Traits, TraitId))
+		{
+			for (const FTraitEffect& Effect : Trait->Effects)
+			{
+				Targets.AddUnique(Effect.Target);
+			}
+		}
+	});
+	Targets.Sort([](const FGameplayTag& A, const FGameplayTag& B) { return A.GetTagName().LexicalLess(B.GetTagName()); });
+	return Targets;
+}
+
+TArray<FString> FTraitModel::Describe(const FTraitBreakdown& Breakdown)
+{
+	const TCHAR* Sources[] = { TEXT("not set"), TEXT("authored"), TEXT("formula"), TEXT("given by the caller") };
+
+	struct FRow
+	{
+		FString Text;
+		FString Amount;
+	};
+	TArray<FRow> Rows;
+	Rows.Add({ FString::Printf(TEXT("Base (%s)"), Sources[static_cast<int32>(Breakdown.BaseSource)]),
+		FString::Printf(TEXT(" %.2f"), Breakdown.BaseValue) });
+
+	for (const FTraitContribution& Entry : Breakdown.Contributions)
+	{
+		FString Text = Entry.bFromPackage
+			? FString::Printf(TEXT("Package   %s  %s  issuer %s  revision %d"), *Entry.PackageId.ToString(),
+				*Entry.TraitId.ToString(), *Entry.Issuer.ToString(), Entry.Revision)
+			: FString::Printf(TEXT("Personal  %s  source %s"), *Entry.TraitId.ToString(), *Entry.SourceId.ToString());
+
+		if (!Entry.bActive)
+		{
+			TArray<FString> Missing;
+			for (const FName& TraitId : Entry.MissingTraits)
+			{
+				Missing.Add(TraitId.ToString());
+			}
+			Text = FString::Printf(TEXT("Inactive  %s  needs trait %s"), *Text, *FString::Join(Missing, TEXT(", ")));
+		}
+
+		const FString Amount = FString::Printf(TEXT("%+.2f"), Entry.Amount);
+		Rows.Add({ Text, Entry.bActive ? Amount : TEXT("(") + Amount + TEXT(")") });
+	}
+
+	int32 Width = 0;
+	for (const FRow& Row : Rows)
+	{
+		Width = FMath::Max(Width, Row.Text.Len());
+	}
+
+	TArray<FString> Lines;
+	Lines.Add(FString::Printf(TEXT("Traits | %s | %s"), *Breakdown.Actor.ToString(), *Breakdown.Target.ToString()));
+	for (const FRow& Row : Rows)
+	{
+		Lines.Add(FString::Printf(TEXT("  %s  %s"), *Row.Text.RightPad(Width), *Row.Amount));
+	}
+
+	const FString Limit = Breakdown.bLimited
+		? FString::Printf(TEXT(" | allowed %g to %g"), Breakdown.Minimum, Breakdown.Maximum)
+		: FString();
+	Lines.Add(FString::Printf(TEXT("  Sum %.2f%s | effective %.2f"), Breakdown.Sum, *Limit, Breakdown.EffectiveValue));
+	return Lines;
+}

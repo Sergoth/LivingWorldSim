@@ -1,0 +1,282 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameplayTagContainer.h"
+#include "TraitTypes.generated.h"
+
+/**
+ * Anybody or anything that can hold traits or hand them out: a faction, an organization, a
+ * person. As the issuer of a package, an empty one means the scenario itself.
+ */
+USTRUCT(BlueprintType)
+struct FTraitActor
+{
+	GENERATED_BODY()
+
+	/** What it is, for example Faction or Person. The same ID under another kind is somebody else. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Trait Actor")
+	FName Kind = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Trait Actor")
+	FName Id = NAME_None;
+
+	FTraitActor() = default;
+	FTraitActor(const FName InKind, const FName InId) : Kind(InKind), Id(InId) {}
+
+	bool IsSet() const { return !Kind.IsNone() && !Id.IsNone(); }
+	bool IsScenario() const { return Kind.IsNone() && Id.IsNone(); }
+
+	bool operator==(const FTraitActor& Other) const { return Kind == Other.Kind && Id == Other.Id; }
+	bool operator!=(const FTraitActor& Other) const { return !(*this == Other); }
+
+	/** By name, so that an order never depends on what was created first. */
+	bool operator<(const FTraitActor& Other) const
+	{
+		return Kind == Other.Kind ? Id.LexicalLess(Other.Id) : Kind.LexicalLess(Other.Kind);
+	}
+
+	FString ToString() const
+	{
+		return IsScenario() ? FString(TEXT("Scenario")) : Kind.ToString() + TEXT(" ") + Id.ToString();
+	}
+};
+
+/** A trait by its ID, and how strongly it is granted. */
+USTRUCT(BlueprintType)
+struct FTraitGrant
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Trait")
+	FName TraitId = NAME_None;
+
+	/** Multiplies the trait's amounts. Must be above 0. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Trait")
+	float Strength = 1.f;
+};
+
+/** An actor's starting number for one value, before any trait. */
+USTRUCT(BlueprintType)
+struct FTraitBaseValue
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Base Value")
+	FGameplayTag Target;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Base Value")
+	float Value = 0.f;
+};
+
+/** An actor that exists for traits only. Factions are not listed here, they exist anyway. */
+USTRUCT(BlueprintType)
+struct FTraitActorRecord
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FTraitActor Actor;
+
+	/** As authored. A formula's results are in FTraitWorldState::RecordedBases. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	TArray<FTraitBaseValue> BaseValues;
+};
+
+/** A trait an actor has of its own. Identified by actor, trait and source. */
+USTRUCT(BlueprintType)
+struct FPersonalTrait
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FTraitActor Actor;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FName TraitId = NAME_None;
+
+	/** Where it comes from. Two sources can give the same trait, and each is removed alone. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FName SourceId = NAME_None;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	float Strength = 1.f;
+};
+
+/**
+ * What an issuer hands out right now. Recipients point to it and hold no copy, so a revision
+ * reaches all of them at once. Identified by issuer and package ID.
+ */
+USTRUCT(BlueprintType)
+struct FLiveTraitPackage
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FTraitActor Issuer;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FName PackageId = NAME_None;
+
+	/** The package asset it was made from, or None if the game made it up. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FName DefinitionId = NAME_None;
+
+	/** 1 at first, and one more with every change of the contents. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	int32 Revision = 1;
+
+	/** Each trait once, by name. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	TArray<FTraitGrant> Traits;
+};
+
+/** That an actor receives a live package. All three fields identify it. */
+USTRUCT(BlueprintType)
+struct FTraitAttachment
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FTraitActor Actor;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FTraitActor Issuer;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FName PackageId = NAME_None;
+};
+
+/** What a formula last returned for an actor. Decisions read this and never the formula. */
+USTRUCT(BlueprintType)
+struct FRecordedBaseValue
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FTraitActor Actor;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FGameplayTag Target;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	float Value = 0.f;
+};
+
+/**
+ * Who has which traits, from whom and how strongly. IDs only: what a trait means is in its
+ * asset. Kept apart from the factions, so that others can have traits too and so that code
+ * given a faction is never given its traits. Changed by FTraitModel only.
+ */
+USTRUCT(BlueprintType)
+struct FTraitWorldState
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	TArray<FTraitActorRecord> OtherActors;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	TArray<FPersonalTrait> PersonalTraits;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	TArray<FLiveTraitPackage> Packages;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	TArray<FTraitAttachment> Attachments;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	TArray<FRecordedBaseValue> RecordedBases;
+};
+
+/** One effect of one trait the actor has, and why it counts or does not. */
+USTRUCT(BlueprintType)
+struct FTraitContribution
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	FName TraitId = NAME_None;
+
+	/** From a package. Otherwise it is the actor's own, and SourceId says from where. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	bool bFromPackage = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	FName SourceId = NAME_None;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	FTraitActor Issuer;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	FName PackageId = NAME_None;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	int32 Revision = 0;
+
+	/** The effect's amount times the strength of the grant. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	double Amount = 0.0;
+
+	/** False when a condition does not hold. It then adds nothing. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	bool bActive = true;
+
+	/** The traits it needs and the actor lacks. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	TArray<FName> MissingTraits;
+};
+
+/** Where a base value comes from. Append, never reorder. */
+UENUM(BlueprintType)
+enum class ETraitBaseSource : uint8
+{
+	/** Nobody set one, so it is 0. */
+	None = 0,
+	/** Authored in the scenario or given when the actor was added. */
+	Authored = 1,
+	/** The last result of a formula. */
+	Formula = 2,
+	/** Passed in by the caller. */
+	Caller = 3
+};
+
+/** How a value came about, for designers. Never an input to an actor's decision. */
+USTRUCT(BlueprintType)
+struct FTraitBreakdown
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	FTraitActor Actor;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	FGameplayTag Target;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	float BaseValue = 0.f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	ETraitBaseSource BaseSource = ETraitBaseSource::None;
+
+	/** In the order they are added. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	TArray<FTraitContribution> Contributions;
+
+	/** Base plus active contributions, before any limit. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	double Sum = 0.0;
+
+	/** Whether the system that reads the value limits it. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	bool bLimited = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	float Minimum = 0.f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	float Maximum = 0.f;
+
+	/** What decisions use. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	float EffectiveValue = 0.f;
+};

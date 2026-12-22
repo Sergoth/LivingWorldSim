@@ -1,0 +1,138 @@
+#pragma once
+
+#include "Containers/ArrayView.h"
+#include "CoreMinimal.h"
+#include "Types/TraitTypes.h"
+
+class UTraitDefinition;
+class UTraitPackageDefinition;
+
+/** What changes to traits are checked against. Views must outlive the call. */
+struct LIVINGWORLDSIM_API FTraitContext
+{
+	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits;
+
+	/** Actors that exist outside the trait state. */
+	TArray<FTraitActor> ExternalActors;
+};
+
+/**
+ * Who has which traits, and what they add up to for a value.
+ *
+ * Knows nothing about what a value is for, who reads it or how it is limited, and depends on
+ * neither the world nor the subsystem. Every change is checked in full before anything is
+ * written: a refused one returns false, says why, and leaves the state as it was.
+ */
+class LIVINGWORLDSIM_API FTraitModel
+{
+public:
+	static bool AddActor(
+		FTraitWorldState& State,
+		const FTraitContext& Context,
+		const FTraitActor& Actor,
+		TConstArrayView<FTraitBaseValue> BaseValues,
+		FString& OutError
+	);
+
+	/**
+	 * Removes the actor with everything it has and everything it issues. Whoever received one
+	 * of its packages loses that package. OutLostAttachments is how many others that concerned.
+	 */
+	static bool RemoveActor(
+		FTraitWorldState& State,
+		const FTraitActor& Actor,
+		int32& OutLostAttachments,
+		FString& OutError
+	);
+
+	/** Gives the actor a trait, or changes its strength if that source already gave it. */
+	static bool SetPersonalTrait(
+		FTraitWorldState& State,
+		const FTraitContext& Context,
+		const FTraitActor& Actor,
+		FName TraitId,
+		FName SourceId,
+		float Strength,
+		FString& OutError
+	);
+
+	static bool RemovePersonalTrait(
+		FTraitWorldState& State,
+		const FTraitActor& Actor,
+		FName TraitId,
+		FName SourceId,
+		FString& OutError
+	);
+
+	/**
+	 * Creates the live package, or replaces its contents for everybody who receives it.
+	 * The same contents again are no new revision. DefinitionId None keeps the known one.
+	 */
+	static bool PublishPackage(
+		FTraitWorldState& State,
+		const FTraitContext& Context,
+		const FTraitActor& Issuer,
+		FName PackageId,
+		FName DefinitionId,
+		TConstArrayView<FTraitGrant> Traits,
+		FString& OutError
+	);
+
+	/** The contents of a package asset, by ID. */
+	static TArray<FTraitGrant> MakeGrants(const UTraitPackageDefinition& Package);
+
+	/** Lets the actor receive a live package. Doing it twice changes nothing. */
+	static bool AttachPackage(
+		FTraitWorldState& State,
+		const FTraitContext& Context,
+		const FTraitActor& Actor,
+		const FTraitActor& Issuer,
+		FName PackageId,
+		FString& OutError
+	);
+
+	static bool DetachPackage(
+		FTraitWorldState& State,
+		const FTraitActor& Actor,
+		const FTraitActor& Issuer,
+		FName PackageId,
+		FString& OutError
+	);
+
+	/** Checks a state that came from outside, such as a save. Packages are the active assets. */
+	static bool Validate(
+		const FTraitWorldState& State,
+		const FTraitContext& Context,
+		TConstArrayView<TObjectPtr<UTraitPackageDefinition>> Packages,
+		FString& OutError
+	);
+
+	static bool Exists(const FTraitWorldState& State, const FTraitContext& Context, const FTraitActor& Actor);
+	static const FTraitActorRecord* FindActor(const FTraitWorldState& State, const FTraitActor& Actor);
+	static const FLiveTraitPackage* FindPackage(const FTraitWorldState& State, const FTraitActor& Issuer, FName PackageId);
+	static const FTraitBaseValue* FindAuthoredBase(const FTraitWorldState& State, const FTraitActor& Actor, const FGameplayTag& Target);
+	static const FRecordedBaseValue* FindRecordedBase(const FTraitWorldState& State, const FTraitActor& Actor, const FGameplayTag& Target);
+
+	/**
+	 * Base plus everything the actor's traits add to Target, with each contribution. The sum is
+	 * always made in the same order, whatever the order things were granted in. No limit is
+	 * applied: that is up to whoever reads the value.
+	 */
+	static FTraitBreakdown Explain(
+		const FTraitWorldState& State,
+		TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
+		const FTraitActor& Actor,
+		const FGameplayTag& Target,
+		float Base
+	);
+
+	/** Every value the actor's traits could change, by name. */
+	static TArray<FGameplayTag> FindTargets(
+		const FTraitWorldState& State,
+		TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
+		const FTraitActor& Actor
+	);
+
+	/** A table of the breakdown, one line per contribution. */
+	static TArray<FString> Describe(const FTraitBreakdown& Breakdown);
+};
