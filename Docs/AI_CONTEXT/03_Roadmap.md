@@ -20,6 +20,14 @@ Lorebound serves as a validation environment for LivingWorldSim, but roadmap pri
 
 ---
 
+## Progressive Complexity across milestones
+
+Apply [Progressive Complexity](00_ProjectDoctrine.md#progressive-complexity) from the first usable version of each capability. Demonstrate the simplest useful setup alongside the emergent behavior it produces. As the capability grows, show how a designer can adapt that setup through presets, custom rules and extensions.
+
+For example, the [Actor Trait System](../ActorTraitSystem_Design.md) starts with a personal trait bank and attachable packages. A designer can keep a trait fixed, opt into basic evolution or later use experiences and leadership to shape it over time.
+
+---
+
 # Milestone 1: The World Exists
 
 **Goal:**

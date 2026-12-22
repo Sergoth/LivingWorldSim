@@ -226,6 +226,19 @@ Designer usability is a project priority.
 
 ---
 
+## Reviewing Progressive Complexity
+
+Apply [Progressive Complexity](00_ProjectDoctrine.md#progressive-complexity) when proposing or reviewing a designer-facing change. Walk through one concrete use case from the designer's point of view.
+
+* What is the smallest setup that produces a useful result? Which settings can the designer ignore?
+* Which common choices deserve presets? Can a designer inspect one, adjust it and reuse the variation?
+* How can an experienced designer define a different rule or extend behavior without losing existing work?
+* How will a designer see which rule produced a result and diagnose a missing dependency?
+
+When verifying implementation, compare the default path with an equivalent explicit configuration. Check that opting into a customization changes the intended behavior and that leaving optional features unused preserves the baseline.
+
+---
+
 # Documentation Expectations
 
 Major architectural decisions should be documented.

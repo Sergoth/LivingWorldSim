@@ -68,6 +68,12 @@ runtime state.
 Planning receives snapshots of relevant state. Authoritative executors and
 domain models receive explicit mutable state.
 
+### Progressive Complexity in new systems
+
+[Progressive Complexity](00_ProjectDoctrine.md#progressive-complexity) guides future authoring and runtime boundaries. Keep defaults, reusable presets and designer overrides in configuration. Resolve equivalent configurations through the same validation and simulation rules. Keep mutable results, such as an actor's accumulated experience, in authoritative state.
+
+Expose the effective settings and their sources for designer inspection. Keep that diagnostic information separate from the evidence available to simulated actors. A planning forecast must remain a copy and must never grant real experience.
+
 ### Definition activation schema foundations (Phase 3B)
 
 The data-independent foundation for the approved Primary Asset discovery

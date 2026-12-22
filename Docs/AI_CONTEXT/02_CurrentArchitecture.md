@@ -39,6 +39,7 @@ The architecture prioritizes:
 * Data-driven design
 * Content agnosticism
 * Designer configurability
+* [Progressive Complexity](00_ProjectDoctrine.md#progressive-complexity) across all ten pillars
 * Emergent behavior
 * Imperfect information
 * Multi-level abstraction
@@ -173,6 +174,8 @@ This separation is essential for maintaining content agnostic architecture.
 Whenever practical, content creation should occur through editor-accessible workflows rather than requiring source code modifications.
 
 The framework should empower designers to create and modify content without requiring programming knowledge.
+
+Under [Progressive Complexity](00_ProjectDoctrine.md#progressive-complexity), a designer should be able to start with defaults, tune a reusable preset and eventually author a custom rule within the same system. Presets and custom definitions that express the same settings should produce the same simulation behavior, whatever their source.
 
 ---
 
@@ -3832,7 +3835,7 @@ Supports strategic misinformation, concealment, and manipulation.
 
 **Status:** Planned
 
-Supports actor-specific behavioral tendencies.
+The [Actor Trait System design](../ActorTraitSystem_Design.md) covers personal traits and distributed packages at individual and organizational scales. Rights & Influence determines whose traits contribute to a decision. Planning uses the resulting preferences with the actor's own knowledge. An organization's identity persists through leadership changes.
 
 ---
 

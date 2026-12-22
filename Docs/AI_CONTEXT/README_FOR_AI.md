@@ -16,6 +16,8 @@ If advice conflicts with Project Doctrine, the Doctrine takes precedence.
 
 Additional context documents should be read as needed.
 
+For actor traits, use the [design interview decisions and scope](../ActorTraitSystem_Design.md). For current Knowledge behavior, see the [Knowledge architecture](../KnowledgeSystem_Architecture.md).
+
 The completed phase-by-phase architectural history is recorded in
 `ArchitecturalRefactorChangelog.md`.
 
@@ -49,6 +51,8 @@ Framework systems should avoid hardcoded assumptions about specific factions, ra
 ---
 
 ## Important Rules For AI Assistants
+
+Apply [Progressive Complexity](00_ProjectDoctrine.md#progressive-complexity) to every framework proposal. Describe the simplest useful setup first, then how designers can tune presets, create reusable rules and extend behavior. Keep advanced configuration optional and make results explainable.
 
 Do not assume missing code. Inspect relevant files before making implementation recommendations.
 

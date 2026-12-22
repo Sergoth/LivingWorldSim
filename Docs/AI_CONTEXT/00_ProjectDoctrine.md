@@ -99,6 +99,23 @@ Systems should favor clarity and usability over technical elegance alone.
 
 ---
 
+### Progressive Complexity
+
+Every LivingWorldSim framework should be easy to use for the first time and give experienced designers control over how it works. Apply this principle to new systems and extensions across all architectural pillars.
+
+Designers should be able to start small and keep their work as their needs grow.
+
+1. **Start with defaults.** A common use case should work with minimal setup. Offer a palette of named presets where designers would otherwise need to assemble several rules.
+2. **Tune a preset.** Expose the choices designers most often change first. Explain what each choice affects and let designers inspect the effective settings.
+3. **Create and share rules.** Let designers combine, customize, save and share presets using the same data available to the framework's own authors. A supplied preset should be a starting point they can adapt.
+4. **Extend behavior.** Provide Blueprint and C++ extension points where the available rules cannot express a new behavior.
+
+Keep advanced options optional. Make dependencies visible when a designer opts in. A designer should be able to explain a result, trace it to its contributing rules and change one part without rebuilding the rest.
+
+For example, a designer can create a fixed trait, choose a decay preset later, then customize the decay curve while keeping the same trait and its existing uses.
+
+---
+
 ### Blueprint Extensibility
 
 Core simulation systems may be implemented in C++, but extension points should be exposed to Blueprint whenever practical.
