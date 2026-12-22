@@ -17,6 +17,20 @@ FFactionPlanningState FPlanningModel::CreateState(
 	PlanningState.Needs = Faction.Needs;
 	PlanningState.Goals = Faction.Goals;
 	PlanningState.Actions = Faction.Actions;
+
+	// The view was made for this decision. The faction's own needs were last updated this
+	// morning, and its curiosity may have changed since.
+	for (const FExplorationNeed& Current : Data.Exploration.Needs)
+	{
+		for (FFactionNeedState& Need : PlanningState.Needs)
+		{
+			if (Need.NeedId == Current.NeedId)
+			{
+				Need.ScoreScaleMultiplier = Current.ScoreScaleMultiplier;
+			}
+		}
+	}
+
 	PlanningState.ActiveActions = Faction.ActiveActions;
 
 	for (const FWorldUnitGroupState& Group : Data.UnitGroups)

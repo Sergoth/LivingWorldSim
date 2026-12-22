@@ -1049,6 +1049,7 @@ FEffortEstimate FKnowledgeExploration::EstimateEffort(
 
 FExplorationView FKnowledgeExploration::BuildView(
 	const FFactionInstanceState& Self,
+	const float Curiosity,
 	const TSet<FName>& Presences,
 	const FDiscoveryLedger* Effort,
 	const FKnowledgeSettings& Settings,
@@ -1061,6 +1062,7 @@ FExplorationView FKnowledgeExploration::BuildView(
 	using namespace LivingWorldExploration;
 
 	FExplorationView View;
+	View.Curiosity = Curiosity;
 
 	for (const UNeedDefinition* Need : Needs)
 	{
@@ -1074,7 +1076,8 @@ FExplorationView FKnowledgeExploration::BuildView(
 		Entry.KnownResourceId = Need->TrackedResource->ResourceId;
 		Entry.ReachableResourceId = Need->BaselineResource->ResourceId;
 		Entry.DesiredCoverage = Need->DesiredCoverageRatio;
-		Entry.ScoreScale = Need->NeedScoreScale * GetScoreScaleMultiplier(Need, Self.Curiosity);
+		Entry.ScoreScaleMultiplier = GetScoreScaleMultiplier(Need, Curiosity);
+		Entry.ScoreScale = Need->NeedScoreScale * Entry.ScoreScaleMultiplier;
 
 		for (const FCoverageTerm& Term : Need->KnowledgeTerms)
 		{

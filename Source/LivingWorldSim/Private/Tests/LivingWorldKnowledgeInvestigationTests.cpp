@@ -995,7 +995,7 @@ bool FLivingWorldInvestigationChoiceTest::RunTest(const FString& Parameters)
 		Self.FactionId = Explorer;
 		Self.ActiveActions = Active;
 		FKnowledgeModel::MergeReports(Self.Knowledge, Settings, Reports);
-		return FKnowledgeExploration::BuildView(Self, { TEXT("Camp") }, &Ledger, Settings, 0, Needs, Actions, { &Action });
+		return FKnowledgeExploration::BuildView(Self, Self.Curiosity, { TEXT("Camp") }, &Ledger, Settings, 0, Needs, Actions, { &Action });
 	};
 	auto Choose = [&](TArray<FActiveFactionAction> Active = {}, const FProjectedKnowledge& Progress = {}, int32 Day = 0)
 	{

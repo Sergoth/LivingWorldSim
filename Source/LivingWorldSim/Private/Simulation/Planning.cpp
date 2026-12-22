@@ -57,6 +57,7 @@ FHorizonPlannerInput ULivingWorldSimSubsystem::MakeHorizonPlannerInput(
 	Input.Settings.DayDiscountFactor = HorizonPlannerDayDiscountFactor;
 	Input.Settings.bEnablePlanCommitment = bEnablePlanCommitment;
 	Input.Settings.ReplanNeedChangeThreshold = ReplanNeedChangeThreshold;
+	Input.Settings.ReplanScoreScaleChangeThreshold = ReplanScoreScaleChangeThreshold;
 	Input.Settings.bLogPlanningSummary = bLogPlanningSummary;
 
 	// With knowledge off finding things out is not even an action, so its duration must not
@@ -184,12 +185,14 @@ const FHorizonPlanCommitment* ULivingWorldSimSubsystem::FindPlanCommitment(
 void ULivingWorldSimSubsystem::SetHorizonPlanCommitmentSettings(
 	float InDayDiscountFactor,
 	bool bInEnablePlanCommitment,
-	float InReplanNeedChangeThreshold
+	float InReplanNeedChangeThreshold,
+	float InReplanScoreScaleChangeThreshold
 )
 {
 	HorizonPlannerDayDiscountFactor = FMath::Clamp(InDayDiscountFactor, 0.01f, 1.f);
 	bEnablePlanCommitment = bInEnablePlanCommitment;
 	ReplanNeedChangeThreshold = FMath::Max(0.f, InReplanNeedChangeThreshold);
+	ReplanScoreScaleChangeThreshold = FMath::Max(0.f, InReplanScoreScaleChangeThreshold);
 	ClearPlanCommitments();
 
 	if (bLogPlanningSummary)
@@ -197,10 +200,11 @@ void ULivingWorldSimSubsystem::SetHorizonPlanCommitmentSettings(
 		UE_LOG(
 			LogTemp,
 			Warning,
-			TEXT("LivingWorldSim: Horizon Commitment Settings | DayDiscountFactor: %.2f | PlanCommitment: %s | ReplanNeedChangeThreshold: %.2f"),
+			TEXT("LivingWorldSim: Horizon Commitment Settings | DayDiscountFactor: %.2f | PlanCommitment: %s | ReplanNeedChangeThreshold: %.2f | ReplanScoreScaleChangeThreshold: %.2f"),
 			HorizonPlannerDayDiscountFactor,
 			bEnablePlanCommitment ? TEXT("on") : TEXT("off"),
-			ReplanNeedChangeThreshold
+			ReplanNeedChangeThreshold,
+			ReplanScoreScaleChangeThreshold
 		);
 	}
 }

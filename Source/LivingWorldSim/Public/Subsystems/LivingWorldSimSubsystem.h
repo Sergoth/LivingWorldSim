@@ -242,7 +242,8 @@ public:
 	void SetHorizonPlanCommitmentSettings(
 		float InDayDiscountFactor,
 		bool bInEnablePlanCommitment,
-		float InReplanNeedChangeThreshold
+		float InReplanNeedChangeThreshold,
+		float InReplanScoreScaleChangeThreshold = 0.01f
 	);
 
 	/**
@@ -564,6 +565,11 @@ private:
 	UPROPERTY(EditAnywhere, Category = "Living World Sim|Planning|Horizon",
 		meta = (ClampMin = "0.0", UIMin = "0.0"))
 	float ReplanNeedChangeThreshold = 0.25f;
+
+	/** Relative change of what curiosity makes a knowledge need count that triggers a replan. */
+	UPROPERTY(EditAnywhere, Category = "Living World Sim|Planning|Horizon",
+		meta = (ClampMin = "0.0", UIMin = "0.0"))
+	float ReplanScoreScaleChangeThreshold = 0.01f;
 
 	/** Committed multi-day plans by faction id, advanced one day per daily tick. */
 	TMap<FName, FHorizonPlanCommitment> PlanCommitments;

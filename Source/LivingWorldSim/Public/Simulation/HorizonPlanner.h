@@ -80,6 +80,14 @@ struct LIVINGWORLDSIM_API FHorizonPlannerSettings
 	 */
 	float ReplanNeedChangeThreshold = 0.25f;
 
+	/**
+	 * How far the factor curiosity puts on a knowledge need may differ from the one the plan
+	 * was made with before the faction replans, as a fraction of the latter. Checked apart
+	 * from the drift above, which can miss it: when most is known already, the need is small
+	 * at any curiosity, but what a survey is worth compared to other work has still changed.
+	 */
+	float ReplanScoreScaleChangeThreshold = 0.01f;
+
 	bool bLogPlanningSummary = false;
 };
 

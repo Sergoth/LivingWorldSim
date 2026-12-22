@@ -127,6 +127,9 @@ struct LIVINGWORLDSIM_API FExplorationNeed
 
 	/** What the whole need is worth to this faction, curiosity included. */
 	double ScoreScale = 1.0;
+
+	/** The part of ScoreScale that comes from curiosity. */
+	float ScoreScaleMultiplier = 1.f;
 };
 
 /**
@@ -145,6 +148,9 @@ struct LIVINGWORLDSIM_API FExplorationView
 
 	/** Knowledge needs of the faction, also when Sites is empty. */
 	TArray<FExplorationNeed> Needs;
+
+	/** The effective curiosity ScoreScale was worked out with. */
+	float Curiosity = 0.f;
 
 	/** Sum of GetCredit(0) over Sites. */
 	double KnownCredit = 0.0;
@@ -245,9 +251,12 @@ public:
 	 *
 	 * Of Effort only work on ways out, owners and on groups in the book is used. Work on hidden units is in the same ledger and must never influence a
 	 * decision.
+	 *
+	 * Curiosity is the effective value, with traits. Self only has the authored one.
 	 */
 	static FExplorationView BuildView(
 		const FFactionInstanceState& Self,
+		float Curiosity,
 		const TSet<FName>& Presences,
 		const FDiscoveryLedger* Effort,
 		const FKnowledgeSettings& Settings,

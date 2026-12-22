@@ -1,5 +1,6 @@
 #include "Subsystems/LivingWorldSimSubsystem.h"
 
+#include "Simulation/ActorTraits.h"
 #include "Simulation/KnowledgeBookLog.h"
 #include "Simulation/KnowledgeExploration.h"
 #include "Simulation/KnowledgeModel.h"
@@ -436,6 +437,9 @@ FExplorationView ULivingWorldSimSubsystem::MakeExplorationView(const FFactionIns
 
 	return FKnowledgeExploration::BuildView(
 		Faction,
+		// The only place that resolves it. Needs, planning and queries all read this view.
+		FActorTraits::Explain(SimulationState, TraitDefinitions, FActorTraits::MakeFaction(Faction.FactionId),
+			FKnowledgeExploration::GetCuriosityTarget()).EffectiveValue,
 		FKnowledgeExploration::FindPresences(SimulationState, Faction),
 		SimulationState.Knowledge.EffortByObserver.Find(Faction.FactionId),
 		SimulationState.Knowledge.Settings,
@@ -495,20 +499,21 @@ void ULivingWorldSimSubsystem::UpdateExplorationNeeds(FFactionInstanceState& Fac
 		}
 
 		Need->ScoreScaleMultiplier =
-			FKnowledgeExploration::GetScoreScaleMultiplier(Definition, Faction.Curiosity);
+			FKnowledgeExploration::GetScoreScaleMultiplier(Definition, View.Curiosity);
 
 		const FExplorationNeed* Counted = View.Needs.FindByPredicate(
 			[Definition](const FExplorationNeed& Candidate) { return Candidate.NeedId == Definition->NeedId; });
 
 		if (bLogEvaluationDetails && Counted)
 		{
+			ETraitBaseSource BaseSource;
 			double Known = 0.0;
 			double Reachable = 0.0;
 			FKnowledgeExploration::GetCoverage(View, *Counted, {}, 0, Known, Reachable);
 			UE_LOG(
 				LogTemp,
 				Warning,
-				TEXT("Exploration | Day: %d | Faction: %s | Need: %s | Known: %.2f of %.2f | Sites within reach: %d, open: %d | Groups to look into: %d | Curiosity: %.2f, score scale x%.2f%s"),
+				TEXT("Exploration | Day: %d | Faction: %s | Need: %s | Known: %.2f of %.2f | Sites within reach: %d, open: %d | Groups to look into: %d | Curiosity: %.2f (base %.2f), score scale x%.2f%s"),
 				SimulationState.SimulatedDayCount,
 				*Faction.FactionName,
 				*Need->NeedId.ToString(),
@@ -517,7 +522,9 @@ void ULivingWorldSimSubsystem::UpdateExplorationNeeds(FFactionInstanceState& Fac
 				View.Sites.Num(),
 				View.OpenSites.Num(),
 				View.Targets.Num(),
-				Faction.Curiosity,
+				View.Curiosity,
+				FActorTraits::GetBase(SimulationState, FActorTraits::MakeFaction(Faction.FactionId),
+					FKnowledgeExploration::GetCuriosityTarget(), BaseSource),
 				Need->ScoreScaleMultiplier,
 				Reachable <= 0.0 ? TEXT(" | nothing it has the means to find out") : TEXT("")
 			);

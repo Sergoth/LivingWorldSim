@@ -332,6 +332,43 @@ namespace LivingWorldHorizonPlanner
 		return Difference / FMath::Max(ExpectedMagnitude, 1.f);
 	}
 
+	/** The first knowledge need, by name, that now counts for more or less than when the plan was made. */
+	static FString FindScoreScaleChange(
+		const TArray<FFactionNeedState>& Actual,
+		const TArray<FFactionNeedState>& Expected,
+		const FPlanningData& Data,
+		const float Threshold
+	)
+	{
+		FString Change;
+		FString ChangedId;
+
+		for (const FExplorationNeed& Known : Data.Exploration.Needs)
+		{
+			auto IsKnown = [&Known](const FFactionNeedState& Candidate) { return Candidate.NeedId == Known.NeedId; };
+			const FFactionNeedState* Now = Actual.FindByPredicate(IsKnown);
+			const FFactionNeedState* Then = Expected.FindByPredicate(IsKnown);
+
+			// Exactly the threshold is not above it, whatever the rounding.
+			if (!Now || !Then || FMath::Abs(Now->ScoreScaleMultiplier - Then->ScoreScaleMultiplier) <=
+				Threshold * FMath::Abs(Then->ScoreScaleMultiplier) + 1.e-5f)
+			{
+				continue;
+			}
+
+			const FString NeedId = Known.NeedId.ToString();
+			if (Change.IsEmpty() || NeedId < ChangedId)
+			{
+				ChangedId = NeedId;
+				Change = FString::Printf(
+					TEXT("need %s now counts x%.2f instead of x%.2f, because the faction's curiosity changed"),
+					*NeedId, Now->ScoreScaleMultiplier, Then->ScoreScaleMultiplier);
+			}
+		}
+
+		return Change;
+	}
+
 	/**
 	 * The one need that what the faction found out has changed most, against the plan's
 	 * forecast, or empty when none changed by more than Threshold of its own scale.
@@ -552,7 +589,14 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 				MeasureNeedChange(Nodes[0].State.Needs, Day.ExpectedNeeds);
 			Commitment->LastNeedChange = NeedChange;
 
-			if (NeedChange > Input.Settings.ReplanNeedChangeThreshold)
+			// First, because it is the cause. A drift of the need's value would follow from it.
+			if (const FString ScaleChange = FindScoreScaleChange(Nodes[0].State.Needs, Day.ExpectedNeeds,
+				Input.PlanningData, Input.Settings.ReplanScoreScaleChangeThreshold);
+				!ScaleChange.IsEmpty())
+			{
+				ReplanReason = ScaleChange;
+			}
+			else if (NeedChange > Input.Settings.ReplanNeedChangeThreshold)
 			{
 				ReplanReason = FString::Printf(
 					TEXT("needs drifted %.0f%% from the plan's forecast (threshold %.0f%%)"),
