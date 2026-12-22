@@ -521,9 +521,7 @@ namespace LivingWorldObservation
 			{
 				const EInformationControl Control = GetPresenceControl(UnitOwnerId);
 
-				if (UnitOwnerId == ObserverId || !Spend(
-					FKnowledgeModel::SiteSubjectKind, SiteId,
-					FKnowledgeModel::SitePresenceFactId, UnitOwnerId, Control, Effect.DiscoveryEffort))
+				if (UnitOwnerId == ObserverId || !VisitUnits(SiteId, UnitOwnerId, Control, Effect.DiscoveryEffort))
 				{
 					continue;
 				}
@@ -632,9 +630,7 @@ namespace LivingWorldObservation
 				if (
 					UnitOwnerId != ObserverId &&
 					Control == EInformationControl::Public &&
-					Spend(
-						FKnowledgeModel::SiteSubjectKind, SiteId, FKnowledgeModel::SitePresenceFactId,
-						UnitOwnerId, Control, Effect.DiscoveryEffort)
+					WatchUnits(SiteId, UnitOwnerId, Control, Effect.DiscoveryEffort)
 				)
 				{
 					ReportPresence(SiteId, true, GuardOfView(SiteId), EObservationMethod::Survey, Effect.Reliability);
@@ -774,9 +770,7 @@ namespace LivingWorldObservation
 				const FFrozenFaction* UnitOwner = Snapshot.Factions.Find(UnitOwnerId);
 				const EInformationControl Control = GetPresenceControl(UnitOwnerId);
 
-				if (!Spend(
-					FKnowledgeModel::SiteSubjectKind, SiteId,
-					FKnowledgeModel::SitePresenceFactId, UnitOwnerId, Control))
+				if (!WatchUnits(SiteId, UnitOwnerId, Control, PassiveEffortPerDay))
 				{
 					continue;
 				}
@@ -898,6 +892,58 @@ namespace LivingWorldObservation
 			return Spend(
 				FKnowledgeModel::SiteSubjectKind, SiteId, FactId, NAME_None,
 				FKnowledgeModel::ResolveControl(Settings, FactId, {}));
+		}
+
+		static FDiscoveryEffortKey MakeUnitsKey(const FName SiteId, const FName UnitOwnerId, const bool bVisit)
+		{
+			FDiscoveryEffortKey Key;
+			Key.Fact.Subject.Kind = FKnowledgeModel::SiteSubjectKind;
+			Key.Fact.Subject.Id = SiteId;
+			Key.Fact.FactId = FKnowledgeModel::SitePresenceFactId;
+			Key.ControllerId = UnitOwnerId;
+			Key.bVisit = bVisit;
+			return Key;
+		}
+
+		/**
+		 * Looks at somebody's units from where one is. True when they are noticed. What a
+		 * visit still has to do gets less either way and is never lost: at worst it waits,
+		 * complete, for the next visit.
+		 */
+		bool WatchUnits(
+			const FName SiteId, const FName UnitOwnerId, const EInformationControl Control, const int32 Effort)
+		{
+			const int32 Required = FKnowledgeModel::GetRequiredEffort(Settings, Control);
+
+			// Units anybody can see at once need no preparation.
+			if (Required > 1)
+			{
+				FDiscoveryEffort& ForVisit = Ledger.Entries.FindOrAdd(MakeUnitsKey(SiteId, UnitOwnerId, true));
+				ForVisit.StartDay = ForVisit.Effort > 0 ? ForVisit.StartDay : Day;
+				ForVisit.Effort = FMath::Min(Required, ForVisit.Effort + Effort);
+			}
+
+			return FKnowledgeObservation::AddDiscoveryEffort(
+				Ledger, MakeUnitsKey(SiteId, UnitOwnerId, false), Effort, Required, Day);
+		}
+
+		/** Goes there. True when they are found, which answers the watch as well. */
+		bool VisitUnits(
+			const FName SiteId, const FName UnitOwnerId, const EInformationControl Control, const int32 Effort)
+		{
+			const int32 Required = FKnowledgeModel::GetRequiredEffort(Settings, Control);
+			const FDiscoveryEffortKey WatchKey = MakeUnitsKey(SiteId, UnitOwnerId, false);
+
+			if (FKnowledgeObservation::AddDiscoveryEffort(
+				Ledger, MakeUnitsKey(SiteId, UnitOwnerId, true), Effort, Required, Day))
+			{
+				Ledger.Entries.Remove(WatchKey);
+				return true;
+			}
+
+			// Never enough on its own: the watch has at most what the visit has.
+			FKnowledgeObservation::AddDiscoveryEffort(Ledger, WatchKey, Effort, Required, Day);
+			return false;
 		}
 
 		bool Spend(

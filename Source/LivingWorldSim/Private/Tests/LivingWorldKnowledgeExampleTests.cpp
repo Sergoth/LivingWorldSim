@@ -79,12 +79,16 @@ namespace LivingWorldKnowledgeExampleTests
 		return Ids;
 	}
 
-	bool RunThirtyDays(EWithout Without, FRun& Run)
+	bool RunThirtyDays(EWithout Without, FRun& Run, int32 PlanningDays = 3)
 	{
 		FExample Example;
 		if (!Example.LoadAndStart(Without))
 		{
 			return false;
+		}
+		if (PlanningDays != 3)
+		{
+			Example.Subsystem->SetHorizonPlannerSettings(PlanningDays, 1024, 4, 3);
 		}
 		for (int32 Day = 1; Day <= 30; ++Day)
 		{
@@ -181,6 +185,46 @@ bool FLivingWorldKnowledgeExampleStoryTest::RunTest(const FString& Parameters)
 		TEXT("Day by day, with everything") + LINE_TERMINATOR + FString::Join(Full.Lines, LINE_TERMINATOR) + LINE_TERMINATOR;
 	TestTrue(TEXT("The report is written"), FFileHelper::SaveStringToFile(Report, *Path));
 	AddInfo(FString::Printf(TEXT("Thirty days, readable: %s"), *Path));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldKnowledgeExampleLengthTest,
+	"LivingWorldSim.Knowledge.Example.TheStoryHoldsForLongerPlans", ExampleTestFlags)
+
+bool FLivingWorldKnowledgeExampleLengthTest::RunTest(const FString& Parameters)
+{
+	// Longer plans send the ranger to the hidden hermits first. That must not keep it
+	// there for ever, and every part must still change a decision.
+	for (int32 PlanningDays = 3; PlanningDays <= 7; ++PlanningDays)
+	{
+		TMap<EWithout, FRun> Runs;
+		for (const EWithout Without : { EWithout::Nothing, EWithout::Sharing, EWithout::Surveys, EWithout::Investigations, EWithout::Knowledge })
+		{
+			if (!TestTrue(TEXT("The example runs"), RunThirtyDays(Without, Runs.Add(Without), PlanningDays)))
+			{
+				return false;
+			}
+		}
+		const FString Name = FString::Printf(TEXT("Planning %d days: "), PlanningDays);
+		const FHistory& GuildStory = Runs[EWithout::Nothing].Factions[Guild];
+		const FHistory& LeagueStory = Runs[EWithout::Nothing].Factions[League];
+		TestTrue(*(Name + TEXT("the guild surveys, finds the clan, measures it and trains")),
+			GuildStory.FirstSurvey > 0 && GuildStory.HeardOfClan > GuildStory.FirstSurvey &&
+			GuildStory.KnewStrength > GuildStory.HeardOfClan && GuildStory.FirstTraining >= GuildStory.KnewStrength);
+		TestTrue(*(Name + TEXT("the league is told and trains")),
+			LeagueStory.KnewStrength == GuildStory.KnewStrength + 1 && LeagueStory.FirstTraining >= LeagueStory.KnewStrength);
+		TestTrue(*(Name + TEXT("without sharing the league does not train")),
+			Runs[EWithout::Sharing].Factions[Guild].FirstTraining > 0 && Runs[EWithout::Sharing].Factions[League].FirstTraining == 0);
+		TestTrue(*(Name + TEXT("without surveys nobody finds the clan")),
+			Runs[EWithout::Surveys].Factions[Guild].HeardOfClan == 0 && Runs[EWithout::Surveys].Factions[Guild].FirstTraining == 0);
+		TestTrue(*(Name + TEXT("without investigations nobody knows its strength")),
+			Runs[EWithout::Investigations].Factions[Guild].HeardOfClan > 0 && Runs[EWithout::Investigations].Factions[Guild].KnewStrength == 0 &&
+			Runs[EWithout::Investigations].Factions[Guild].FirstTraining == 0);
+		TestEqual(*(Name + TEXT("without knowledge it trains at once")), Runs[EWithout::Knowledge].Factions[Guild].FirstTraining, 1);
+		AddInfo(FString::Printf(TEXT("%sguild surveys day %d, hears of the clan %d, knows its strength %d, trains %d; league trains %d; guild investigates %d times"),
+			*Name, GuildStory.FirstSurvey, GuildStory.HeardOfClan, GuildStory.KnewStrength, GuildStory.FirstTraining,
+			LeagueStory.FirstTraining, GuildStory.Actions.FindRef(TEXT("Investigate"))));
+	}
 	return true;
 }
 

@@ -1,6 +1,6 @@
 # Living World Sim | How the knowledge system is built
 
-**Describes:** the code in the working tree on 21 December 2026, steps 1 to 7. Steps 1 to 3 are committed as `402bd2f` and `5f11d4b`, step 4 as `fd9dae4`, step 5, exploration, as `7ba6fa5`, and step 6, investigation, as `851277c`. Step 7, questions from Blueprints, saving and an example scenario, is `bf0d526`. The corrected income forecast in section 10 is committed together with this version of the document.
+**Describes:** the code on 22 December 2026, steps 1 to 7. Steps 1 to 3 are committed as `402bd2f` and `5f11d4b`, step 4 as `fd9dae4`, step 5, exploration, as `7ba6fa5`, and step 6, investigation, as `851277c`. Step 7, questions from Blueprints, saving and an example scenario, is `bf0d526`. The corrected income forecast in section 10 is `aa22f45`. The fix for visits that never ended, in section 5b, and the planning-length measurement in section 10 were committed together with this version of the document.
 
 **Companion:** [KnowledgeSystem_Design.md](KnowledgeSystem_Design.md) says what was intended. This document says what exists. Section 12 lists where they differ.
 
@@ -102,7 +102,7 @@ These facts are built in:
 **Where things live:**
 
 - **The book** (`FKnowledgeBook`) is on each faction, in `FFactionInstanceState::Knowledge`. `Claims` holds independent evidence. `Announcements` holds what factions say about themselves. Each keeps one winning report per fact, with no history. They are separate so that a statement cannot overwrite a measurement.
-- **Unfinished discoveries** are in `FLivingWorldSimulationState::Knowledge.EffortByObserver`, outside the book. An entry such as "3 of 4 days spent on hidden units at Woods" would itself reveal the hidden units.
+- **Unfinished discoveries** are in `FLivingWorldSimulationState::Knowledge.EffortByObserver`, outside the book. An entry such as "3 of 4 days spent on hidden units at Woods" would itself reveal the hidden units. Units at a site have two entries there, one for watching and one for visits (`bVisit`). Section 5b says why.
 - **Finished surveys and investigations that have not reported yet** are in `State.Knowledge.PendingObservations`. An entry says who looks at which site, for which faction and amount, by which way and with what method. It never says what is there. The next morning's observation reads it and clears it.
 - **Reports the game handed in** are in `State.Knowledge.SubmittedReports` until the next morning. Section 11 describes them.
 - **The truth about a faction**, meaning its real tags, guard levels and announcement choices, is on the faction but outside its book. Others learn it only through reports.
@@ -249,10 +249,21 @@ The formula is the one in section 5a. With `Freshness` and a `DesiredCoverageRat
 - **The owner** is reported, as on a survey. Holding a site is done openly, so an owner counts as found.
 - **Units** are found if the effort covers the guard on their presence. Being found counts as contact, so it says who they are. It does not count as a meeting for exchanging reports.
 - **The amount and the tags** of the faction it was sent for are measured, each if enough effort has been spent. The value is the real one that morning, never zero for "none". If it was sent for "whoever is there", it measures everybody it found.
-- **Guards cost effort, never more.** Effort adds up over visits. With 2 effort per investigation, the five levels take 1, 1, 2, 2 and 3 visits. Until then the faction knows only that it is not done yet.
+- **Guards cost effort, never more.** Effort adds up over visits. With 2 effort per investigation, the five levels take 1, 1, 2, 2 and 3 visits. For an amount, the faction knows that it is not done yet. For hidden units it knows nothing, see step 6.
+- **Watching helps a visit and never costs it anything.** Units a faction can see, or is close enough to meet, also get 1 effort a day from watching. Watching from next door shows only that somebody is there. A visit also says who, and measures them. So hidden units have two counts:
+
+  | Count | Grows by | Starts again at zero when |
+  |---|---|---|
+  | Watching | Every look, from afar or on a visit | The units are noticed, or a visit finds them |
+  | Visits | The same looks, up to what the guard asks for | A visit finds them. Nothing else |
+
+  A complete visit count waits, so the next visit succeeds. The most visits in a row without finding them is therefore the number needed without a watch: 1, 1, 2, 2 and 3. If the units also guard their amount, each visit that finds them adds to that measurement, and the visits needed multiply, to 9 at most when both are Top Secret.
+- **Other facts need only one count,** because every method that adds effort to them gives the same answer: ways out, owners and tags. Amounts are measured only by investigations.
 - **Wrong traces are taken back.** If the book says units are here and none were found, a dated report says "nobody", or "no longer where it was last seen". Being newer and first-hand, it beats old stories that neighbours still tell. Where they went is not revealed.
 
 **6. Hidden and gone look the same.** If units hide better than the effort spent so far, every report is exactly the one an empty site would give, including the corrections. The book, the needs, the plan and its scores are then identical, and `HiddenUnitsLeaveNoHintUntilTheyAreFound` compares them for ten days. The effort is kept outside the book, where nothing that decides can read it. A later visit continues from there and can find them.
+
+**Fixed: a visit could be repeated for ever.** Watching and visits used to share one count. Hidden units with guard Secret need 4 effort. A faction next door had 1 from watching when its visitor arrived, so the visit made it 3 and found nobody. The same morning's watch made it 4, reported only "somebody is there" and set the count back to zero. That sent the visitor out again, two days later, with the same result. In the example this went on all month when factions planned 4 to 7 days ahead. At 3 days it happened only in the version without surveys. Now the visit count stays at 4, and the second visit finds and measures them. `AWatchedHidingPlaceIsNotVisitedForever` lets a faction decide for itself, with every guard level, and also continues from saves made halfway.
 
 **7. Surprises.** A plan is dropped when total need drifts more than 25% from its forecast. In that total, a large hunger can hide a rival that turns out much stronger. `FindSurprise` therefore also checks each need alone, if it reads a belief or a knowledge amount:
 
@@ -425,7 +436,8 @@ Tests are under `LivingWorldSim.Knowledge`:
 | Where does it go? | `Exploration.SurveysGoWhereTheyTeachMost` |
 | Does a busy crew cause a new plan? | `Exploration.ABusyCrewIsNoReasonToReplan` |
 | Does an investigation change a decision? | `Investigation.MeasuringARivalChangesALaterDecision`, `Investigation.AStaleReportIsCorrected` |
-| What do guards and hiding cost? | `Investigation.GuardedAmountsTakeMoreEffort`, `Investigation.HiddenUnitsLeaveNoHintUntilTheyAreFound` |
+| What do guards and hiding cost? | `Investigation.GuardedAmountsTakeMoreEffort`, `Investigation.HiddenUnitsLeaveNoHintUntilTheyAreFound`, `Investigation.HidingAndGuardedAmountsTogetherTakeLimitedVisits` |
+| Can a look repeat for ever? | `Investigation.WatchingNeverUndoesTheWorkOfVisits`, `Investigation.AWatchedHidingPlaceIsNotVisitedForever` |
 | What if they moved away? | `Investigation.ARivalWhoMovedOrVanishedIsNotMeasured` |
 | When does a faction investigate, and whom? | `Investigation.HungerComesFirstAndFreshReportsAreLeftAlone`, `Investigation.TheMostUsefulSubjectIsChosen` |
 | What counts as a surprise? | `Investigation.OnlyARealSurpriseCausesANewPlan` |
@@ -435,7 +447,7 @@ Tests are under `LivingWorldSim.Knowledge`:
 | Is the book log right, and harmless? | `BookLog.EveryReportIsOneReadableLine`, `BookLog.BeliefsNameTheReportsBehindThem`, `BookLog.LoggingChangesNothing` |
 | Do Blueprint answers match, and do they leak? | `Queries.AnswersMatchTheBook`, `Queries.NothingHiddenShows`, `Queries.OwnProgressIsTold`, `Queries.BlueprintsCanUseAllOfIt` |
 | What can the game report? | `Queries.TheGameCanReportDesignerFacts`, `Queries.WrongFactsAreNamedAndKeepTheOldWorld` |
-| Does the example work, and does each part matter? | `Example.EveryPartChangesADecision`, `Example.StartsFromItsAssetsAndLoadsASave`, `Example.OrderDoesNotMatter` |
+| Does the example work, and does each part matter? | `Example.EveryPartChangesADecision`, `Example.TheStoryHoldsForLongerPlans`, `Example.StartsFromItsAssetsAndLoadsASave`, `Example.OrderDoesNotMatter` |
 | Does it hold at the size the spec asks for? | The four `Product` tests |
 | Does a loaded game go on the same? | `LivingWorldSim.Save.AContinuedRunMatchesAnUninterruptedOne`, and two more under `LivingWorldSim.Save` |
 | Do plans unfold as imagined? | `LivingWorldSim.Planning.Forecast.PlansUnfoldAsImagined`, `Planning.Forecast.RealSurprisesStillCount`, `Planning.Forecast.DifferentPastsAreNotMerged`, `Planning.Forecast.FiveRegionReview` |
@@ -467,7 +479,7 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
 - At the default relay trust, a second-hand map report never replaces a first-hand one, even a newer one, because it is less trusted and maps do not age. If a road closes out of sight, a faction that once saw it open must look again itself.
 - Forecasts assume no news. If a neighbour announces every day, plans still expect that belief to fade, so they underestimate it.
 - News alone does not cause a new plan. A faction plans again when total need drifts more than 25% from its forecast, when one need that depends on knowledge changes by more than 25% of its scale, when the plan runs out, or when an action becomes impossible or a planned look pointless.
-- Units that hide better than one visit can find make a true trace look wrong. The faction then gives up the lead. It finds them only if something sends it there again, or if it stays near them long enough.
+- Units that hide better than one visit can find make a true trace look wrong. The faction then gives up the lead. It finds them only if something sends it there again. Watching the site can do that: once the watch notices somebody, the lead is back, and the next visit finds them.
 - An investigation goes to the nearest place first, even if a farther one was reported more recently. A failed visit corrects the units reported there. A wrong owner is corrected by the owner report, which takes several visits if the scenario guards `Site.Owner`.
 - A faction whose every trace is gone is not searched for. Its old report stays and fades.
 - A survey that discovers new places usually does cause a new plan, because there is suddenly more to learn than forecast. That is a real change, unlike a busy crew.
@@ -475,6 +487,7 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
 - A survey sends nobody across the map. The units stay where they are and are busy for the action's duration. Distance limits which sites can be surveyed and decides ties, but a far site takes no longer than a near one.
 - A faction can look for unowned land, but nothing yet makes it want to settle there.
 - Effort spent on hidden units never expires. If they leave and return much later, the old effort still counts.
+- A newer report from somebody else ends a faction's own unfinished measurement of an amount, on purpose, because the question is answered. If such reports keep coming, but are trusted too little to satisfy the faction, it could keep starting its own measurement again. This follows from the code and was not seen in any run.
 - Saving covers the simulation only. Section 11 says what a game must add.
 - A Blueprint question about sites or targets builds the faction's whole picture of the map anew. Ask when something is shown or a day has passed, not on every frame.
 
@@ -506,9 +519,19 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
 
   These numbers come from `Planning.Forecast.FiveRegionReview`, with the planner limits of `BP_SimRunner`. They are higher than earlier ones in this document's history, which used smaller limits. Planning from scratch is measured in different situations before and after, because the factions act differently, so that column does not compare like with like.
 - **Fixed: plans were dropped because the forecast froze one flag.** A need can value a surplus differently while income is stable, meaning that the stock has not fallen over the last days (`bTrackedIncomeStable`). Real mornings worked this out anew. Imagined ones kept the answer from the day of planning, so a plan in which people stop gathering expected the wrong value for its own food. Now both use one function, and the search no longer treats two futures as equal when their stock histories differ. Food was wrongly forecast on 4 to 18 of 30 mornings for each of three factions, depending on the setup, and now on none. No plan is dropped over food any more.
-- **The better forecast did not make factions better off.** With knowledge off, over 21 versions of FiveRegionTest with different starting food, the average unmet need per day changed from 67.9 to 66.9 for Human1, from 47.1 to 48.5 for Goblin1, and from 49.3 to 54.7 for Orc1, which was worse in all 21. Orc1 settles into a three-day routine with seven warriors instead of eight. Searching six times as many plans gives the same result, so the search does not overlook the eighth. By the planner's own score, it is not worth its food within three days. With the old forecast Orc1 reached eight by a different route. When it plans seven days ahead, Orc1 does much better, and equally well with both forecasts (36).
+- **The better forecast did not make factions better off.** With knowledge off, over 21 versions of FiveRegionTest with different starting food, the average unmet need per day changed from 67.9 to 66.9 for Human1, from 47.1 to 48.5 for Goblin1, and from 49.3 to 54.7 for Orc1, which was worse in all 21. Orc1 settles into a three-day routine with seven warriors instead of eight. Two things hold it there. Within three days, the eighth warrior costs more food than it is worth to the planner. The planner also charges for undoing earlier unit changes, and it remembers those Orc1 made. In one run in which that memory was cleared on day 13, Orc1 reached eight warriors with the same three days of planning. An earlier version of this document said that Orc1 does much better when it plans seven days ahead. That came from single runs, and the next point corrects it.
+- **Planning stays at 3 days. Longer plans were measured and are not a dependable gain.** FiveRegionTest ran for 30 days with 21 different amounts of starting food. The numbers are average unmet needs per day, for Human1, Orc1 and Goblin1 together:
+
+  | Planning days | 3 | 4 | 5 | 6 | 7 |
+  |---|---:|---:|---:|---:|---:|
+  | Knowledge off, 1,024 plans compared (the setting) | 170 | 185 | 175 | 185 | 160 |
+  | Knowledge off, 4,096 plans | 163 | 178 | 171 | 187 | 167 |
+  | Knowledge on, 1,024 plans | 4.9 | 5.9 | 5.6 | 4.1 | 4.0 |
+  | Slowest day, knowledge off, 1,024 plans | 376 ms | 597 ms | 653 ms | 766 ms | 1,645 ms |
+
+  With knowledge off, the gain at 7 days disappears when the search compares more plans. It is also gone over 90 days, where 7 days was worse in 4 of 5 starts. With investigations it was worse in 5 of 7 starts. With knowledge on, 6 and 7 days help a little and reliably, but the needs are nearly met anyway. This is one map with one set of content, and each timing comes from one start on one machine. `LivingWorldSim.Measurement.PlanningLength` repeats the measurement. It does nothing unless started with `-LivingWorldMeasure=<name>`.
 - **The forecast still leaves out three things.** None matters for the current content. It does not refill a daily capacity that is not derived from units, it does not apply rules set to End Of Day, and it does not apply a resource's own minimum and maximum to upkeep. With knowledge off, it also assumes that threats stay as they are.
-- All 213 tests pass, 4 of them new for the income forecast, and all 155 lines of the new 30-day record match. The suite ran as four groups at the same time, each in its own process, not as one run.
+- All 218 tests pass, and all 155 lines of the 30-day record match. Four tests are new for the visits that never ended, and one is the planning-length measurement, which skips itself. The suite ran as five groups, each in its own process, not as one run.
 
 | Easy to change later | Hard to change later |
 |---|---|
@@ -570,11 +593,11 @@ Built-in facts are refused. A second source for owners or strengths could contra
 | Books, unfinished effort, finished work and submitted reports waiting for the morning | Planner and logging settings, which the game sets |
 | Each faction's current plan and its memory of recent unit conversions | |
 
-Plans and conversion memory belong to the planner, and the spec calls saving them separate work. They are included because exact continuation needs them: without the plans, 7 of 11 continued test runs made a different decision.
+Plans and conversion memory belong to the planner, and the spec calls saving them separate work. They are included because exact continuation needs them: without the plans, 8 of 11 continued test runs made a different decision.
 
 **A save that does not fit is refused, and the running game stays as it was.** That covers an empty save, another version, another scenario, and an ID the content no longer has, which the message names. Added definitions are fine, and the old game does not use them. Changed numbers in a definition are not noticed: the game goes on with the new ones.
 
-**What a real save game still needs:** slots and menus, the state of the rest of the game, a way to convert saves when `CurrentSchemaVersion` rises, and compression if size matters. The example takes about 238 KB.
+**What a real save game still needs:** slots and menus, the state of the rest of the game, a way to convert saves when `CurrentSchemaVersion` rises, and compression if size matters. The example takes about 237 KB. A save from before the fix in section 5b still loads. Its visits to hidden units only start counting again.
 
 ### The example scenario
 
@@ -615,6 +638,8 @@ What happens:
 | Knowledge | Everybody knows everything. Both train from day 1, and so do the hermits, who then have no supplies on 23 of 30 days |
 
 With knowledge on, the hermits train one guard on day 1 in every version. They start with one, and the floor of the threat rule asks for two.
+
+**It also holds for longer plans.** With 4 to 7 days of planning, the ranger looks into the hermits first and surveys from day 5 instead of day 3. The clan is still found on day 8 and measured on day 10, and each part still changes a decision. `TheStoryHoldsForLongerPlans` checks this.
 
 **To run it without the editor,** in PowerShell:
 

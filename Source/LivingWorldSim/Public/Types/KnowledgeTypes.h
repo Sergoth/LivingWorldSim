@@ -501,14 +501,23 @@ struct FDiscoveryEffortKey
 	UPROPERTY()
 	FName ControllerId = NAME_None;
 
+	/**
+	 * Units at a site only: what a visit has to go on, next to what watching has. Seeing
+	 * that somebody is there uses up the watch's effort, but a visit can find out more,
+	 * so its own is used up only by a visit that finds them.
+	 */
+	UPROPERTY()
+	bool bVisit = false;
+
 	bool operator==(const FDiscoveryEffortKey& Other) const
 	{
-		return Fact == Other.Fact && ControllerId == Other.ControllerId;
+		return Fact == Other.Fact && ControllerId == Other.ControllerId && bVisit == Other.bVisit;
 	}
 
 	friend uint32 GetTypeHash(const FDiscoveryEffortKey& Key)
 	{
-		return HashCombine(GetTypeHash(Key.Fact), GetTypeHash(Key.ControllerId));
+		return HashCombine(
+			HashCombine(GetTypeHash(Key.Fact), GetTypeHash(Key.ControllerId)), GetTypeHash(Key.bVisit));
 	}
 };
 

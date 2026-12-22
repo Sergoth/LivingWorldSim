@@ -386,6 +386,239 @@ bool FLivingWorldInvestigationHiddenTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldInvestigationWatchedTest,
+	"LivingWorldSim.Knowledge.Investigation.WatchingNeverUndoesTheWorkOfVisits", InvestigationTestFlags)
+
+bool FLivingWorldInvestigationWatchedTest::RunTest(const FString& Parameters)
+{
+	// Visits of two effort to units that hide, next to a daily watch of one effort. The
+	// watch may see them first. It must never cost the visits what they have built up.
+	enum class EWatch : uint8 { None, NextDoor, Meeting };
+	const TCHAR* const Watches[] = { TEXT("no watch"), TEXT("watch"), TEXT("watch and contact") };
+	constexpr int32 LastDay = 60;
+
+	for (const EWatch Watch : { EWatch::None, EWatch::NextDoor, EWatch::Meeting })
+	{
+		FString Table;
+		for (int32 Level = 0; Level < 5; ++Level)
+		{
+			const int32 Required = Level + 1;
+			const int32 VisitsAlone = FMath::DivideAndRoundUp(Required, 2);
+			for (int32 Period = 1; Period <= 5; ++Period)
+			for (const FName SubjectId : { FName(), FName(TEXT("Nomads")) })
+			{
+				auto Make = [&](bool bReversed)
+				{
+					TUniquePtr<FWorld> World = MakeUnique<FWorld>(TArray<FName>{ TEXT("Camp"), TEXT("Glade") });
+					World->Connect(TEXT("Camp"), TEXT("Glade"));
+					World->SetScoutSight(Watch == EWatch::None ? 0.f : 1.f);
+					World->Scenario->Knowledge.ContactCost = Watch == EWatch::Meeting ? 1.f : 0.f;
+					World->AddFaction(Explorer, TEXT("Camp"), true, World->Scout.Get());
+					FScenarioFactionStart& Nomads = World->AddFaction(TEXT("Nomads"), TEXT("Glade"), false, World->Crew.Get());
+					FWorld::Hide(Nomads, static_cast<EInformationControl>(Level));
+					FInvestigatingWorld::Give(Nomads, World->Strength.Get(), 55.f);
+					if (bReversed)
+					{
+						Algo::Reverse(World->Scenario->FactionStarts);
+					}
+					return World;
+				};
+				TUniquePtr<FWorld> World = Make(false);
+				TUniquePtr<FWorld> Reversed = Make(true);
+				if (!TestTrue(TEXT("Worlds start"), World->Start() && Reversed->Start()))
+				{
+					return false;
+				}
+
+				const FString Name = FString::Printf(TEXT("%s, guard %d, a visit every %d days, %s"),
+					Watches[static_cast<int32>(Watch)], Level, Period, SubjectId.IsNone() ? TEXT("whoever is there") : TEXT("by name"));
+				int32 Visits = 0;
+				int32 SinceFound = 0;
+				int32 MostInARow = 0;
+				int32 FirstFound = 0;
+				for (int32 Day = 1; Day <= LastDay; ++Day)
+				{
+					const bool bVisit = Day % Period == 0;
+					if (bVisit)
+					{
+						Queue(World->State, { TEXT("Camp"), TEXT("Glade") }, SubjectId);
+						Queue(Reversed->State, { TEXT("Camp"), TEXT("Glade") }, SubjectId);
+						++Visits;
+						++SinceFound;
+					}
+					World->NextDay();
+					Reversed->NextDay();
+					const FKnowledgeReport* Reading = World->Find(Explorer, FactionKey(TEXT("Nomads"), StrengthFact));
+					MostInARow = FMath::Max(MostInARow, SinceFound);
+					if (Reading && Reading->ObservedDay == Day)
+					{
+						FirstFound = FirstFound == 0 ? Visits : FirstFound;
+						SinceFound = 0;
+					}
+					if (!TestEqual(*(Name + TEXT(", in any order")), Reversed->ReadBook(Explorer), World->ReadBook(Explorer)))
+					{
+						return false;
+					}
+				}
+
+				// The watch adds one on day zero and on every day before the visit.
+				int32 Expected = 1;
+				while (2 * Expected + (Watch == EWatch::None ? 0 : Expected * Period) < Required)
+				{
+					++Expected;
+				}
+				TestEqual(*(Name + TEXT(": visits until they are measured")), FirstFound, Expected);
+				TestTrue(*(Name + FString::Printf(TEXT(": never more visits in a row than without a watch (%d, was %d)"), VisitsAlone, MostInARow)),
+					MostInARow <= VisitsAlone);
+				if (SubjectId.IsNone() && Period <= 3)
+				{
+					Table += FString::Printf(TEXT(" %d%s"), FirstFound, Period == 3 ? TEXT(" |") : TEXT(""));
+				}
+			}
+		}
+		AddInfo(FString::Printf(TEXT("Visits until found, per guard with a visit every 1, 2 and 3 days, %s:%s"),
+			Watches[static_cast<int32>(Watch)], *Table));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldInvestigationEndsTest,
+	"LivingWorldSim.Knowledge.Investigation.AWatchedHidingPlaceIsNotVisitedForever", InvestigationTestFlags)
+
+bool FLivingWorldInvestigationEndsTest::RunTest(const FString& Parameters)
+{
+	// The faction decides for itself. It watches Glade from next door and has heard that
+	// somebody is there. They are there and hide, or they have long gone.
+	auto Make = [](EInformationControl Hiding, int32 DecisionDays, bool bThere)
+	{
+		TUniquePtr<FInvestigatingWorld> World = MakeUnique<FInvestigatingWorld>(
+			TArray<FName>{ TEXT("Camp"), TEXT("Glade"), TEXT("Away") });
+		World->DecisionDays = DecisionDays;
+		World->Connect(TEXT("Camp"), TEXT("Glade"));
+		World->Connect(TEXT("Glade"), TEXT("Away"), 50.f);
+		World->AddFaction(Explorer, TEXT("Camp"), true, World->Scout.Get()).StartingReports = { PresenceSeed(TEXT("Glade")) };
+		FScenarioFactionStart& Nomads = World->AddFaction(TEXT("Nomads"), bThere ? TEXT("Glade") : TEXT("Away"), false, World->Crew.Get());
+		FWorld::Hide(Nomads, Hiding);
+		FInvestigatingWorld::Give(Nomads, World->Strength.Get(), 55.f);
+		return World;
+	};
+
+	int32 SavedInTheMiddle = 0;
+	for (const int32 DecisionDays : { 1, 3 })
+	for (int32 Level = 1; Level < 5; ++Level)
+	{
+		const EInformationControl Hiding = static_cast<EInformationControl>(Level);
+		const FString Name = FString::Printf(TEXT("guard %d, planning %d days"), Level, DecisionDays);
+		TUniquePtr<FInvestigatingWorld> World = Make(Hiding, DecisionDays, true);
+		TUniquePtr<FInvestigatingWorld> Gone = Make(Hiding, DecisionDays, false);
+		if (!TestTrue(TEXT("Scenarios load"), World->Load() && Gone->Load()))
+		{
+			return false;
+		}
+
+		// Continued from a save of every one of the first days, in a second simulation of
+		// the same scenario.
+		TArray<TStrongObjectPtr<ULivingWorldSimSubsystem>> Continued;
+		int32 Visits = 0;
+		int32 Found = 0;
+		int32 FirstHint = 0;
+		for (int32 Day = 1; Day <= 20; ++Day)
+		{
+			World->Tick();
+			Gone->Tick();
+			if (Found == 0)
+			{
+				Visits += World->Finished().IsEmpty() ? 0 : 1;
+				Found = World->Reading(TEXT("Nomads")) ? Day : 0;
+			}
+			if (FirstHint == 0 && World->DescribeMind() != Gone->DescribeMind())
+			{
+				FirstHint = Day;
+			}
+			const FString Mind = World->DescribeMind();
+			for (TStrongObjectPtr<ULivingWorldSimSubsystem>& Other : Continued)
+			{
+				Swap(World->Subsystem, Other);
+				World->Tick();
+				const FString ContinuedMind = World->DescribeMind();
+				Swap(World->Subsystem, Other);
+				if (!TestEqual(*FString::Printf(TEXT("%s, continued from a save, day %d"), *Name, Day), ContinuedMind, Mind))
+				{
+					return false;
+				}
+			}
+			if (Day <= 5)
+			{
+				FLivingWorldSimulationSave Save;
+				FString Error;
+				TestTrue(TEXT("Saved"), World->Subsystem->SaveSimulation(Save));
+				TStrongObjectPtr<ULivingWorldSimSubsystem>& Other = Continued.Emplace_GetRef(NewDefinition<ULivingWorldSimSubsystem>());
+				Other->SetSimulationLoggingSettings(false, false, false, false, false, false);
+				Swap(World->Subsystem, Other);
+				TestTrue(TEXT("The other game loads"), World->Load());
+				Swap(World->Subsystem, Other);
+				const bool bRestored = Other->RestoreSimulation(Save, Error);
+				TestTrue(*FString::Printf(TEXT("Restored: %s"), *Error), bRestored);
+				SavedInTheMiddle += Found == 0 && !Save.State.Knowledge.EffortByObserver.FindRef(Explorer).Entries.IsEmpty() ? 1 : 0;
+			}
+		}
+		TestTrue(*FString::Printf(TEXT("%s: they are found and measured within a week (day %d)"), *Name, Found), Found > 0 && Found <= 7);
+
+		// The watch has one of effort on day zero and gets one a day. The first visit
+		// reports on day two and brings two more.
+		const int32 Earliest = FMath::Min(Level, 2);
+		TestTrue(*FString::Printf(TEXT("%s: no hint before enough effort was spent (day %d)"), *Name, FirstHint), FirstHint >= Earliest);
+		AddInfo(FString::Printf(TEXT("%s: first hint on day %d, measured on day %d, %d investigations finished by then"), *Name, FirstHint, Found, Visits));
+	}
+	TestTrue(TEXT("Some saves were made in the middle of the work"), SavedInTheMiddle > 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldInvestigationGuardedTwiceTest,
+	"LivingWorldSim.Knowledge.Investigation.HidingAndGuardedAmountsTogetherTakeLimitedVisits", InvestigationTestFlags)
+
+bool FLivingWorldInvestigationGuardedTwiceTest::RunTest(const FString& Parameters)
+{
+	// Units that hide and also guard their amount. Each visit that finds them adds to the
+	// measurement, and that work is kept whatever the visits in between find.
+	int32 Most = 0;
+	for (const bool bWatch : { false, true })
+	for (int32 Hiding = 0; Hiding < 5; ++Hiding)
+	for (int32 Guarded = 0; Guarded < 5; ++Guarded)
+	for (int32 Period = 1; Period <= 4; ++Period)
+	{
+		FWorld World(TArray<FName>{ TEXT("Camp"), TEXT("Glade") });
+		World.Connect(TEXT("Camp"), TEXT("Glade"));
+		World.SetScoutSight(bWatch ? 1.f : 0.f);
+		World.AddFaction(Explorer, TEXT("Camp"), true, World.Scout.Get());
+		FScenarioFactionStart& Nomads = World.AddFaction(TEXT("Nomads"), TEXT("Glade"), false, World.Crew.Get());
+		FWorld::Hide(Nomads, static_cast<EInformationControl>(Hiding));
+		FWorld::Guard(Nomads, StrengthFact, static_cast<EInformationControl>(Guarded));
+		FInvestigatingWorld::Give(Nomads, World.Strength.Get(), 55.f);
+		if (!TestTrue(TEXT("World starts"), World.Start()))
+		{
+			return false;
+		}
+		int32 Visits = 0;
+		for (int32 Day = 1; Day <= 60 && !World.Find(Explorer, FactionKey(TEXT("Nomads"), StrengthFact)); ++Day)
+		{
+			if (Day % Period == 0)
+			{
+				Queue(World.State, { TEXT("Camp"), TEXT("Glade") }, NAME_None);
+				++Visits;
+			}
+			World.NextDay();
+		}
+		const int32 Limit = FMath::DivideAndRoundUp(Hiding + 1, 2) * FMath::DivideAndRoundUp(Guarded + 1, 2);
+		TestTrue(*FString::Printf(TEXT("%s, hiding %d, amount guarded %d, every %d days: measured after %d visits, at most %d"),
+			bWatch ? TEXT("Watched") : TEXT("Not watched"), Hiding, Guarded, Period, Visits, Limit),
+			Visits <= Limit && World.Find(Explorer, FactionKey(TEXT("Nomads"), StrengthFact)) != nullptr);
+		Most = FMath::Max(Most, Visits);
+	}
+	AddInfo(FString::Printf(TEXT("Most visits needed: %d"), Most));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldInvestigationUnseenTruthTest,
 	"LivingWorldSim.Knowledge.Investigation.PlansUseNoUnseenTruth", InvestigationTestFlags)
 
