@@ -426,7 +426,9 @@ public:
 	FTraitBreakdown GetTraitBreakdown(const FTraitActor& Actor, FGameplayTag Target) const;
 
 	/** Logs every value of one actor with its breakdown, or everybody's if it is empty. */
-	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	// Not pure: Actor is a reference, which counts as an output, so this const function would
+	// become a node without execution pins that nothing ever runs.
+	UFUNCTION(BlueprintCallable, BlueprintPure = false, Category = "Living World Sim|Traits")
 	void LogTraits(const FTraitActor& Actor) const;
 
 	/**
