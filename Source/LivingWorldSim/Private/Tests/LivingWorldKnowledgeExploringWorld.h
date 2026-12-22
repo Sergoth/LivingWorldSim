@@ -6,6 +6,7 @@
 #include "Data/GoalDefinition.h"
 #include "Data/NeedDefinition.h"
 #include "Data/ResourceDefinition.h"
+#include "Data/SimulationRuleDefinition.h"
 #include "Simulation/HorizonPlanner.h"
 #include "Simulation/KnowledgeExploration.h"
 #include "Subsystems/LivingWorldSimSubsystem.h"
@@ -51,6 +52,57 @@ namespace LivingWorldKnowledgeTestWorld
 		}
 	};
 
+	/** The spec's sample: a need for a first report, one for a fresh report, and an investigation. */
+	struct FInvestigationContent
+	{
+		TStrongObjectPtr<UResourceDefinition> Read{ NewDefinition<UResourceDefinition>() };
+		TStrongObjectPtr<UResourceDefinition> Readable{ NewDefinition<UResourceDefinition>() };
+		TStrongObjectPtr<UResourceDefinition> Fresh{ NewDefinition<UResourceDefinition>() };
+		TStrongObjectPtr<UResourceDefinition> Refreshable{ NewDefinition<UResourceDefinition>() };
+		TStrongObjectPtr<UNeedDefinition> Discover{ NewDefinition<UNeedDefinition>() };
+		TStrongObjectPtr<UNeedDefinition> Refresh{ NewDefinition<UNeedDefinition>() };
+		TStrongObjectPtr<UGoalDefinition> Goal{ NewDefinition<UGoalDefinition>() };
+		TStrongObjectPtr<UActionDefinition> Investigate{ NewDefinition<UActionDefinition>() };
+
+		explicit FInvestigationContent(FName FactId)
+		{
+			Read->ResourceId = TEXT("ReadFactions");
+			Readable->ResourceId = TEXT("ReadableFactions");
+			Fresh->ResourceId = TEXT("FreshReadings");
+			Refreshable->ResourceId = TEXT("RefreshableReadings");
+
+			SetUp(*Discover, TEXT("Discovery"), *Read, *Readable, ECoverageMode::FirstReading, FactId, 1.f, 20.f, 0.25f);
+			Discover->CuriosityWeight = 1.f;
+			SetUp(*Refresh, TEXT("Refresh"), *Fresh, *Refreshable, ECoverageMode::Freshness, FactId, 0.65f, 8.f, 0.1f);
+
+			Goal->GoalId = TEXT("KnowOthers");
+			Goal->RelevantNeeds = { Discover.Get(), Refresh.Get() };
+
+			Investigate->ActionId = TEXT("Investigate");
+			Investigate->LinkedGoal = Goal.Get();
+			Investigate->MinimumPlanScore = 0.f;
+			Investigate->KnowledgeEffect.Mode = EKnowledgeMode::Investigate;
+			Investigate->KnowledgeEffect.FactId = FactId;
+			Investigate->KnowledgeEffect.DiscoveryEffort = 2;
+		}
+
+		static void SetUp(UNeedDefinition& Need, FName NeedId, UResourceDefinition& Known, UResourceDefinition& Reachable,
+			ECoverageMode Mode, FName FactId, float Desired, float Scale, float Exposure)
+		{
+			Need.NeedId = NeedId;
+			Need.TrackedResource = &Known;
+			Need.BaselineResource = &Reachable;
+			Need.DesiredCoverageRatio = Desired;
+			Need.NeedScoreScale = Scale;
+			Need.MaxSurplusValue = 0.f;
+			Need.DeficitExposureWeight = Exposure;
+			FCoverageTerm Term;
+			Term.Mode = Mode;
+			Term.FactId = FactId;
+			Need.KnowledgeTerms = { Term };
+		}
+	};
+
 	/** The small test world with whole days, a crew that can survey, and a rival use for it. */
 	struct FExploringWorld : FWorld
 	{
@@ -72,6 +124,7 @@ namespace LivingWorldKnowledgeTestWorld
 		TArray<UGoalDefinition*> MoreGoals;
 		TArray<UActionDefinition*> MoreActions;
 		TArray<UEvaluationRuleDefinition*> MoreRules;
+		TArray<USimulationRuleDefinition*> Upkeep;
 
 		explicit FExploringWorld(const TArray<FName>& SiteIds) : FWorld(SiteIds)
 		{
@@ -155,7 +208,7 @@ namespace LivingWorldKnowledgeTestWorld
 				AllActions.Add(Gather.Get());
 			}
 			Subsystem->SetSimulationDefinitions(AllResources, AllNeeds, AllGoals, AllActions,
-				{ Crew.Get(), Scout.Get() }, { Sight.Get(), Hands.Get() }, {}, nullptr, MoreRules, DecisionDays);
+				{ Crew.Get(), Scout.Get() }, { Sight.Get(), Hands.Get() }, Upkeep, nullptr, MoreRules, DecisionDays);
 			// The search limits a scenario runs with unless somebody changes them.
 			Subsystem->SetHorizonPlannerSettings(DecisionDays, 1024, 4, 3);
 			return Subsystem->LoadScenarioDefinition(Scenario.Get());

@@ -1,6 +1,6 @@
 # Living World Sim | How the knowledge system is built
 
-**Describes:** the code in the working tree on 21 December 2026, steps 1 to 7. Steps 1 to 3 are committed as `402bd2f` and `5f11d4b`, step 4 as `fd9dae4`, step 5, exploration, as `7ba6fa5`, and step 6, investigation, as `851277c`. Step 7, questions from Blueprints, saving and an example scenario, is committed together with this version of the document.
+**Describes:** the code in the working tree on 21 December 2026, steps 1 to 7. Steps 1 to 3 are committed as `402bd2f` and `5f11d4b`, step 4 as `fd9dae4`, step 5, exploration, as `7ba6fa5`, and step 6, investigation, as `851277c`. Step 7, questions from Blueprints, saving and an example scenario, is `bf0d526`. The corrected income forecast in section 10 is committed together with this version of the document.
 
 **Companion:** [KnowledgeSystem_Design.md](KnowledgeSystem_Design.md) says what was intended. This document says what exists. Section 12 lists where they differ.
 
@@ -144,7 +144,7 @@ sequenceDiagram
 4. **Share.** Two factions talk only if each noticed the other. The speaker must also be able to reach the listener within `ContactCost`. They speak from yesterday's books, so news travels one meeting per day. What a survey or investigation found this morning is therefore told to others tomorrow at the earliest. Announcements are the exception: they are made fresh from the speaker's real amounts. Reports the game handed in since yesterday arrive in the same step.
 5. **Merge.** `MergeReports` picks one winner per fact.
 6. **Evaluate.** `EvaluateRule` turns the book into an amount, which overwrites the output resource for the day. `UpdateExplorationNeeds` then writes, for each knowledge need, how much the faction knows and how much it could.
-7. **Forecast and plan.** `BuildForecast` repeats the evaluation for each coming day, assuming no news. `FPlanningModel::AdvanceForecastOneTick` applies those amounts as the planner imagines each day, and counts the surveys and investigations the plan would have finished.
+7. **Forecast and plan.** `BuildForecast` repeats the evaluation for each coming day, assuming no news. `FPlanningModel::AdvanceForecastOneTick` applies those amounts as the planner imagines each day, and counts the surveys and investigations the plan would have finished. Each imagined morning also decides whether income is stable, with the same function as the real morning, `FPlanningModel::UpdateIncomeHistory`.
 8. **Execute.** Actions change the real world. Others can notice from tomorrow morning. A survey or investigation that ends today is only noted down for tomorrow.
 
 **Aging is computed when a report is read. It is never stored.** `CalculateConfidence` works it out from `ObservedDay` and the day being asked about, so reading twice cannot age a report twice. Two results are stored: the lower `PathReliability` of a retold copy, and the evaluated amount, which stays until the next evaluation.
@@ -307,10 +307,10 @@ An 80 trusted at 0.5 therefore beats a newer 150 trusted at 0.4. A fresh direct 
 
 The day counter, the empty data fields and the planner's forecast-day counter still exist when it is off.
 
-**The 30-day record** (`LivingWorldSim.Record.FiveRegionThirtyDays`) writes 155 lines: one world line and four faction lines for each of days 0 to 30. The latest record is identical to the one made at `7108665`, before knowledge existed.
+**The 30-day record** (`LivingWorldSim.Record.FiveRegionThirtyDays`) writes 155 lines: one world line and four faction lines for each of days 0 to 30. Up to `bf0d526` it was identical to the one made at `7108665`, before knowledge existed. The corrected income forecast changes plans with knowledge off too, so later code is compared with `ThirtyDayRecord_bf0d526_IncomeForecast.txt`. Section 10 says what changed.
 
 - **It proves** that FiveRegionTest, with the switch off and the test's planner settings, gives the same recorded amounts, needs, actions, plan scores, ownership and units, to six decimals.
-- **It does not prove** anything about knowledge being on, other scenarios, the older greedy planner, activation through Content Sets, or speed. It compares only when given `-LivingWorldCompareRecord=<file>`. Otherwise it passes after writing. The baseline file is only in `Saved` on this machine.
+- **It does not prove** anything about knowledge being on, other scenarios, the older greedy planner, activation through Content Sets, or speed. It compares only when given `-LivingWorldCompareRecord=<file>`. Otherwise it passes after writing. Both records are only in `Saved` on this machine.
 
 ## 8. What a content author sets
 
@@ -438,6 +438,7 @@ Tests are under `LivingWorldSim.Knowledge`:
 | Does the example work, and does each part matter? | `Example.EveryPartChangesADecision`, `Example.StartsFromItsAssetsAndLoadsASave`, `Example.OrderDoesNotMatter` |
 | Does it hold at the size the spec asks for? | The four `Product` tests |
 | Does a loaded game go on the same? | `LivingWorldSim.Save.AContinuedRunMatchesAnUninterruptedOne`, and two more under `LivingWorldSim.Save` |
+| Do plans unfold as imagined? | `LivingWorldSim.Planning.Forecast.PlansUnfoldAsImagined`, `Planning.Forecast.RealSurprisesStillCount`, `Planning.Forecast.DifferentPastsAreNotMerged`, `Planning.Forecast.FiveRegionReview` |
 | Why was my setup refused? | The five `InvalidSetup…` tests list the refused cases |
 
 **To inspect a book, read the book log.** Two Blueprint functions on the subsystem, under Living World Sim, Logging, print it. Python scripts in a headless run can call them too, as `set_knowledge_book_logging(True)` and `log_knowledge_book("Human1")`.
@@ -494,18 +495,20 @@ In C++, expand `SimulationState.Factions[n].Knowledge` in the debugger, or call 
   | 200 factions, everybody meets everybody | 440 to 486 ms, or 77 to 80 ms with sharing off |
 
   The first world holds 152,450 site reports, 22,050 faction reports and 200,000 ways in 50 MiB, about 1 MiB for each faction. The spec's 19 MiB was an estimate of the bare contents. One report takes 176 bytes.
-- Any further action makes planning slower, because the search has more to compare. Run alone on FiveRegionTest, in an editor build on one machine, an average whole day took:
+- Any further action makes planning slower, because the search has more to compare. FiveRegionTest, run alone in an editor build on one machine, before and after the corrected income forecast:
 
-  | Step 6 code | Whole day | Planning all four from scratch |
-  |---|---:|---:|
-  | Knowledge on, no exploring | 64 ms | 88 ms |
-  | An ordinary need and action more | 87 ms | 186 ms |
-  | Surveys instead | 108 to 129 ms | 171 to 204 ms |
-  | Surveys and investigations | 133 ms | 195 ms |
+  | Setup | New plans in 120 faction days | Whole day | Planning all four from scratch |
+  |---|---:|---:|---:|
+  | Knowledge off | 40, now 40 | 101 to 103 ms, now 106 to 110 | 310 to 311 ms, now 318 to 334 |
+  | Knowledge on, no exploring | 51, now 40 | 148 ms, now 116 to 120 | 258 to 259 ms, now 350 to 364 |
+  | Surveys too | 60, now 50 | 226 to 232 ms, now 194 to 198 | 269 to 275 ms, now 414 |
+  | Surveys and investigations | 61, now 54 | 310 to 323 ms, now 276 to 280 | 489 to 506 ms, now 458 to 468 |
 
-  The machine varied by about a quarter between runs, so only compare within one run. There, investigations add about 25 ms to a day with surveys. Exploring now costs 44 to 48% more than an ordinary need and action, against 34% with the step 5 code, so step 6 also made surveys somewhat slower.
-- **Plans are dropped often, mostly over food, and the planner's forecast is the cause.** In 120 faction days, explorers made 59 new plans: 33 because total need drifted, and in 28 of those food differed most from the forecast. Food was not short. Its surplus is worth less while income is stable (`bTrackedIncomeStable`), and the forecast keeps that flag as it was on the day of planning, while the real one changes when people stop gathering to explore. Letting the forecast update it would change plans with knowledge off too, so it is not changed here.
-- All 209 tests pass, 16 of them new in step 7, and all 155 lines of the 30-day record match. The suite ran as four groups at the same time, each in its own process, not as one run.
+  These numbers come from `Planning.Forecast.FiveRegionReview`, with the planner limits of `BP_SimRunner`. They are higher than earlier ones in this document's history, which used smaller limits. Planning from scratch is measured in different situations before and after, because the factions act differently, so that column does not compare like with like.
+- **Fixed: plans were dropped because the forecast froze one flag.** A need can value a surplus differently while income is stable, meaning that the stock has not fallen over the last days (`bTrackedIncomeStable`). Real mornings worked this out anew. Imagined ones kept the answer from the day of planning, so a plan in which people stop gathering expected the wrong value for its own food. Now both use one function, and the search no longer treats two futures as equal when their stock histories differ. Food was wrongly forecast on 4 to 18 of 30 mornings for each of three factions, depending on the setup, and now on none. No plan is dropped over food any more.
+- **The better forecast did not make factions better off.** With knowledge off, over 21 versions of FiveRegionTest with different starting food, the average unmet need per day changed from 67.9 to 66.9 for Human1, from 47.1 to 48.5 for Goblin1, and from 49.3 to 54.7 for Orc1, which was worse in all 21. Orc1 settles into a three-day routine with seven warriors instead of eight. Searching six times as many plans gives the same result, so the search does not overlook the eighth. By the planner's own score, it is not worth its food within three days. With the old forecast Orc1 reached eight by a different route. When it plans seven days ahead, Orc1 does much better, and equally well with both forecasts (36).
+- **The forecast still leaves out three things.** None matters for the current content. It does not refill a daily capacity that is not derived from units, it does not apply rules set to End Of Day, and it does not apply a resource's own minimum and maximum to upkeep. With knowledge off, it also assumes that threats stay as they are.
+- All 213 tests pass, 4 of them new for the income forecast, and all 155 lines of the new 30-day record match. The suite ran as four groups at the same time, each in its own process, not as one run.
 
 | Easy to change later | Hard to change later |
 |---|---|

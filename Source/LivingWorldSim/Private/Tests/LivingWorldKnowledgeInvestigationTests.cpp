@@ -21,61 +21,10 @@ namespace LivingWorldKnowledgeInvestigationTests
 	const TCHAR* const Rival = TEXT("Rivals");
 	const TCHAR* const StrengthFact = TEXT("Metric.Strength");
 
-	/** The spec's sample: a need for a first report, one for a fresh report, and an investigation. */
-	struct FInvestigationContent
-	{
-		TStrongObjectPtr<UResourceDefinition> Read{ NewDefinition<UResourceDefinition>() };
-		TStrongObjectPtr<UResourceDefinition> Readable{ NewDefinition<UResourceDefinition>() };
-		TStrongObjectPtr<UResourceDefinition> Fresh{ NewDefinition<UResourceDefinition>() };
-		TStrongObjectPtr<UResourceDefinition> Refreshable{ NewDefinition<UResourceDefinition>() };
-		TStrongObjectPtr<UNeedDefinition> Discover{ NewDefinition<UNeedDefinition>() };
-		TStrongObjectPtr<UNeedDefinition> Refresh{ NewDefinition<UNeedDefinition>() };
-		TStrongObjectPtr<UGoalDefinition> Goal{ NewDefinition<UGoalDefinition>() };
-		TStrongObjectPtr<UActionDefinition> Investigate{ NewDefinition<UActionDefinition>() };
-
-		explicit FInvestigationContent(FName FactId = StrengthFact)
-		{
-			Read->ResourceId = TEXT("ReadFactions");
-			Readable->ResourceId = TEXT("ReadableFactions");
-			Fresh->ResourceId = TEXT("FreshReadings");
-			Refreshable->ResourceId = TEXT("RefreshableReadings");
-
-			SetUp(*Discover, TEXT("Discovery"), *Read, *Readable, ECoverageMode::FirstReading, FactId, 1.f, 20.f, 0.25f);
-			Discover->CuriosityWeight = 1.f;
-			SetUp(*Refresh, TEXT("Refresh"), *Fresh, *Refreshable, ECoverageMode::Freshness, FactId, 0.65f, 8.f, 0.1f);
-
-			Goal->GoalId = TEXT("KnowOthers");
-			Goal->RelevantNeeds = { Discover.Get(), Refresh.Get() };
-
-			Investigate->ActionId = TEXT("Investigate");
-			Investigate->LinkedGoal = Goal.Get();
-			Investigate->MinimumPlanScore = 0.f;
-			Investigate->KnowledgeEffect.Mode = EKnowledgeMode::Investigate;
-			Investigate->KnowledgeEffect.FactId = FactId;
-			Investigate->KnowledgeEffect.DiscoveryEffort = 2;
-		}
-
-		static void SetUp(UNeedDefinition& Need, FName NeedId, UResourceDefinition& Known, UResourceDefinition& Reachable,
-			ECoverageMode Mode, FName FactId, float Desired, float Scale, float Exposure)
-		{
-			Need.NeedId = NeedId;
-			Need.TrackedResource = &Known;
-			Need.BaselineResource = &Reachable;
-			Need.DesiredCoverageRatio = Desired;
-			Need.NeedScoreScale = Scale;
-			Need.MaxSurplusValue = 0.f;
-			Need.DeficitExposureWeight = Exposure;
-			FCoverageTerm Term;
-			Term.Mode = Mode;
-			Term.FactId = FactId;
-			Need.KnowledgeTerms = { Term };
-		}
-	};
-
 	/** Whole days with rivals to investigate and a defence that depends on how strong they seem. */
 	struct FInvestigatingWorld : FExploringWorld
 	{
-		FInvestigationContent Knowing;
+		FInvestigationContent Knowing{ StrengthFact };
 		TStrongObjectPtr<UResourceDefinition> Threat{ NewDefinition<UResourceDefinition>() };
 		TStrongObjectPtr<UResourceDefinition> Defence{ NewDefinition<UResourceDefinition>() };
 		TStrongObjectPtr<UEvaluationRuleDefinition> Rule{ NewDefinition<UEvaluationRuleDefinition>() };
@@ -745,7 +694,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldInvestigationChoiceTest,
 bool FLivingWorldInvestigationChoiceTest::RunTest(const FString& Parameters)
 {
 	const FKnowledgeSettings Settings;
-	FInvestigationContent Content;
+	FInvestigationContent Content(StrengthFact);
 	UActionDefinition& Action = *Content.Investigate;
 	const TArray<TObjectPtr<UActionDefinition>> Actions = { &Action };
 	const TArray<TObjectPtr<UNeedDefinition>> Needs = { Content.Discover.Get(), Content.Refresh.Get() };

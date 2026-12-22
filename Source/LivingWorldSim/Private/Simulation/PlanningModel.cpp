@@ -390,6 +390,7 @@ void FPlanningModel::AdvanceForecastOneTick(
 	ApplyBeliefForecast(PlanningState);
 	FKnowledgeExploration::WriteCoverage(
 		Data.Exploration, PlanningState.KnowledgeProgress, PlanningState.ForecastDay, PlanningState.Resources);
+	UpdateIncomeHistory(PlanningState.Needs, PlanningState.Resources, Data.NeedDefinitions);
 	EvaluateInputs(PlanningState);
 }
 

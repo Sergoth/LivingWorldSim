@@ -1,6 +1,46 @@
 #include "Simulation/PlanningModel.h"
 #include "Simulation/UnitModel.h"
 
+void FPlanningModel::UpdateIncomeHistory(
+	TArray<FFactionNeedState>& Needs,
+	const TArray<FResourceState>& Resources,
+	TConstArrayView<TObjectPtr<UNeedDefinition>> Definitions
+)
+{
+	for (FFactionNeedState& Need : Needs)
+	{
+		const TObjectPtr<UNeedDefinition>* Found = Definitions.FindByPredicate(
+			[&Need](const UNeedDefinition* Candidate) { return Candidate && Candidate->NeedId == Need.NeedId; });
+		const UNeedDefinition* NeedDef = Found ? Found->Get() : nullptr;
+
+		// What is known is no income, so knowledge needs keep no history.
+		if (!NeedDef || !NeedDef->TrackedResource || !NeedDef->KnowledgeTerms.IsEmpty())
+		{
+			Need.TrackedAmountHistory.Reset();
+			Need.bTrackedIncomeStable = false;
+			continue;
+		}
+
+		const FResourceState* Tracked = Resources.FindByPredicate(
+			[NeedDef](const FResourceState& Candidate) { return Candidate.ResourceId == NeedDef->TrackedResource->ResourceId; });
+		const float TrackedAmount = Tracked ? Tracked->CurrentAmount : 0.f;
+		const int32 WindowDays = FMath::Max(1, NeedDef->IncomeStabilityWindowDays);
+		Need.TrackedAmountHistory.Add(TrackedAmount);
+
+		while (Need.TrackedAmountHistory.Num() > WindowDays + 1)
+		{
+			Need.TrackedAmountHistory.RemoveAt(0);
+		}
+
+		// Stable once a full window has been seen and the amount has not fallen across it.
+		Need.bTrackedIncomeStable =
+			Need.TrackedAmountHistory.Num() == WindowDays + 1 &&
+			TrackedAmount >=
+				Need.TrackedAmountHistory[0] -
+				FMath::Max(0.f, NeedDef->IncomeStabilityTolerance);
+	}
+}
+
 void FPlanningModel::EvaluateNeeds(
 	TArray<FFactionNeedState>& Needs,
 	TArray<FResourceState>& Resources,

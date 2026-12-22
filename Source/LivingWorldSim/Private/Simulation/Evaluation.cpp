@@ -21,53 +21,7 @@ void ULivingWorldSimSubsystem::UpdateNeedIncomeHistory(
 	FFactionInstanceState& Faction
 ) const
 {
-	for (FFactionNeedState& Need : Faction.Needs)
-	{
-		const UNeedDefinition* NeedDef = nullptr;
-
-		for (const UNeedDefinition* CandidateNeedDef : NeedDefinitions)
-		{
-			if (CandidateNeedDef && CandidateNeedDef->NeedId == Need.NeedId)
-			{
-				NeedDef = CandidateNeedDef;
-				break;
-			}
-		}
-
-		// What is known is no income, so knowledge needs keep no history.
-		if (!NeedDef || !NeedDef->TrackedResource || !NeedDef->KnowledgeTerms.IsEmpty())
-		{
-			Need.TrackedAmountHistory.Reset();
-			Need.bTrackedIncomeStable = false;
-			continue;
-		}
-
-		float TrackedAmount = 0.f;
-
-		for (const FResourceState& Resource : Faction.Resources)
-		{
-			if (Resource.ResourceId == NeedDef->TrackedResource->ResourceId)
-			{
-				TrackedAmount = Resource.CurrentAmount;
-				break;
-			}
-		}
-
-		const int32 WindowDays = FMath::Max(1, NeedDef->IncomeStabilityWindowDays);
-		Need.TrackedAmountHistory.Add(TrackedAmount);
-
-		while (Need.TrackedAmountHistory.Num() > WindowDays + 1)
-		{
-			Need.TrackedAmountHistory.RemoveAt(0);
-		}
-
-		// Stable once a full window has been seen and the amount has not fallen across it.
-		Need.bTrackedIncomeStable =
-			Need.TrackedAmountHistory.Num() == WindowDays + 1 &&
-			TrackedAmount >=
-				Need.TrackedAmountHistory[0] -
-				FMath::Max(0.f, NeedDef->IncomeStabilityTolerance);
-	}
+	FPlanningModel::UpdateIncomeHistory(Faction.Needs, Faction.Resources, NeedDefinitions);
 }
 
 void ULivingWorldSimSubsystem::EvaluateGoalsForNeeds(

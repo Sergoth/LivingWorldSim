@@ -174,7 +174,7 @@ namespace LivingWorldHorizonPlanner
 	 * same day (for example the same actions started in a different order)
 	 * have the same future, so only the first one found is expanded.
 	 */
-	static FString MakeSignature(const FSearchNode& Node)
+	static FString MakeSignature(const FSearchNode& Node, const FPlanningData& Data)
 	{
 		TArray<FString> Parts;
 
@@ -246,6 +246,30 @@ namespace LivingWorldHorizonPlanner
 		{
 			Parts.Add(FString::Printf(TEXT("I|%d|%d|%d|%.6f"),
 				Reading.TargetIndex, Reading.AddedEffort, Reading.ReportDay, Reading.Reliability));
+		}
+
+		// Equal stores can have come about differently, and whether income counts as
+		// stable tomorrow depends on how. Only needs that ask for it are listed, so
+		// that nothing else keeps equal futures apart.
+		for (const FFactionNeedState& Need : Node.State.Needs)
+		{
+			const TObjectPtr<UNeedDefinition>* Definition = Data.NeedDefinitions.FindByPredicate(
+				[&Need](const UNeedDefinition* Candidate) { return Candidate && Candidate->NeedId == Need.NeedId; });
+
+			if (!Definition || !(*Definition)->bDiminishSurplusWhenIncomeStable)
+			{
+				continue;
+			}
+
+			FString NeedPart = FString::Printf(
+				TEXT("H|%s|%d"), *Need.NeedId.ToString(), Need.bTrackedIncomeStable ? 1 : 0);
+
+			for (const float Amount : Need.TrackedAmountHistory)
+			{
+				NeedPart += FString::Printf(TEXT("|%.3f"), Amount);
+			}
+
+			Parts.Add(NeedPart);
 		}
 
 		for (const FPlannedConversion& Conversion : Node.Conversions)
@@ -1140,7 +1164,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 			// future, so only the better of them needs expanding. Their pasts
 			// can differ (the same actions in a different order pay off at
 			// different times), so a later, better one replaces the earlier.
-			const FString Signature = MakeSignature(Node);
+			const FString Signature = MakeSignature(Node, Input.PlanningData);
 
 			if (const float* SeenScore = BestScoreBySignature.Find(Signature))
 			{
@@ -1167,7 +1191,7 @@ FFactionActionPlan FHorizonPlanner::GeneratePlan(
 		};
 
 	ScoreNode(Nodes[0], nullptr);
-	BestScoreBySignature.Add(MakeSignature(Nodes[0]), Nodes[0].Score);
+	BestScoreBySignature.Add(MakeSignature(Nodes[0], Input.PlanningData), Nodes[0].Score);
 	++CandidatePlansEvaluated;
 	OpenSet.HeapPush(0, OpenPredicate);
 

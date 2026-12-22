@@ -149,6 +149,18 @@ public:
 		const TArray<FResourceState>& Resources
 	) const;
 
+	/**
+	 * Notes this morning's tracked amounts and decides whether each need's income is
+	 * stable. Once per day, after upkeep and before EvaluateNeeds. Real and imagined
+	 * days both call this: with a rule of their own, plans expected a value of a
+	 * surplus that the real day then did not give it.
+	 */
+	static void UpdateIncomeHistory(
+		TArray<FFactionNeedState>& Needs,
+		const TArray<FResourceState>& Resources,
+		TConstArrayView<TObjectPtr<UNeedDefinition>> Definitions
+	);
+
 	static void EvaluateNeeds(
 		TArray<FFactionNeedState>& Needs,
 		TArray<FResourceState>& Resources,
