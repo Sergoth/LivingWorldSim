@@ -6,11 +6,16 @@
 
 class UTraitDefinition;
 class UTraitPackageDefinition;
+class UTraitRuleDefinition;
+struct FTraitRuleRow;
 
 /** What changes to traits are checked against. Views must outlive the call. */
 struct LIVINGWORLDSIM_API FTraitContext
 {
 	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits;
+
+	/** The rules that apply, and to whom. */
+	TConstArrayView<FTraitRuleRow> Rules;
 
 	/** Actors that exist outside the trait state. */
 	TArray<FTraitActor> ExternalActors;
@@ -56,6 +61,17 @@ public:
 	 * they can never disagree.
 	 */
 	static void AdvanceDay(FTraitWorldState& State, const FTraitContext& Context);
+
+	/**
+	 * The second half of a morning, once State.Circumstances is up to date: every rule counts,
+	 * and those that have counted enough give their trait. All are judged before any of them
+	 * writes. The real morning and every forecast go through here as well.
+	 */
+	static void RunRules(FTraitWorldState& State, const FTraitContext& Context);
+
+	/** Everything the conditions of Traits and the Rules ask about, by name and once each. */
+	static TArray<FTraitCircumstanceKey> FindWatched(
+		TConstArrayView<TObjectPtr<UTraitDefinition>> Traits, TConstArrayView<FTraitRuleRow> Rules);
 
 	/** What concerns one actor, with the packages it receives. Forecasts run on such a copy. */
 	static FTraitWorldState CopyActor(const FTraitWorldState& State, const FTraitActor& Actor);
@@ -152,11 +168,12 @@ public:
 		FString& OutError
 	);
 
-	/** Checks a state that came from outside, such as a save. Packages are the active assets. */
+	/** Checks a state that came from outside, such as a save. Packages and Rules are the active assets. */
 	static bool Validate(
 		const FTraitWorldState& State,
 		const FTraitContext& Context,
 		TConstArrayView<TObjectPtr<UTraitPackageDefinition>> Packages,
+		TConstArrayView<TObjectPtr<UTraitRuleDefinition>> Rules,
 		FString& OutError
 	);
 

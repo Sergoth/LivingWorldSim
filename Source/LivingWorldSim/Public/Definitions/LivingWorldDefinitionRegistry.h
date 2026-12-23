@@ -16,6 +16,7 @@ class UStatDefinition;
 class UTerritoryControlRulesDefinition;
 class UTraitDefinition;
 class UTraitPackageDefinition;
+class UTraitRuleDefinition;
 class UUnitDefinition;
 class UWorldGeographyDefinition;
 
@@ -188,6 +189,7 @@ struct LIVINGWORLDSIM_API FLivingWorldDefinitionRegistryInput
 
 	UPROPERTY()
 	TArray<TObjectPtr<UTraitPackageDefinition>> TraitPackages;
+	TArray<TObjectPtr<UTraitRuleDefinition>> TraitRules;
 
 	UPROPERTY()
 	TObjectPtr<UScenarioDefinition> ActiveScenario = nullptr;
@@ -236,6 +238,7 @@ public:
 	TLivingWorldConstDefinitionView<UTerritoryControlRulesDefinition> GetTerritoryRuleDefinitions() const;
 	TLivingWorldConstDefinitionView<UTraitDefinition> GetTraitDefinitions() const;
 	TLivingWorldConstDefinitionView<UTraitPackageDefinition> GetTraitPackageDefinitions() const;
+	TLivingWorldConstDefinitionView<UTraitRuleDefinition> GetTraitRuleDefinitions() const;
 
 	const UResourceDefinition* FindResourceById(FName ResourceId) const;
 	const UNeedDefinition* FindNeedById(FName NeedId) const;
@@ -248,6 +251,7 @@ public:
 	const UTerritoryControlRulesDefinition* FindTerritoryRulesById(FName TerritoryRulesId) const;
 	const UTraitDefinition* FindTraitById(FName TraitId) const;
 	const UTraitPackageDefinition* FindTraitPackageById(FName PackageId) const;
+	const UTraitRuleDefinition* FindTraitRuleById(FName RuleId) const;
 
 	const UScenarioDefinition* GetActiveScenario() const;
 	const UWorldGeographyDefinition* GetActiveGeography() const;
@@ -309,6 +313,7 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTraitPackageDefinition>> TraitPackageDefinitions;
+	TArray<TObjectPtr<UTraitRuleDefinition>> TraitRuleDefinitions;
 
 	UPROPERTY(Transient)
 	TMap<FName, TObjectPtr<UResourceDefinition>> ResourcesById;
@@ -342,6 +347,7 @@ private:
 
 	UPROPERTY(Transient)
 	TMap<FName, TObjectPtr<UTraitPackageDefinition>> TraitPackagesById;
+	TMap<FName, TObjectPtr<UTraitRuleDefinition>> TraitRulesById;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UScenarioDefinition> ActiveScenario = nullptr;

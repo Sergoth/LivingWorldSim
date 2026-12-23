@@ -14,6 +14,7 @@ class UStatDefinition;
 class UTerritoryControlRulesDefinition;
 class UTraitDefinition;
 class UTraitPackageDefinition;
+class UTraitRuleDefinition;
 class UUnitDefinition;
 struct FLivingWorldDefinitionRegistry;
 
@@ -30,6 +31,7 @@ struct FLivingWorldLegacyDefinitionSnapshot
 	TArray<const UEvaluationRuleDefinition*> EvaluationRules;
 	TArray<const UTraitDefinition*> Traits;
 	TArray<const UTraitPackageDefinition*> TraitPackages;
+	TArray<const UTraitRuleDefinition*> TraitRules;
 	const UTerritoryControlRulesDefinition* TerritoryRules = nullptr;
 
 	/** Optional. When set, must equal the registry's active Scenario. */

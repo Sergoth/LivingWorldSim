@@ -317,7 +317,7 @@ bool FScenarioModel::StageScenarioState(
 	State.SimulatedDayCount = 0;
 
 	// State is a copy of the running simulation, and none of its traits may stay.
-	if (!FActorTraits::StageStart(Scenario, Definitions.Traits, Definitions.TraitPackages, State, Error))
+	if (!FActorTraits::StageStart(Scenario, Definitions.Traits, Definitions.TraitPackages, Definitions.TraitRules, State, Error))
 	{
 		return Fail(Scenario, ECode::InvalidTraitConfiguration, Error, OutDiagnostics);
 	}

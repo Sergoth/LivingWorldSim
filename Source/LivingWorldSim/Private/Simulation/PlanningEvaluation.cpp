@@ -101,6 +101,7 @@ void FPlanningModel::EvaluateNeeds(
 		if (BaselineAmount <= 0.f && bKnowledgeNeed)
 		{
 			// Nothing this faction could find out: neither a lack nor a surplus.
+			Need.Shortfall = 0.f;
 			for (FResourceState& Resource : Resources)
 			{
 				if (NeedDef->TrackedResource && Resource.ResourceId == NeedDef->TrackedResource->ResourceId)
@@ -199,6 +200,7 @@ void FPlanningModel::EvaluateNeeds(
 
 		// Deficit exposure: the cost of a day spent in the current shortfall.
 		const float Shortfall = FMath::Clamp(ResourcePressure, 0.f, 1.f);
+		Need.Shortfall = Shortfall;
 
 		if (Shortfall > 0.f && NeedDef->DeficitExposureWeight > 0.f)
 		{

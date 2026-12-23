@@ -134,7 +134,7 @@ bool FLivingWorldTraitMeasurement::RunTest(const FString& Parameters)
 			};
 			const double Plain = Time(Morning);
 			const double Planning = Time([&]() { World.Subsystem->GenerateHorizonActionPlan(World.Live()); });
-			const double Checking = Time([&]() { FActorTraits::Validate(Save.State, Definitions, {}, Error); });
+			const double Checking = Time([&]() { FActorTraits::Validate(Save.State, Definitions, {}, {}, Error); });
 			TestTrue(*Error, Error.IsEmpty());
 			const TStrongObjectPtr<ULivingWorldTestSaveGame> Written(NewDefinition<ULivingWorldTestSaveGame>());
 			TArray<uint8> Bytes;

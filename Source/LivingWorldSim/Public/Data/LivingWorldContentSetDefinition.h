@@ -16,6 +16,7 @@ class UStatDefinition;
 class UTerritoryControlRulesDefinition;
 class UTraitDefinition;
 class UTraitPackageDefinition;
+class UTraitRuleDefinition;
 class UUnitDefinition;
 
 /**
@@ -98,4 +99,7 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Content Set|Definitions", meta = (AssetBundles = "Definitions", ToolTip = "Trait packages available when this Content Set is activated. Array order establishes no precedence."))
 	TArray<TSoftObjectPtr<UTraitPackageDefinition>> TraitPackages;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Content Set|Definitions", meta = (AssetBundles = "Definitions", ToolTip = "Trait rules available when this Content Set is activated. A Scenario chooses which of them apply. Array order establishes no precedence."))
+	TArray<TSoftObjectPtr<UTraitRuleDefinition>> TraitRules;
 };

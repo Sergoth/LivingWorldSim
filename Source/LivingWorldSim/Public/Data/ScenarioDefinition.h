@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "Data/BaseValueFormula.h"
+#include "Data/TraitRuleDefinition.h"
 #include "Data/WorldGeographyDefinition.h"
 #include "Data/ResourceDefinition.h"
 #include "Data/UnitDefinition.h"
@@ -350,4 +351,8 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scenario|Traits")
 	TArray<FBaseValueRule> BaseValueFormulas;
+
+	/** Gives actors traits because of what they go through. A rule that no row names does nothing. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scenario|Traits")
+	TArray<FTraitRuleRow> TraitRules;
 };

@@ -60,6 +60,12 @@ void FDailySimulationRunner::RunDay() const
 		Operations.RefreshBaseValues();
 	}
 
+	// Yesterday's shortages have their effect today.
+	if (Operations.RunTraitRules)
+	{
+		Operations.RunTraitRules();
+	}
+
 	// Before anybody pays upkeep or acts, so what a faction learns today does
 	// not depend on whether its turn comes early or late.
 	if (State.Knowledge.bEnabled && Operations.ObserveWorld)

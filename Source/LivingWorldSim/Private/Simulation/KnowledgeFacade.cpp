@@ -449,7 +449,7 @@ FExplorationView ULivingWorldSimSubsystem::MakeExplorationView(
 	return FKnowledgeExploration::BuildView(
 		Faction,
 		// The only place that resolves it. Needs, planning and queries all read this view.
-		FActorTraits::Forecast(SimulationState, TraitDefinitions, FActorTraits::MakeFaction(Faction.FactionId),
+		FActorTraits::Forecast(SimulationState, TraitDefinitions, TraitRules, FActorTraits::MakeFaction(Faction.FactionId),
 			FKnowledgeExploration::GetCuriosityTarget(), DaysAhead),
 		FKnowledgeExploration::FindPresences(SimulationState, Faction),
 		SimulationState.Knowledge.EffortByObserver.Find(Faction.FactionId),

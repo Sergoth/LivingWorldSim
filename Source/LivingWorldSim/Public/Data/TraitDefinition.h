@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Data/TraitCircumstance.h"
 #include "Engine/DataAsset.h"
 #include "GameplayTagContainer.h"
 #include "Types/TraitTypes.h"
@@ -34,15 +35,32 @@ enum class ETraitSources : uint8
 	StrongestCounts = 1 UMETA(DisplayName = "Only the strongest counts")
 };
 
+/** Append, never reorder. */
+UENUM(BlueprintType)
+enum class ETraitConditionKind : uint8
+{
+	HasTrait = 0 UMETA(DisplayName = "Has a trait"),
+	Circumstance = 1 UMETA(DisplayName = "Is in a circumstance")
+};
+
 /** Something that must be true of an actor before an effect counts. */
 USTRUCT(BlueprintType)
 struct FTraitCondition
 {
 	GENERATED_BODY()
 
-	/** The actor must have this trait, of its own or from a package. The trait's own effects need not be active. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Condition")
+	ETraitConditionKind Needs = ETraitConditionKind::HasTrait;
+
+	/** The actor must have this trait, of its own or from a package. The trait's own effects need not be active. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Condition",
+		meta = (EditCondition = "Needs == ETraitConditionKind::HasTrait", EditConditionHides))
 	TObjectPtr<UTraitDefinition> Trait = nullptr;
+
+	/** Must have been so this morning. It is not looked at again before the next one. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Condition",
+		meta = (EditCondition = "Needs == ETraitConditionKind::Circumstance", EditConditionHides))
+	FTraitCircumstanceTest Circumstance;
 };
 
 /** One change a trait makes to one value. */

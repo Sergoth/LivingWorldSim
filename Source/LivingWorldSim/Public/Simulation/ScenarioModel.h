@@ -15,6 +15,7 @@ class UStatDefinition;
 class UTerritoryControlRulesDefinition;
 class UTraitDefinition;
 class UTraitPackageDefinition;
+class UTraitRuleDefinition;
 class UUnitDefinition;
 
 /**
@@ -34,6 +35,7 @@ struct FScenarioStagingDefinitions
 	TConstArrayView<TObjectPtr<UEvaluationRuleDefinition>> EvaluationRules;
 	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits;
 	TConstArrayView<TObjectPtr<UTraitPackageDefinition>> TraitPackages;
+	TConstArrayView<TObjectPtr<UTraitRuleDefinition>> TraitRules;
 
 	/** Read only to check that nothing else changes a knowledge need's amounts. */
 	TConstArrayView<TObjectPtr<USimulationRuleDefinition>> SimulationRules;

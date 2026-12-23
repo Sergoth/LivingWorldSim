@@ -258,7 +258,18 @@ void ULivingWorldSimSubsystem::RunBaseFormulas(const FTraitActor& Only)
 void ULivingWorldSimSubsystem::StartScenarioTraits(const UScenarioDefinition& Scenario)
 {
 	BaseValueFormulas = Scenario.BaseValueFormulas;
+	TraitRules = Scenario.TraitRules;
 	RunBaseFormulas(FTraitActor());
+
+	for (const FTraitRuleRow& Row : TraitRules)
+	{
+		FString Error;
+		if (!Row.ActorId.IsNone() && !CheckTraitActor(FTraitActor(Row.ActorKind, Row.ActorId), Error))
+		{
+			UE_LOG(LogTemp, Log, TEXT("Traits | Scenario '%s' has rule '%s' for somebody who does not exist yet. %s"),
+				*Scenario.GetName(), *Row.Rule->RuleId.ToString(), *Error);
+		}
+	}
 
 	TArray<FGameplayTag> Targets;
 	for (const FTraitActor& Actor : LivingWorldTraitFacade::ListActors(SimulationState))

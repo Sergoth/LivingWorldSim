@@ -39,7 +39,7 @@ namespace LivingWorldTraitForecastTests
 	{
 		TArray<TObjectPtr<UTraitDefinition>> Definitions(World.Traits);
 		return FActorTraits::Forecast(
-			World.Subsystem->GetSimulationState(), Definitions, FactionActor(), Curiosity(), Days);
+			World.Subsystem->GetSimulationState(), Definitions, {}, FactionActor(), Curiosity(), Days);
 	}
 }
 

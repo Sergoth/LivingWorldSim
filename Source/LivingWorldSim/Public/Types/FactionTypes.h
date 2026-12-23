@@ -34,6 +34,10 @@ struct FFactionNeedState
 	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	float ScoreScaleMultiplier = 1.f;
+
+	/** How much was missing when the faction last judged it: 0 is met, 1 is nothing there. Below 0 it never has. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+	float Shortfall = -1.f;
 };
 
 USTRUCT(BlueprintType)

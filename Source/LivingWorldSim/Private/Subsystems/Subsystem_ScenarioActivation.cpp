@@ -72,6 +72,7 @@ void ULivingWorldSimSubsystem::InstallDefinitionRegistry(
 	EvaluationRuleDefinitions = ToObjectArray(ActiveDefinitionRegistry.GetEvaluationRuleDefinitions());
 	TraitDefinitions = ToObjectArray(ActiveDefinitionRegistry.GetTraitDefinitions());
 	TraitPackageDefinitions = ToObjectArray(ActiveDefinitionRegistry.GetTraitPackageDefinitions());
+	TraitRuleDefinitions = ToObjectArray(ActiveDefinitionRegistry.GetTraitRuleDefinitions());
 	TerritoryControlRules = const_cast<UTerritoryControlRulesDefinition*>(
 		ActiveDefinitionRegistry.GetSelectedTerritoryRules());
 }
@@ -87,7 +88,8 @@ void ULivingWorldSimSubsystem::RegisterManualDefinitions(
 	UTerritoryControlRulesDefinition* InTerritoryControlRules,
 	const TArray<UEvaluationRuleDefinition*>& InEvaluationRules,
 	const TArray<UTraitDefinition*>& InTraits,
-	const TArray<UTraitPackageDefinition*>& InTraitPackages
+	const TArray<UTraitPackageDefinition*>& InTraitPackages,
+	const TArray<UTraitRuleDefinition*>& InTraitRules
 )
 {
 	FLivingWorldDefinitionRegistryInput Input;
@@ -120,6 +122,7 @@ void ULivingWorldSimSubsystem::RegisterManualDefinitions(
 	Copy(InEvaluationRules, Input.EvaluationRules);
 	Copy(InTraits, Input.Traits);
 	Copy(InTraitPackages, Input.TraitPackages);
+	Copy(InTraitRules, Input.TraitRules);
 	if (InTerritoryControlRules)
 	{
 		Input.TerritoryRules.Add(InTerritoryControlRules);
@@ -131,7 +134,8 @@ void ULivingWorldSimSubsystem::RegisterManualDefinitions(
 	if (Input.Resources.IsEmpty() && Input.Needs.IsEmpty() && Input.Goals.IsEmpty()
 		&& Input.Actions.IsEmpty() && Input.Units.IsEmpty() && Input.Stats.IsEmpty()
 		&& Input.SimulationRules.IsEmpty() && Input.EvaluationRules.IsEmpty()
-		&& Input.TerritoryRules.IsEmpty() && Input.Traits.IsEmpty() && Input.TraitPackages.IsEmpty())
+		&& Input.TerritoryRules.IsEmpty() && Input.Traits.IsEmpty() && Input.TraitPackages.IsEmpty()
+		&& Input.TraitRules.IsEmpty())
 	{
 		ManualDefinitionDiagnostics.Reset();
 		ActiveDefinitionRegistry = FLivingWorldDefinitionRegistry();
@@ -146,6 +150,7 @@ void ULivingWorldSimSubsystem::RegisterManualDefinitions(
 		EvaluationRuleDefinitions.Reset();
 		TraitDefinitions.Reset();
 		TraitPackageDefinitions.Reset();
+		TraitRuleDefinitions.Reset();
 		TerritoryControlRules = nullptr;
 		UE_LOG(LogLivingWorldDefinitions, Log,
 			TEXT("SetSimulationDefinitions received no definitions: active definitions cleared."));
@@ -221,6 +226,7 @@ FScenarioStagingDefinitions ULivingWorldSimSubsystem::MakeLegacyStagingDefinitio
 	Definitions.SimulationRules = SimulationRuleDefinitions;
 	Definitions.Traits = TraitDefinitions;
 	Definitions.TraitPackages = TraitPackageDefinitions;
+	Definitions.TraitRules = TraitRuleDefinitions;
 	Definitions.TerritoryRules = TerritoryControlRules;
 	return Definitions;
 }
@@ -389,6 +395,7 @@ void ULivingWorldSimSubsystem::HandleScenarioActivationLoadComplete(
 		ToObjectArray(Candidate.GetSimulationRuleDefinitions());
 	const TArray<TObjectPtr<UTraitDefinition>> Traits = ToObjectArray(Candidate.GetTraitDefinitions());
 	const TArray<TObjectPtr<UTraitPackageDefinition>> TraitPackages = ToObjectArray(Candidate.GetTraitPackageDefinitions());
+	const TArray<TObjectPtr<UTraitRuleDefinition>> ActiveTraitRules = ToObjectArray(Candidate.GetTraitRuleDefinitions());
 
 	FScenarioStagingDefinitions StagingDefinitions;
 	StagingDefinitions.Resources = Resources;
@@ -401,6 +408,7 @@ void ULivingWorldSimSubsystem::HandleScenarioActivationLoadComplete(
 	StagingDefinitions.SimulationRules = SimulationRules;
 	StagingDefinitions.Traits = Traits;
 	StagingDefinitions.TraitPackages = TraitPackages;
+	StagingDefinitions.TraitRules = ActiveTraitRules;
 	StagingDefinitions.TerritoryRules = Candidate.GetSelectedTerritoryRules();
 
 	FLivingWorldSimulationState StagedState = SimulationState;

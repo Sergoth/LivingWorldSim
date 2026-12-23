@@ -275,6 +275,7 @@ FLivingWorldContentSetNode FLivingWorldContentSetGraph::MakeNode(
 	AddMembers(ContentSet.TerritoryRules, ECategory::TerritoryRules, TEXT("TerritoryRules"), ResolveId, Node.Members);
 	AddMembers(ContentSet.Traits, ECategory::Trait, TEXT("Traits"), ResolveId, Node.Members);
 	AddMembers(ContentSet.TraitPackages, ECategory::TraitPackage, TEXT("TraitPackages"), ResolveId, Node.Members);
+	AddMembers(ContentSet.TraitRules, ECategory::TraitRule, TEXT("TraitRules"), ResolveId, Node.Members);
 	return Node;
 }
 

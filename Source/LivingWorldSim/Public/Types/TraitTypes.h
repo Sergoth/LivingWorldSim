@@ -111,7 +111,51 @@ enum class ETraitOrigin : uint8
 	/** The scenario or the game gave it. */
 	Given = 0,
 	/** Kept from a package the actor has left. */
-	KeptFromPackage = 1
+	KeptFromPackage = 1,
+	/** A rule of the scenario gave it. */
+	Rule = 2
+};
+
+/** What a condition or a rule can watch about an actor. Append, never reorder. */
+UENUM(BlueprintType)
+enum class ETraitCircumstance : uint8
+{
+	/** How much of a faction's need was missing when it last judged it. */
+	NeedShortfall = 0,
+	/** One of the actor's values before traits. */
+	BaseValue = 1
+};
+
+/** Append, never reorder. */
+UENUM(BlueprintType)
+enum class ETraitComparison : uint8
+{
+	AtLeast = 0,
+	AtMost = 1
+};
+
+/** Which circumstance: the ID of a need or the tag of a value. */
+USTRUCT(BlueprintType)
+struct FTraitCircumstanceKey
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	ETraitCircumstance Kind = ETraitCircumstance::NeedShortfall;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FName Id = NAME_None;
+
+	bool operator==(const FTraitCircumstanceKey& Other) const { return Kind == Other.Kind && Id == Other.Id; }
+	bool operator<(const FTraitCircumstanceKey& Other) const
+	{
+		return Kind == Other.Kind ? Id.LexicalLess(Other.Id) : Kind < Other.Kind;
+	}
+
+	friend uint32 GetTypeHash(const FTraitCircumstanceKey& Key)
+	{
+		return HashCombine(GetTypeHash(Key.Kind), GetTypeHash(Key.Id));
+	}
 };
 
 /** A trait by its ID, and how strongly it is granted. */
@@ -189,7 +233,7 @@ struct FPersonalTrait
 
 	/**
 	 * Where it comes from. Two sources can give the same trait, and each is removed alone. The
-	 * package's ID if it was kept from one.
+	 * package's ID if it was kept from one, and the rule's if a rule gave it.
 	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
 	FName SourceId = NAME_None;
@@ -283,6 +327,43 @@ struct FRecordedBaseValue
 	float Value = 0.f;
 };
 
+/** What was measured about an actor this morning. It stands for the whole day. */
+USTRUCT(BlueprintType)
+struct FRecordedCircumstance
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FTraitActor Actor;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FTraitCircumstanceKey Key;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	float Value = 0.f;
+};
+
+/** How far a rule has counted for an actor. There is none while the count is 0. */
+USTRUCT(BlueprintType)
+struct FTraitExposure
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FTraitActor Actor;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FName RuleId = NAME_None;
+
+	/** Never more than the rule needs. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	int32 Days = 0;
+
+	/** The rule has given its trait since the count last left 0. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	bool bHasGiven = false;
+};
+
 /**
  * Who has which traits, from whom and how strongly. IDs only: what a trait means is in its
  * asset. Kept apart from the factions, so that others can have traits too and so that code
@@ -307,6 +388,13 @@ struct FTraitWorldState
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
 	TArray<FRecordedBaseValue> RecordedBases;
+
+	/** Only what a trait or a rule watches. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	TArray<FRecordedCircumstance> Circumstances;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	TArray<FTraitExposure> Exposure;
 };
 
 /** One effect of one trait the actor has, and why it counts or does not. */
@@ -356,6 +444,10 @@ struct FTraitContribution
 	/** The traits it needs and the actor lacks. */
 	UPROPERTY(BlueprintReadOnly, Category = "Traits")
 	TArray<FName> MissingTraits;
+
+	/** The circumstances it needs and that were not so this morning, in words. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	TArray<FString> MissingCircumstances;
 };
 
 /** Where a base value comes from. Append, never reorder. */

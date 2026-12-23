@@ -12,6 +12,7 @@
 #include "Data/TerritoryControlRulesDefinition.h"
 #include "Data/TraitDefinition.h"
 #include "Data/TraitPackageDefinition.h"
+#include "Data/TraitRuleDefinition.h"
 #include "Data/UnitDefinition.h"
 #include "Data/WorldGeographyDefinition.h"
 #include "Definitions/LivingWorldDefinitionBundles.h"
@@ -89,6 +90,7 @@ namespace LivingWorldDefinitionLoader
 		case ECategory::TerritoryRules: return AddTyped(Object, Input.TerritoryRules);
 		case ECategory::Trait: return AddTyped(Object, Input.Traits);
 		case ECategory::TraitPackage: return AddTyped(Object, Input.TraitPackages);
+		case ECategory::TraitRule: return AddTyped(Object, Input.TraitRules);
 		default: return false;
 		}
 	}

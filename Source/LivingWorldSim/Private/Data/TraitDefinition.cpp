@@ -1,4 +1,5 @@
 #include "Data/TraitDefinition.h"
+#include "Data/NeedDefinition.h"
 
 #include "Data/TraitChangePreset.h"
 #include "Simulation/TraitModel.h"
@@ -44,4 +45,24 @@ void UTraitChangePreset::PreviewChange() const
 	Trait->TraitId = TEXT("Preview");
 	Trait->OwnChange = Change;
 	LivingWorldTraitPreview::Log(*Trait, GetName(), PreviewStrength);
+}
+
+FTraitCircumstanceKey FTraitCircumstanceTest::GetKey() const
+{
+	FTraitCircumstanceKey Key;
+	Key.Kind = Watches;
+	Key.Id = Watches == ETraitCircumstance::BaseValue ? BaseValue.GetTagName() : Need ? Need->NeedId : NAME_None;
+	return Key;
+}
+
+bool FTraitCircumstanceTest::Holds(const float* Measured) const
+{
+	return Measured && (Comparison == ETraitComparison::AtMost ? *Measured <= Threshold : *Measured >= Threshold);
+}
+
+FString FTraitCircumstanceTest::ToText() const
+{
+	return FString::Printf(TEXT("%s %s %s %.2f"), *GetKey().Id.ToString(),
+		Watches == ETraitCircumstance::BaseValue ? TEXT("base value") : TEXT("shortfall"),
+		Comparison == ETraitComparison::AtMost ? TEXT("at most") : TEXT("at least"), Threshold);
 }

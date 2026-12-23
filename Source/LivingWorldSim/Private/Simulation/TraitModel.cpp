@@ -3,6 +3,7 @@
 #include "Data/TraitChangePreset.h"
 #include "Data/TraitDefinition.h"
 #include "Data/TraitPackageDefinition.h"
+#include "Data/TraitRuleDefinition.h"
 
 namespace LivingWorldTraits
 {
@@ -414,6 +415,8 @@ bool FTraitModel::RemoveActor(
 	State.OtherActors.RemoveAll([&Actor](const FTraitActorRecord& Entry) { return Entry.Actor == Actor; });
 	State.PersonalTraits.RemoveAll([&Actor](const FPersonalTrait& Entry) { return Entry.Actor == Actor; });
 	State.RecordedBases.RemoveAll([&Actor](const FRecordedBaseValue& Entry) { return Entry.Actor == Actor; });
+	State.Circumstances.RemoveAll([&Actor](const FRecordedCircumstance& Entry) { return Entry.Actor == Actor; });
+	State.Exposure.RemoveAll([&Actor](const FTraitExposure& Entry) { return Entry.Actor == Actor; });
 	State.Attachments.RemoveAll([&Actor](const FTraitAttachment& Entry) { return Entry.Actor == Actor; });
 	OutLostAttachments = LeaveAll(State, Context,
 		[&Actor](const FTraitAttachment& Entry) { return Entry.Issuer == Actor; });
@@ -451,6 +454,121 @@ void FTraitModel::AdvanceDay(FTraitWorldState& State, const FTraitContext& Conte
 	State.PersonalTraits.RemoveAll([](const FPersonalTrait& Entry) { return Entry.Strength <= 0.f; });
 }
 
+void FTraitModel::RunRules(FTraitWorldState& State, const FTraitContext& Context)
+{
+	using namespace LivingWorldTraits;
+
+	TMap<TTuple<FTraitActor, FTraitCircumstanceKey>, float> Measured;
+	TMap<TTuple<FTraitActor, FName>, const FTraitExposure*> Counted;
+	TArray<FTraitActor> Actors;
+	TSet<const UTraitRuleDefinition*> Rules;
+	for (const FTraitRuleRow& Row : Context.Rules)
+	{
+		if (Row.Rule && FindTrait(Context.Traits, Row.Rule->Trait ? Row.Rule->Trait->TraitId : NAME_None))
+		{
+			Rules.Add(Row.Rule);
+		}
+	}
+	if (!Rules.IsEmpty())
+	{
+		for (const FRecordedCircumstance& Entry : State.Circumstances)
+		{
+			Measured.Add({ Entry.Actor, Entry.Key }, Entry.Value);
+		}
+		for (const FTraitExposure& Entry : State.Exposure)
+		{
+			Counted.Add({ Entry.Actor, Entry.RuleId }, &Entry);
+		}
+		Actors = Context.ExternalActors;
+		for (const FTraitActorRecord& Record : State.OtherActors)
+		{
+			Actors.Add(Record.Actor);
+		}
+	}
+
+	TArray<FTraitExposure> Exposure;
+	TArray<FPersonalTrait> Given;
+	for (const UTraitRuleDefinition* Rule : Rules)
+	{
+		const FTraitCircumstanceKey Key = Rule->When.GetKey();
+		const int32 Needed = FMath::Max(1, Rule->DaysNeeded);
+
+		for (const FTraitActor& Actor : Actors)
+		{
+			const bool bHolds = Rule->When.Holds(Measured.Find({ Actor, Key }));
+			const FTraitExposure* Before = Counted.FindRef({ Actor, Rule->RuleId });
+			if ((!bHolds && !Before) || !Context.Rules.ContainsByPredicate(
+				[Rule, &Actor](const FTraitRuleRow& Row) { return Row.Rule == Rule && Row.AppliesTo(Actor); }))
+			{
+				continue;
+			}
+
+			FTraitExposure Entry;
+			Entry.Actor = Actor;
+			Entry.RuleId = Rule->RuleId;
+			Entry.bHasGiven = Before && Before->bHasGiven;
+			const int32 Days = FMath::Min(Before ? Before->Days : 0, Needed);
+			Entry.Days = bHolds ? FMath::Min(Days + 1, Needed) : Days - FMath::Clamp(Rule->RecoveryPerGoodDay, 0, Days);
+			if (Entry.Days == 0)
+			{
+				continue;
+			}
+			if (bHolds && Entry.Days == Needed && !(Rule->bOncePerEpisode && Entry.bHasGiven))
+			{
+				FPersonalTrait& Trait = Given.Add_GetRef(MakeTrait(
+					Context, Actor, Rule->Trait->TraitId, Rule->RuleId, Rule->Strength, Rule->Days));
+				Trait.Origin = ETraitOrigin::Rule;
+				Entry.bHasGiven = true;
+			}
+			Exposure.Add(Entry);
+		}
+	}
+
+	// By name, so that the order of rules and actors leaves no trace.
+	Exposure.Sort([](const FTraitExposure& A, const FTraitExposure& B)
+	{
+		return A.Actor == B.Actor ? A.RuleId.LexicalLess(B.RuleId) : A.Actor < B.Actor;
+	});
+	Given.Sort([](const FPersonalTrait& A, const FPersonalTrait& B)
+	{
+		return A.Actor == B.Actor ? A.SourceId.LexicalLess(B.SourceId) : A.Actor < B.Actor;
+	});
+	State.Exposure = MoveTemp(Exposure);
+	if (!Given.IsEmpty())
+	{
+		GiveAll(State, Context, Given, false);
+	}
+}
+
+TArray<FTraitCircumstanceKey> FTraitModel::FindWatched(
+	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits, TConstArrayView<FTraitRuleRow> Rules)
+{
+	TSet<FTraitCircumstanceKey> Keys;
+	for (const FTraitRuleRow& Row : Rules)
+	{
+		if (Row.Rule)
+		{
+			Keys.Add(Row.Rule->When.GetKey());
+		}
+	}
+	for (const UTraitDefinition* Trait : Traits)
+	{
+		for (const FTraitEffect& Effect : Trait ? Trait->Effects : TArray<FTraitEffect>())
+		{
+			for (const FTraitCondition& Condition : Effect.Conditions)
+			{
+				if (Condition.Needs == ETraitConditionKind::Circumstance)
+				{
+					Keys.Add(Condition.Circumstance.GetKey());
+				}
+			}
+		}
+	}
+	TArray<FTraitCircumstanceKey> Watched = Keys.Array();
+	Watched.Sort();
+	return Watched;
+}
+
 FTraitWorldState FTraitModel::CopyActor(const FTraitWorldState& State, const FTraitActor& Actor)
 {
 	FTraitWorldState Copy;
@@ -459,6 +577,8 @@ FTraitWorldState FTraitModel::CopyActor(const FTraitWorldState& State, const FTr
 	Copy.PersonalTraits = State.PersonalTraits.FilterByPredicate(IsTheirs);
 	Copy.Attachments = State.Attachments.FilterByPredicate(IsTheirs);
 	Copy.RecordedBases = State.RecordedBases.FilterByPredicate(IsTheirs);
+	Copy.Circumstances = State.Circumstances.FilterByPredicate(IsTheirs);
+	Copy.Exposure = State.Exposure.FilterByPredicate(IsTheirs);
 	Copy.Packages = State.Packages.FilterByPredicate([&Copy](const FLiveTraitPackage& Package)
 	{
 		return Copy.Attachments.ContainsByPredicate([&Package](const FTraitAttachment& Entry)
@@ -720,11 +840,18 @@ bool FTraitModel::Validate(
 	const FTraitWorldState& State,
 	const FTraitContext& Context,
 	TConstArrayView<TObjectPtr<UTraitPackageDefinition>> Packages,
+	TConstArrayView<TObjectPtr<UTraitRuleDefinition>> Rules,
 	FString& OutError
 )
 {
 	using namespace LivingWorldTraits;
 	OutError.Reset();
+
+	auto CheckRule = [&Rules, &OutError](const FName RuleId)
+	{
+		return Rules.ContainsByPredicate([RuleId](const UTraitRuleDefinition* Rule) { return Rule && Rule->RuleId == RuleId; }) ||
+			Refuse(OutError, FString::Printf(TEXT("Trait rule '%s' is not in the active content."), *RuleId.ToString()));
+	};
 
 	TArray<FTraitActor> Actors = Context.ExternalActors;
 	for (const FTraitActorRecord& Record : State.OtherActors)
@@ -748,10 +875,14 @@ bool FTraitModel::Validate(
 			return false;
 		}
 		if (const FString Problem = FindProblem(Entry.Change);
-			!Problem.IsEmpty() || Entry.Origin > ETraitOrigin::KeptFromPackage)
+			!Problem.IsEmpty() || Entry.Origin > ETraitOrigin::Rule)
 		{
 			return Refuse(OutError, FString::Printf(TEXT("Trait '%s' of %s comes from nowhere known, or its change %s."),
 				*Entry.TraitId.ToString(), *Entry.Actor.ToString(), *Problem));
+		}
+		if (Entry.Origin == ETraitOrigin::Rule && !CheckRule(Entry.SourceId))
+		{
+			return false;
 		}
 		if (Entry.Instance < 0 || Entry.FirstDay < 0 || Entry.LastDay < 0 || (Entry.LastDay != 0 && Entry.LastDay < Entry.FirstDay))
 		{
@@ -830,6 +961,38 @@ bool FTraitModel::Validate(
 		{
 			return Refuse(OutError, FString::Printf(TEXT("The recorded base value '%s' of %s is invalid or there are two."),
 				*Entry.Target.ToString(), *Entry.Actor.ToString()));
+		}
+	}
+
+	TSet<TTuple<FTraitActor, FTraitCircumstanceKey>> Measured;
+	for (const FRecordedCircumstance& Entry : State.Circumstances)
+	{
+		if (!CheckActor(State, Context, Entry.Actor, OutError))
+		{
+			return false;
+		}
+		bool bTwice = false;
+		Measured.Add({ Entry.Actor, Entry.Key }, &bTwice);
+		if (bTwice || Entry.Key.Id.IsNone() || Entry.Key.Kind > ETraitCircumstance::BaseValue || !FMath::IsFinite(Entry.Value))
+		{
+			return Refuse(OutError, FString::Printf(TEXT("The recorded circumstance '%s' of %s is invalid or there are two."),
+				*Entry.Key.Id.ToString(), *Entry.Actor.ToString()));
+		}
+	}
+
+	TSet<TTuple<FTraitActor, FName>> Counted;
+	for (const FTraitExposure& Entry : State.Exposure)
+	{
+		if (!CheckActor(State, Context, Entry.Actor, OutError) || !CheckRule(Entry.RuleId))
+		{
+			return false;
+		}
+		bool bTwice = false;
+		Counted.Add({ Entry.Actor, Entry.RuleId }, &bTwice);
+		if (bTwice || Entry.Days < 1)
+		{
+			return Refuse(OutError, FString::Printf(TEXT("Rule '%s' cannot have counted %d days for %s, or is there twice."),
+				*Entry.RuleId.ToString(), Entry.Days, *Entry.Actor.ToString()));
 		}
 	}
 	return true;
@@ -945,6 +1108,19 @@ FTraitBreakdown FTraitModel::Explain(
 
 			for (const FTraitCondition& Condition : Effect.Conditions)
 			{
+				if (Condition.Needs == ETraitConditionKind::Circumstance)
+				{
+					const FTraitCircumstanceKey Key = Condition.Circumstance.GetKey();
+					const FRecordedCircumstance* Recorded = State.Circumstances.FindByPredicate(
+						[&](const FRecordedCircumstance& Candidate) { return Candidate.Actor == Actor && Candidate.Key == Key; });
+					if (!Condition.Circumstance.Holds(Recorded ? &Recorded->Value : nullptr))
+					{
+						Entry.MissingCircumstances.AddUnique(Condition.Circumstance.ToText());
+						Entry.bActive = false;
+					}
+					continue;
+				}
+
 				const FName Needed = Condition.Trait ? Condition.Trait->TraitId : NAME_None;
 				if (!Present.Contains(Needed))
 				{
@@ -1011,6 +1187,8 @@ TArray<FString> FTraitModel::Describe(const FTraitBreakdown& Breakdown)
 			: Entry.Origin == ETraitOrigin::KeptFromPackage
 			? FString::Printf(TEXT("Personal  %s  kept from package %s of %s"),
 				*Entry.TraitId.ToString(), *Entry.SourceId.ToString(), *Entry.Issuer.ToString())
+			: Entry.Origin == ETraitOrigin::Rule
+			? FString::Printf(TEXT("Personal  %s  rule %s"), *Entry.TraitId.ToString(), *Entry.SourceId.ToString())
 			: FString::Printf(TEXT("Personal  %s  source %s"), *Entry.TraitId.ToString(), *Entry.SourceId.ToString());
 
 		if (Entry.bWaiting)
@@ -1024,7 +1202,12 @@ TArray<FString> FTraitModel::Describe(const FTraitBreakdown& Breakdown)
 			{
 				Missing.Add(TraitId.ToString());
 			}
-			Text = FString::Printf(TEXT("Inactive  %s  needs trait %s"), *Text, *FString::Join(Missing, TEXT(", ")));
+			TArray<FString> Needs = Entry.MissingCircumstances;
+			if (!Missing.IsEmpty())
+			{
+				Needs.Insert(TEXT("trait ") + FString::Join(Missing, TEXT(", ")), 0);
+			}
+			Text = FString::Printf(TEXT("Inactive  %s  needs %s"), *Text, *FString::Join(Needs, TEXT(", ")));
 		}
 
 		const FString Amount = FString::Printf(TEXT("%+.2f"), Entry.Amount);

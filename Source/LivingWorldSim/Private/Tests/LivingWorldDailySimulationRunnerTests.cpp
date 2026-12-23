@@ -29,6 +29,8 @@ bool FLivingWorldDailySimulationOrderTest::RunTest(
 		[&Record]() { Record(TEXT("AdvanceTraits")); };
 	Operations.RefreshBaseValues =
 		[&Record]() { Record(TEXT("BaseValues")); };
+	Operations.RunTraitRules =
+		[&Record]() { Record(TEXT("TraitRules")); };
 	Operations.ObserveWorld =
 		[&Record]() { Record(TEXT("Observe")); };
 	State.Knowledge.bEnabled = true;
@@ -68,6 +70,7 @@ bool FLivingWorldDailySimulationOrderTest::RunTest(
 		TEXT("Sync"),
 		TEXT("AdvanceTraits"),
 		TEXT("BaseValues"),
+		TEXT("TraitRules"),
 		TEXT("Observe"),
 		TEXT("Sync"),
 		TEXT("StartRules"),

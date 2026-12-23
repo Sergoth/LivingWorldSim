@@ -103,7 +103,7 @@ namespace LivingWorldTraitModelTests
 		}
 		bool IsValid()
 		{
-			return FTraitModel::Validate(State, Context, {}, Error);
+			return FTraitModel::Validate(State, Context, {}, {}, Error);
 		}
 	};
 }

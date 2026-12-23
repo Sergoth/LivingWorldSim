@@ -19,6 +19,7 @@
 #include "Data/ScenarioDefinition.h"
 #include "Data/TraitDefinition.h"
 #include "Data/TraitPackageDefinition.h"
+#include "Data/TraitRuleDefinition.h"
 #include "Definitions/LivingWorldDefinitionActivationTypes.h"
 #include "Definitions/LivingWorldDefinitionDiagnostics.h"
 #include "Definitions/LivingWorldDefinitionRegistry.h"
@@ -223,7 +224,8 @@ public:
 		const TArray<UEvaluationRuleDefinition*>& InEvaluationRules,
 		int32 InPlanningHorizonTicks,
 		const TArray<UTraitDefinition*>& InTraits = {},
-		const TArray<UTraitPackageDefinition*>& InTraitPackages = {}
+		const TArray<UTraitPackageDefinition*>& InTraitPackages = {},
+		const TArray<UTraitRuleDefinition*>& InTraitRules = {}
 	);
 
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Planning")
@@ -540,9 +542,16 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTraitPackageDefinition>> TraitPackageDefinitions;
 
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTraitRuleDefinition>> TraitRuleDefinitions;
+
 	/** The running scenario's formulas. */
 	UPROPERTY(Transient)
 	TArray<FBaseValueRule> BaseValueFormulas;
+
+	/** The running scenario's rules, and whom they apply to. */
+	UPROPERTY(Transient)
+	TArray<FTraitRuleRow> TraitRules;
 
 	/** While set, traits can be read but not changed. */
 	bool bRunningBaseFormulas = false;
@@ -662,7 +671,8 @@ private:
 		UTerritoryControlRulesDefinition* InTerritoryControlRules,
 		const TArray<UEvaluationRuleDefinition*>& InEvaluationRules,
 		const TArray<UTraitDefinition*>& InTraits,
-		const TArray<UTraitPackageDefinition*>& InTraitPackages
+		const TArray<UTraitPackageDefinition*>& InTraitPackages,
+		const TArray<UTraitRuleDefinition*>& InTraitRules
 	);
 
 	UPROPERTY(Transient)

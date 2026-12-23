@@ -127,8 +127,8 @@ bool FLivingWorldDiscoveryConfigurationTest::RunTest(const FString& Parameters)
 			Settings->PrimaryAssetTypesToScan,
 			Diagnostics));
 	TestEqual(TEXT("No configuration diagnostics"), Diagnostics.Num(), 0);
-	TestEqual(TEXT("Fourteen LivingWorldSim type contracts"),
-		FLivingWorldDefinitionDiscovery::GetContracts().Num(), 14);
+	TestEqual(TEXT("Fifteen LivingWorldSim type contracts"),
+		FLivingWorldDefinitionDiscovery::GetContracts().Num(), 15);
 	return true;
 }
 
@@ -155,7 +155,8 @@ bool FLivingWorldDiscoveryInventoryTest::RunTest(const FString& Parameters)
 		{ TEXT("SimulationRuleDefinition"), 1 + 1 }, { TEXT("EvaluationRuleDefinition"), 1 + 1 },
 		{ TEXT("TerritoryControlRulesDefinition"), 1 }, { TEXT("ScenarioDefinition"), 1 + 1 + 1 },
 		{ TEXT("WorldGeographyDefinition"), 2 + 1 }, { TEXT("LivingWorldContentSetDefinition"), 2 + 1 + 1 },
-		{ TEXT("TraitDefinition"), 5 }, { TEXT("TraitPackageDefinition"), 2 }
+		{ TEXT("TraitDefinition"), 5 }, { TEXT("TraitPackageDefinition"), 2 },
+		{ TEXT("TraitRuleDefinition"), 0 }
 	};
 	for (const FExpectedCount& Expected : Counts)
 	{
@@ -384,7 +385,7 @@ bool FLivingWorldDiscoveryMissingConfigurationTest::RunTest(const FString& Param
 	TArray<FLivingWorldDefinitionDiagnostic> Diagnostics;
 	TestFalse(TEXT("Missing configuration fails"),
 		FLivingWorldDefinitionDiscovery::AuditConfiguration(Empty, Diagnostics));
-	TestEqual(TEXT("Every missing type is diagnosed"), Diagnostics.Num(), 14);
+	TestEqual(TEXT("Every missing type is diagnosed"), Diagnostics.Num(), 15);
 	TestTrue(TEXT("Missing configuration uses stable code"),
 		Diagnostics.ContainsByPredicate(
 			[](const FLivingWorldDefinitionDiagnostic& Diagnostic)

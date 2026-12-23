@@ -96,6 +96,117 @@ namespace LivingWorldActorTraits
 		}
 	}
 
+	static bool CheckRules(
+		TConstArrayView<FTraitRuleRow> Rows,
+		TConstArrayView<TObjectPtr<UTraitRuleDefinition>> Rules,
+		const FLivingWorldSimulationState& State,
+		FString& OutError
+	)
+	{
+		for (int32 Index = 0; Index < Rows.Num(); ++Index)
+		{
+			const FTraitRuleRow& Row = Rows[Index];
+			if (!Row.Rule || !Rules.Contains(Row.Rule))
+			{
+				return Refuse(OutError, FString::Printf(
+					TEXT("TraitRules[%d] uses rule '%s', which no active Content Set contains."), Index, *GetNameSafe(Row.Rule)));
+			}
+			if (Row.ActorKind.IsNone() && !Row.ActorId.IsNone())
+			{
+				return Refuse(OutError, FString::Printf(
+					TEXT("TraitRules[%d] names actor '%s' without its kind."), Index, *Row.ActorId.ToString()));
+			}
+			if (Row.ActorKind == FActorTraits::FactionKind && !Row.ActorId.IsNone() && !State.Factions.ContainsByPredicate(
+				[&Row](const FFactionInstanceState& Faction) { return Faction.FactionId == Row.ActorId; }))
+			{
+				return Refuse(OutError, FString::Printf(
+					TEXT("TraitRules[%d] is for faction '%s', which does not exist."), Index, *Row.ActorId.ToString()));
+			}
+			if (Row.Rule->When.Watches == ETraitCircumstance::NeedShortfall &&
+				!Row.ActorKind.IsNone() && Row.ActorKind != FActorTraits::FactionKind)
+			{
+				return Refuse(OutError, FString::Printf(
+					TEXT("TraitRules[%d]: rule '%s' watches a need, and only factions have needs. Kind '%s' could never meet it."),
+					Index, *Row.Rule->RuleId.ToString(), *Row.ActorKind.ToString()));
+			}
+			for (int32 Other = 0; Other < Index; ++Other)
+			{
+				if (Rows[Other].Rule == Row.Rule && Rows[Other].ActorKind == Row.ActorKind && Rows[Other].ActorId == Row.ActorId)
+				{
+					return Refuse(OutError, FString::Printf(TEXT("TraitRules has rule '%s' twice for the same actors."),
+						*Row.Rule->RuleId.ToString()));
+				}
+			}
+		}
+		return true;
+	}
+
+	/** What is known this morning of everything that is watched, by actor and name. */
+	static TArray<FRecordedCircumstance> Measure(
+		const FLivingWorldSimulationState& State, TConstArrayView<FTraitCircumstanceKey> Watched)
+	{
+		TArray<FRecordedCircumstance> Results;
+		if (Watched.IsEmpty())
+		{
+			return Results;
+		}
+
+		TMap<TTuple<FTraitActor, FName>, float> Formulas;
+		for (const FRecordedBaseValue& Entry : State.Traits.RecordedBases)
+		{
+			Formulas.Add({ Entry.Actor, Entry.Target.GetTagName() }, Entry.Value);
+		}
+		auto Add = [&](const FTraitActor& Actor, const FFactionInstanceState* Faction, TConstArrayView<FTraitBaseValue> Authored)
+		{
+			for (const FTraitCircumstanceKey& Key : Watched)
+			{
+				TOptional<float> Value;
+				if (Key.Kind == ETraitCircumstance::BaseValue)
+				{
+					if (const float* Formula = Formulas.Find({ Actor, Key.Id }))
+					{
+						Value = *Formula;
+					}
+					else if (Faction && Key.Id == FKnowledgeExploration::GetCuriosityTarget().GetTagName())
+					{
+						Value = Faction->Curiosity;
+					}
+					else if (const FTraitBaseValue* Base = Authored.FindByPredicate(
+						[&Key](const FTraitBaseValue& Entry) { return Entry.Target.GetTagName() == Key.Id; }))
+					{
+						Value = Base->Value;
+					}
+				}
+				else if (const FFactionNeedState* Need = Faction ? Faction->Needs.FindByPredicate(
+					[&Key](const FFactionNeedState& Entry) { return Entry.NeedId == Key.Id; }) : nullptr;
+					Need && Need->Shortfall >= 0.f)
+				{
+					Value = Need->Shortfall;
+				}
+				if (Value.IsSet() && !Key.Id.IsNone())
+				{
+					FRecordedCircumstance& Result = Results.AddDefaulted_GetRef();
+					Result.Actor = Actor;
+					Result.Key = Key;
+					Result.Value = Value.GetValue();
+				}
+			}
+		};
+		for (const FFactionInstanceState& Faction : State.Factions)
+		{
+			Add(FActorTraits::MakeFaction(Faction.FactionId), &Faction, {});
+		}
+		for (const FTraitActorRecord& Record : State.Traits.OtherActors)
+		{
+			Add(Record.Actor, nullptr, Record.BaseValues);
+		}
+		Results.Sort([](const FRecordedCircumstance& A, const FRecordedCircumstance& B)
+		{
+			return A.Actor == B.Actor ? A.Key < B.Key : A.Actor < B.Actor;
+		});
+		return Results;
+	}
+
 	static bool CheckFormulas(TConstArrayView<FBaseValueRule> Rules, FString& OutError)
 	{
 		for (int32 Index = 0; Index < Rules.Num(); ++Index)
@@ -161,6 +272,7 @@ bool FActorTraits::StageStart(
 	const UScenarioDefinition& Scenario,
 	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
 	TConstArrayView<TObjectPtr<UTraitPackageDefinition>> Packages,
+	TConstArrayView<TObjectPtr<UTraitRuleDefinition>> Rules,
 	FLivingWorldSimulationState& State,
 	FString& OutError
 )
@@ -170,7 +282,7 @@ bool FActorTraits::StageStart(
 	OutError.Reset();
 	State.Traits = FTraitWorldState();
 
-	if (!CheckFormulas(Scenario.BaseValueFormulas, OutError))
+	if (!CheckFormulas(Scenario.BaseValueFormulas, OutError) || !CheckRules(Scenario.TraitRules, Rules, State, OutError))
 	{
 		return false;
 	}
@@ -213,10 +325,36 @@ void FActorTraits::BeginDay(FLivingWorldSimulationState& State, TConstArrayView<
 	FTraitModel::AdvanceDay(State.Traits, Context);
 }
 
+void FActorTraits::RunRules(
+	FLivingWorldSimulationState& State,
+	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
+	TConstArrayView<FTraitRuleRow> Rules
+)
+{
+	State.Traits.Circumstances = LivingWorldActorTraits::Measure(State, FTraitModel::FindWatched(Traits, Rules));
+
+	FTraitContext Context = MakeContext(State, Traits);
+	Context.Rules = Rules;
+	Context.Day = State.SimulatedDayCount;
+	FTraitModel::RunRules(State.Traits, Context);
+}
+
+int32 FActorTraits::DropUnusedExposure(FTraitWorldState& Traits, TConstArrayView<FTraitRuleRow> Rules)
+{
+	return Traits.Exposure.RemoveAll([&Rules](const FTraitExposure& Entry)
+	{
+		return !Rules.ContainsByPredicate([&Entry](const FTraitRuleRow& Row)
+		{
+			return Row.Rule && Row.Rule->RuleId == Entry.RuleId && Row.AppliesTo(Entry.Actor);
+		});
+	});
+}
+
 bool FActorTraits::Validate(
 	const FLivingWorldSimulationState& State,
 	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
 	TConstArrayView<TObjectPtr<UTraitPackageDefinition>> Packages,
+	TConstArrayView<TObjectPtr<UTraitRuleDefinition>> Rules,
 	FString& OutError
 )
 {
@@ -228,7 +366,7 @@ bool FActorTraits::Validate(
 				TEXT("There is no faction '%s'."), *Record.Actor.Id.ToString()));
 		}
 	}
-	return FTraitModel::Validate(State.Traits, MakeContext(State, Traits), Packages, OutError);
+	return FTraitModel::Validate(State.Traits, MakeContext(State, Traits), Packages, Rules, OutError);
 }
 
 float FActorTraits::GetAuthoredBase(
@@ -291,6 +429,7 @@ FTraitBreakdown FActorTraits::Explain(
 TArray<float> FActorTraits::Forecast(
 	const FLivingWorldSimulationState& State,
 	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
+	TConstArrayView<FTraitRuleRow> Rules,
 	const FTraitActor& Actor,
 	const FGameplayTag& Target,
 	const int32 DaysAhead
@@ -301,7 +440,11 @@ TArray<float> FActorTraits::Forecast(
 	FTraitWorldState Imagined = FTraitModel::CopyActor(State.Traits, Actor);
 	FTraitContext Context;
 	Context.Traits = Traits;
-	Context.ExternalActors = { Actor };
+	Context.Rules = Rules;
+	if (Actor.Kind == FactionKind)
+	{
+		Context.ExternalActors = { Actor };
+	}
 	Context.Day = State.SimulatedDayCount;
 
 	TArray<float> Values;
@@ -311,6 +454,7 @@ TArray<float> FActorTraits::Forecast(
 		if (Day > 0)
 		{
 			FTraitModel::AdvanceDay(Imagined, Context);
+			FTraitModel::RunRules(Imagined, Context);
 		}
 		FTraitBreakdown Breakdown = FTraitModel::Explain(Imagined, Traits, Actor, Target, Base);
 		LivingWorldActorTraits::Limit(Breakdown);

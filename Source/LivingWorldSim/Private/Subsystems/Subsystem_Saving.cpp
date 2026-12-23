@@ -1,5 +1,6 @@
 #include "Subsystems/LivingWorldSimSubsystem.h"
 
+#include "Simulation/ActorTraits.h"
 #include "Simulation/ScenarioModel.h"
 #include "Simulation/SimulationSaveModel.h"
 
@@ -68,6 +69,13 @@ bool ULivingWorldSimSubsystem::RestoreSimulation(const FLivingWorldSimulationSav
 	{
 		UE_LOG(LogTemp, Warning, TEXT("RestoreSimulation refused, nothing has changed: %s"), *OutError);
 		return false;
+	}
+
+	if (const int32 Dropped = FActorTraits::DropUnusedExposure(Staged.State.Traits, TraitRules))
+	{
+		UE_LOG(LogTemp, Log,
+			TEXT("RestoreSimulation: dropped what %d trait rules had counted, because the scenario no longer uses them there."),
+			Dropped);
 	}
 
 	SimulationState = MoveTemp(Staged.State);

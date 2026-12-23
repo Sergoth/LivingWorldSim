@@ -234,7 +234,7 @@ bool FSimulationSaveModel::AttachDefinitions(
 
 	// A save from before traits has none, and that is fine.
 	FString TraitError;
-	if (!FActorTraits::Validate(State, Definitions.Traits, Definitions.TraitPackages, TraitError))
+	if (!FActorTraits::Validate(State, Definitions.Traits, Definitions.TraitPackages, Definitions.TraitRules, TraitError))
 	{
 		OutError = FString::Printf(TEXT("The traits in the save do not fit. %s"), *TraitError);
 		return false;

@@ -12,6 +12,7 @@
 #include "Data/TerritoryControlRulesDefinition.h"
 #include "Data/TraitDefinition.h"
 #include "Data/TraitPackageDefinition.h"
+#include "Data/TraitRuleDefinition.h"
 #include "Data/UnitDefinition.h"
 #include "Data/WorldGeographyDefinition.h"
 #include "Definitions/LivingWorldDefinitionBundles.h"
@@ -1620,9 +1621,14 @@ bool FLivingWorldRegistryTraitTest::RunTest(const FString& Parameters)
 		UTraitDefinition* Bold = MakeDefinition<UTraitDefinition>(Owner.Get(), TEXT("RegistryBold"));
 		UTraitDefinition* Calm = MakeDefinition<UTraitDefinition>(Owner.Get(), TEXT("RegistryCalm"));
 		UTraitPackageDefinition* Oath = MakeDefinition<UTraitPackageDefinition>(Owner.Get(), TEXT("RegistryOath"));
+		UTraitRuleDefinition* Hardship = MakeDefinition<UTraitRuleDefinition>(Owner.Get(), TEXT("RegistryHardship"));
 
 		FTraitGraph()
 		{
+			Hardship->RuleId = TEXT("Rule.Hardship");
+			Hardship->When.Need = Input.Needs[0];
+			Hardship->Trait = Calm;
+			Input.TraitRules = { Hardship };
 			Bold->TraitId = TEXT("Trait.Bold");
 			Calm->TraitId = TEXT("Trait.Calm");
 			Oath->PackageId = TEXT("Package.Oath");
@@ -1645,7 +1651,8 @@ bool FLivingWorldRegistryTraitTest::RunTest(const FString& Parameters)
 		TArray<FLivingWorldDefinitionDiagnostic> Diagnostics;
 		TestTrue(TEXT("Traits and packages build"), Build(Graph.Input, Registry, Diagnostics));
 		TestTrue(TEXT("...and are found by ID"), Registry.FindTraitById(TEXT("Trait.Bold")) == Graph.Bold &&
-			Registry.FindTraitPackageById(TEXT("Package.Oath")) == Graph.Oath);
+			Registry.FindTraitPackageById(TEXT("Package.Oath")) == Graph.Oath &&
+			Registry.FindTraitRuleById(TEXT("Rule.Hardship")) == Graph.Hardship);
 		TestTrue(TEXT("...in canonical order"), Registry.GetTraitDefinitions().Num() == 2 &&
 			Registry.GetTraitDefinitions()[0] == Graph.Bold);
 	}
@@ -1682,6 +1689,16 @@ bool FLivingWorldRegistryTraitTest::RunTest(const FString& Parameters)
 		{ TEXT("trait outside the active sets"), ECode::MissingDependency, [](FTraitGraph& G) { G.Input.Traits.Remove(G.Calm); } },
 		{ TEXT("empty package row"), ECode::MissingDependency, [](FTraitGraph& G) { G.Oath->Traits[0].Trait = nullptr; } },
 		{ TEXT("trait twice in a package"), ECode::InvalidAuthoredValue, [](FTraitGraph& G) { G.Oath->Traits[1].Trait = G.Bold; } },
+		{ TEXT("rule without an ID"), ECode::MissingSemanticId, [](FTraitGraph& G) { G.Hardship->RuleId = NAME_None; } },
+		{ TEXT("rule that watches no need"), ECode::MissingDependency, [](FTraitGraph& G) { G.Hardship->When.Need = nullptr; } },
+		{ TEXT("rule that watches no value"), ECode::InvalidAuthoredValue,
+			[](FTraitGraph& G) { G.Hardship->When.Watches = ETraitCircumstance::BaseValue; } },
+		{ TEXT("rule with a threshold that is no number"), ECode::InvalidAuthoredValue,
+			[](FTraitGraph& G) { G.Hardship->When.Threshold = std::numeric_limits<float>::quiet_NaN(); } },
+		{ TEXT("rule that gives nothing"), ECode::MissingDependency, [](FTraitGraph& G) { G.Hardship->Trait = nullptr; } },
+		{ TEXT("rule that needs no day"), ECode::InvalidAuthoredValue, [](FTraitGraph& G) { G.Hardship->DaysNeeded = 0; } },
+		{ TEXT("condition on no need"), ECode::MissingDependency,
+			[](FTraitGraph& G) { G.Bold->Effects[0].Conditions[0].Needs = ETraitConditionKind::Circumstance; } },
 		{ TEXT("no strength"), ECode::InvalidAuthoredValue, [](FTraitGraph& G) { G.Oath->Traits[0].Strength = 0.f; } },
 		{ TEXT("negative strength"), ECode::InvalidAuthoredValue, [](FTraitGraph& G) { G.Oath->Traits[0].Strength = -1.f; } },
 	};
@@ -1790,7 +1807,8 @@ bool FLivingWorldRegistryBundleMetadataContractTest::RunTest(
 		TEXT("EvaluationRules"),
 		TEXT("TerritoryRules"),
 		TEXT("Traits"),
-		TEXT("TraitPackages")
+		TEXT("TraitPackages"),
+		TEXT("TraitRules")
 	};
 	for (const FName PropertyName : BundledProperties)
 	{

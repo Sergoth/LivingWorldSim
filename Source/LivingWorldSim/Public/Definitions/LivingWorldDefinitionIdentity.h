@@ -22,7 +22,8 @@ enum class ELivingWorldDefinitionCategory : uint8
 	Geography = 11,
 	ContentSet = 12,
 	Trait = 13,
-	TraitPackage = 14
+	TraitPackage = 14,
+	TraitRule = 15
 };
 
 /** Shared Primary Asset type contract for every supported definition category. */
@@ -62,6 +63,8 @@ namespace LivingWorldDefinitionIdentity
 			return FPrimaryAssetType(TEXT("TraitDefinition"));
 		case ELivingWorldDefinitionCategory::TraitPackage:
 			return FPrimaryAssetType(TEXT("TraitPackageDefinition"));
+		case ELivingWorldDefinitionCategory::TraitRule:
+			return FPrimaryAssetType(TEXT("TraitRuleDefinition"));
 		default:
 			return FPrimaryAssetType();
 		}
@@ -109,6 +112,8 @@ namespace LivingWorldDefinitionIdentity
 			return TEXT("Trait");
 		case ELivingWorldDefinitionCategory::TraitPackage:
 			return TEXT("TraitPackage");
+		case ELivingWorldDefinitionCategory::TraitRule:
+			return TEXT("TraitRule");
 		default:
 			return NAME_None;
 		}

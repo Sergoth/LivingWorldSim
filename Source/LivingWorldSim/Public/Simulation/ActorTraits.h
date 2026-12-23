@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Data/BaseValueFormula.h"
+#include "Data/TraitRuleDefinition.h"
 #include "Simulation/TraitModel.h"
 #include "Types/SimulationState.h"
 
@@ -42,6 +43,7 @@ public:
 		const UScenarioDefinition& Scenario,
 		TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
 		TConstArrayView<TObjectPtr<UTraitPackageDefinition>> Packages,
+		TConstArrayView<TObjectPtr<UTraitRuleDefinition>> Rules,
 		FLivingWorldSimulationState& State,
 		FString& OutError
 	);
@@ -49,11 +51,25 @@ public:
 	/** The morning of the day State has just reached: what has ended is gone. */
 	static void BeginDay(FLivingWorldSimulationState& State, TConstArrayView<TObjectPtr<UTraitDefinition>> Traits);
 
+	/**
+	 * Later the same morning, once base values are known: records each actor's circumstances for
+	 * the whole day, and then lets the rules count and give.
+	 */
+	static void RunRules(
+		FLivingWorldSimulationState& State,
+		TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
+		TConstArrayView<FTraitRuleRow> Rules
+	);
+
+	/** Forgets what was counted for rules that no longer apply. Returns how many that were. */
+	static int32 DropUnusedExposure(FTraitWorldState& Traits, TConstArrayView<FTraitRuleRow> Rules);
+
 	/** Whether State.Traits fits its factions and the active content. */
 	static bool Validate(
 		const FLivingWorldSimulationState& State,
 		TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
 		TConstArrayView<TObjectPtr<UTraitPackageDefinition>> Packages,
+		TConstArrayView<TObjectPtr<UTraitRuleDefinition>> Rules,
 		FString& OutError
 	);
 
@@ -84,11 +100,13 @@ public:
 
 	/**
 	 * The value today, and what the actor expects it to be on each of the coming DaysAhead days if
-	 * nothing unexpected happens. Runs the real morning on a copy. The base stays as it is.
+	 * nothing unexpected happens. Runs the real morning on a copy. The base and the circumstances
+	 * stay as they are, so a shortage goes on and its rules keep counting.
 	 */
 	static TArray<float> Forecast(
 		const FLivingWorldSimulationState& State,
 		TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
+		TConstArrayView<FTraitRuleRow> Rules,
 		const FTraitActor& Actor,
 		const FGameplayTag& Target,
 		int32 DaysAhead
