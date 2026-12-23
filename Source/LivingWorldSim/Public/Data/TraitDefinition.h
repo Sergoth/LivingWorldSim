@@ -9,6 +9,31 @@
 class UTraitChangePreset;
 class UTraitDefinition;
 
+/** What happens when a source gives a trait that it has given already. Append, never reorder. */
+UENUM(BlueprintType)
+enum class ETraitGivenAgain : uint8
+{
+	/** The new strength and the new days replace the old ones. */
+	StartAfresh = 0,
+	/** Keeps the greater strength. The days start again. */
+	Refresh = 1,
+	/** Adds the new days to those that are left. The strength stays. */
+	Extend = 2,
+	/** Adds the strengths. The days start again. */
+	Strengthen = 3,
+	/** Each one counts and ends on its own. */
+	Separate = 4 UMETA(DisplayName = "Keep separate")
+};
+
+/** What counts when an actor has a trait from several sources, packages included. Append, never reorder. */
+UENUM(BlueprintType)
+enum class ETraitSources : uint8
+{
+	AllCount = 0 UMETA(DisplayName = "All count"),
+	/** The others wait. When the strongest ends, the next one takes over. */
+	StrongestCounts = 1 UMETA(DisplayName = "Only the strongest counts")
+};
+
 /** Something that must be true of an actor before an effect counts. */
 USTRUCT(BlueprintType)
 struct FTraitCondition
@@ -80,6 +105,28 @@ public:
 	/** Numbers for this trait alone. Not used while there is a preset. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait|Time", meta = (EditCondition = "ChangePreset == nullptr"))
 	FTraitChange OwnChange;
+
+	/** When GrantTrait or a rule gives it again. SetPersonalTrait always starts afresh. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait|Stacking")
+	ETraitGivenAgain WhenGivenAgain = ETraitGivenAgain::StartAfresh;
+
+	/** Never extended to more days than this. 0 is no limit. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait|Stacking", meta = (ClampMin = "0", Units = "Days",
+		EditCondition = "WhenGivenAgain == ETraitGivenAgain::Extend", EditConditionHides))
+	int32 MaxDays = 0;
+
+	/** Never strengthened to more than this. 0 is no limit. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait|Stacking", meta = (ClampMin = "0",
+		EditCondition = "WhenGivenAgain == ETraitGivenAgain::Strengthen", EditConditionHides))
+	float MaxStrength = 0.f;
+
+	/** Beyond this many from one source, a new one replaces the one that ends soonest. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait|Stacking", meta = (ClampMin = "1",
+		EditCondition = "WhenGivenAgain == ETraitGivenAgain::Separate", EditConditionHides))
+	int32 MaxInstances = 3;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait|Stacking")
+	ETraitSources WithSeveralSources = ETraitSources::AllCount;
 
 	/** The strength the preview starts with. */
 	UPROPERTY(EditAnywhere, Transient, Category = "Trait|Time", meta = (ClampMin = "0"))

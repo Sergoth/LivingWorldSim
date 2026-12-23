@@ -35,6 +35,11 @@ struct FTraitActor
 		return Kind == Other.Kind ? Id.LexicalLess(Other.Id) : Kind.LexicalLess(Other.Kind);
 	}
 
+	friend uint32 GetTypeHash(const FTraitActor& Actor)
+	{
+		return HashCombine(GetTypeHash(Actor.Kind), GetTypeHash(Actor.Id));
+	}
+
 	FString ToString() const
 	{
 		return IsScenario() ? FString(TEXT("Scenario")) : Kind.ToString() + TEXT(" ") + Id.ToString();
@@ -124,7 +129,7 @@ struct FTraitActorRecord
 	TArray<FTraitBaseValue> BaseValues;
 };
 
-/** A trait an actor has of its own. Identified by actor, trait and source. */
+/** A trait an actor has of its own. Identified by actor, trait, source and instance. */
 USTRUCT(BlueprintType)
 struct FPersonalTrait
 {
@@ -139,6 +144,10 @@ struct FPersonalTrait
 	/** Where it comes from. Two sources can give the same trait, and each is removed alone. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
 	FName SourceId = NAME_None;
+
+	/** Tells apart what the same source gave several times. 0 unless the trait keeps them separate. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	int32 Instance = 0;
 
 	/** Today's. A trait that changes over time is stepped once a day. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
@@ -272,7 +281,15 @@ struct FTraitContribution
 	UPROPERTY(BlueprintReadOnly, Category = "Traits")
 	double Amount = 0.0;
 
-	/** False when a condition does not hold. It then adds nothing. */
+	/** The last day it counts on, as far as is known. 0 is no end. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	int32 LastDay = 0;
+
+	/** Another source gives the same trait more strongly, and only the strongest counts. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	bool bWaiting = false;
+
+	/** False when a condition does not hold or it is waiting. It then adds nothing. */
 	UPROPERTY(BlueprintReadOnly, Category = "Traits")
 	bool bActive = true;
 

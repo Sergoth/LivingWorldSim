@@ -351,4 +351,170 @@ bool FLivingWorldTraitValidateTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldTraitGivenAgainTest, "LivingWorldSim.Traits.Stacking.GivenAgain", LivingWorldTraitModelTests::Flags)
+bool FLivingWorldTraitGivenAgainTest::RunTest(const FString& Parameters)
+{
+	using namespace LivingWorldTraitModelTests;
+
+	struct FGift
+	{
+		int32 Day;
+		float Strength;
+		int32 Days;
+	};
+	struct FCase
+	{
+		const TCHAR* Name;
+		TFunction<void(UTraitDefinition&)> SetUp;
+		TArray<FGift> Gifts;
+		/** The sum of strengths on days 1, 2 and so on. */
+		TArray<float> Expected;
+	};
+	using EAgain = ETraitGivenAgain;
+	auto Uses = [](const EAgain Policy, const float Limit = 0.f)
+	{
+		return [Policy, Limit](UTraitDefinition& Trait)
+		{
+			Trait.WhenGivenAgain = Policy;
+			Trait.MaxDays = static_cast<int32>(Limit);
+			Trait.MaxStrength = Limit;
+			Trait.MaxInstances = FMath::Max(1, static_cast<int32>(Limit));
+		};
+	};
+	const FCase Cases[] = {
+		{ TEXT("afresh, weaker and shorter"), Uses(EAgain::StartAfresh), { { 1, 2.f, 5 }, { 2, 1.f, 2 } }, { 2, 1, 1, 0, 0 } },
+		{ TEXT("refresh keeps the greater strength"), Uses(EAgain::Refresh), { { 1, 2.f, 3 }, { 3, 1.f, 3 } }, { 2, 2, 2, 2, 2, 0 } },
+		{ TEXT("refresh takes the greater strength"), Uses(EAgain::Refresh), { { 1, 1.f, 3 }, { 3, 2.f, 3 } }, { 1, 1, 2, 2, 2, 0 } },
+		{ TEXT("extend adds the days left"), Uses(EAgain::Extend), { { 1, 1.f, 3 }, { 2, 5.f, 2 } }, { 1, 1, 1, 1, 1, 0 } },
+		{ TEXT("extend up to a limit"), Uses(EAgain::Extend, 3.f), { { 1, 1.f, 3 }, { 2, 1.f, 3 } }, { 1, 1, 1, 1, 0 } },
+		{ TEXT("a limit takes nothing away"), Uses(EAgain::Extend, 2.f), { { 1, 1.f, 5 }, { 2, 1.f, 3 } }, { 1, 1, 1, 1, 1, 0 } },
+		{ TEXT("extend something without end"), Uses(EAgain::Extend), { { 1, 1.f, 0 }, { 2, 1.f, 2 } }, { 1, 1, 1, 1, 1 } },
+		{ TEXT("strengthen"), Uses(EAgain::Strengthen), { { 1, 1.f, 3 }, { 2, 1.5f, 3 } }, { 1, 2.5f, 2.5f, 2.5f, 0 } },
+		{ TEXT("strengthen up to a limit"), Uses(EAgain::Strengthen, 2.f), { { 1, 1.f, 3 }, { 2, 1.5f, 3 } }, { 1, 2, 2, 2, 0 } },
+		{ TEXT("separate"), Uses(EAgain::Separate, 3.f), { { 1, 1.f, 4 }, { 2, 2.f, 1 }, { 3, 4.f, 3 } }, { 1, 3, 5, 5, 4, 0 } },
+		{ TEXT("separate, the one that ends soonest goes"), Uses(EAgain::Separate, 2.f),
+			{ { 1, 1.f, 9 }, { 1, 2.f, 4 }, { 2, 4.f, 3 }, { 3, 8.f, 0 } }, { 3, 5, 9, 9, 9, 9, 9, 9, 9, 8 } },
+		{ TEXT("strengthen what fades"), [](UTraitDefinition& Trait)
+			{
+				Trait.WhenGivenAgain = EAgain::Strengthen;
+				Trait.OwnChange.Mode = ETraitChangeMode::Steady;
+				Trait.OwnChange.PerDay = 0.5f;
+			}, { { 1, 2.f, 0 }, { 3, 1.f, 0 } }, { 2, 1.5f, 2, 1.5f, 1, 0.5f, 0 } },
+		{ TEXT("extend what fades"), [](UTraitDefinition& Trait)
+			{
+				Trait.WhenGivenAgain = EAgain::Extend;
+				Trait.OwnChange.Mode = ETraitChangeMode::Steady;
+				Trait.OwnChange.PerDay = 0.5f;
+			}, { { 1, 3.f, 2 }, { 2, 3.f, 2 } }, { 3, 2.5f, 2, 1.5f, 0 } },
+	};
+
+	for (const FCase& Case : Cases)
+	{
+		FTraitWorld World;
+		Case.SetUp(*World.Find(TEXT("Curious")));
+		for (World.Context.Day = 1; World.Context.Day <= Case.Expected.Num(); ++World.Context.Day)
+		{
+			FTraitModel::AdvanceDay(World.State, World.Context);
+			for (const FGift& Gift : Case.Gifts)
+			{
+				if (Gift.Day == World.Context.Day)
+				{
+					TestTrue(TEXT("Given"), FTraitModel::GrantTrait(World.State, World.Context, North,
+						TEXT("Curious"), TEXT("Source"), Gift.Strength, Gift.Days, World.Error));
+				}
+			}
+			// Curious is worth 0.10.
+			TestEqual(*FString::Printf(TEXT("%s, day %d"), Case.Name, World.Context.Day),
+				World.Value(North, 0.f) * 10.f, Case.Expected[World.Context.Day - 1], 0.0001f);
+			TestTrue(TEXT("The state is sound"), World.IsValid());
+		}
+	}
+
+	// SetPersonalTrait replaces all that a source gave, and removing takes all of it.
+	FTraitWorld World;
+	Uses(EAgain::Separate, 3.f)(*World.Find(TEXT("Curious")));
+	auto Grant = [&World](const FName Source)
+	{
+		FTraitModel::GrantTrait(World.State, World.Context, North, TEXT("Curious"), Source, 1.f, 5, World.Error);
+	};
+	for (const TCHAR* Source : { TEXT("Fire"), TEXT("Fire"), TEXT("Fire"), TEXT("Rain") })
+	{
+		Grant(Source);
+	}
+	TestEqual(TEXT("Three and one"), World.Value(North, 0.f), 0.4f, 0.0001f);
+	World.Give(North, TEXT("Curious"), TEXT("Fire"), 1.f);
+	TestEqual(TEXT("Set afresh"), World.Value(North, 0.f), 0.2f, 0.0001f);
+	Grant(TEXT("Fire"));
+	TestTrue(TEXT("Removed"), FTraitModel::RemovePersonalTrait(World.State, North, TEXT("Curious"), TEXT("Fire"), World.Error));
+	TestEqual(TEXT("All that the source gave is gone"), World.Value(North, 0.f), 0.1f, 0.0001f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldTraitStrongestTest, "LivingWorldSim.Traits.Stacking.OnlyTheStrongest", LivingWorldTraitModelTests::Flags)
+bool FLivingWorldTraitStrongestTest::RunTest(const FString& Parameters)
+{
+	using namespace LivingWorldTraitModelTests;
+
+	auto Build = [](const bool bReversed)
+	{
+		TUniquePtr<FTraitWorld> World = MakeUnique<FTraitWorld>();
+		World->Find(TEXT("Mark"))->WithSeveralSources = ETraitSources::StrongestCounts;
+		World->Find(TEXT("Mark"))->Effects = World->Find(TEXT("Travelled"))->Effects;
+		TArray<TFunction<void()>> Steps = {
+			[&World]() { FTraitModel::GrantTrait(World->State, World->Context, North, TEXT("Mark"), TEXT("Long"), 1.f, 9, World->Error); },
+			[&World]() { FTraitModel::GrantTrait(World->State, World->Context, North, TEXT("Mark"), TEXT("Strong"), 3.f, 2, World->Error); },
+			[&World]() { FTraitModel::GrantTrait(World->State, World->Context, North, TEXT("Mark"), TEXT("Equal"), 3.f, 2, World->Error); },
+			[&World]()
+			{
+				World->Publish(Guild, TEXT("Charter"), { { TEXT("Mark"), 2.f } });
+				FTraitModel::AttachPackageForDays(World->State, World->Context, North, Guild, TEXT("Charter"), 3, World->Error);
+			},
+			[&World]() { World->Give(North, TEXT("Curious"), TEXT("Birth")); },
+			[&World]() { World->Give(North, TEXT("Scholar"), TEXT("Birth")); },
+		};
+		if (bReversed)
+		{
+			Algo::Reverse(Steps);
+		}
+		for (const TFunction<void()>& Step : Steps)
+		{
+			Step();
+		}
+		return World;
+	};
+	const TUniquePtr<FTraitWorld> World = Build(false);
+	const TUniquePtr<FTraitWorld> Other = Build(true);
+
+	// Mark is worth 0.25, Curious 0.10 and Scholar 0.30 as long as there is any Mark.
+	const TArray<float> Expected = { 0.4f + 0.75f, 0.4f + 0.75f, 0.4f + 0.5f, 0.4f + 0.25f };
+	for (int32 Day = 1; Day <= Expected.Num(); ++Day)
+	{
+		for (FTraitWorld* Each : { World.Get(), Other.Get() })
+		{
+			Each->Context.Day = Day;
+			FTraitModel::AdvanceDay(Each->State, Each->Context);
+		}
+		TestEqual(*FString::Printf(TEXT("Day %d"), Day), World->Value(North, 0.f), Expected[Day - 1], 0.0001f);
+		TestTrue(TEXT("The order they came in makes no difference"),
+			FTraitModel::Describe(World->Explain(North)) == FTraitModel::Describe(Other->Explain(North)));
+	}
+
+	const TUniquePtr<FTraitWorld> First = Build(false);
+	const FTraitBreakdown Breakdown = First->Explain(North);
+	int32 Waiting = 0;
+	for (const FTraitContribution& Entry : Breakdown.Contributions)
+	{
+		Waiting += Entry.bWaiting ? 1 : 0;
+		TestFalse(TEXT("What waits is not active"), Entry.bWaiting && Entry.bActive);
+		TestTrue(TEXT("Of equals the first by name counts"),
+			Entry.TraitId != TEXT("Mark") || Entry.bActive == (Entry.SourceId == TEXT("Equal")));
+	}
+	TestEqual(TEXT("The others are shown as waiting"), Waiting, 3);
+	TestTrue(TEXT("...also in the text"),
+		FString::Join(FTraitModel::Describe(Breakdown), TEXT("\n")).Contains(TEXT("Waiting   Personal  Mark  source Long")));
+	return true;
+}
+
 #endif

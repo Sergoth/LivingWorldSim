@@ -129,6 +129,112 @@ namespace LivingWorldTraits
 		return Entry.Actor == Actor && Entry.TraitId == TraitId && Entry.SourceId == SourceId;
 	}
 
+	static bool IsSame(const FPersonalTrait& A, const FPersonalTrait& B)
+	{
+		return IsSame(A, B.Actor, B.TraitId, B.SourceId) && A.Instance == B.Instance;
+	}
+
+	/** A new trait that begins on Context.Day. 0 days is as long as the trait itself says. */
+	static FPersonalTrait MakeTrait(const FTraitContext& Context, const FTraitActor& Actor, const FName TraitId,
+		const FName SourceId, const float Strength, const int32 Days)
+	{
+		FPersonalTrait Entry;
+		Entry.Actor = Actor;
+		Entry.TraitId = TraitId;
+		Entry.SourceId = SourceId;
+		Entry.Strength = Strength;
+		Entry.FirstDay = Context.Day;
+		Entry.LastDay = GetLastDay(Context.Day, Days > 0 ? Days : FindTrait(Context.Traits, TraitId)->DurationDays);
+		return Entry;
+	}
+
+	/** Whether A ends before B. If neither says when, the weaker one and then the older one goes first. */
+	static bool EndsSooner(const FPersonalTrait& A, const FPersonalTrait& B)
+	{
+		if (A.LastDay != B.LastDay)
+		{
+			return A.LastDay != 0 && (B.LastDay == 0 || A.LastDay < B.LastDay);
+		}
+		return A.Strength == B.Strength ? A.Instance < B.Instance : A.Strength < B.Strength;
+	}
+
+	/** What a source's new trait makes of those it gave before. Entries are of one actor, trait and source. */
+	static void Combine(TArray<FPersonalTrait>& Entries, FPersonalTrait New, const UTraitDefinition& Trait)
+	{
+		const ETraitGivenAgain Policy = Entries.IsEmpty() ? ETraitGivenAgain::StartAfresh : Trait.WhenGivenAgain;
+
+		if (Policy == ETraitGivenAgain::Separate)
+		{
+			for (const FPersonalTrait& Entry : Entries)
+			{
+				New.Instance = FMath::Max(New.Instance, Entry.Instance + 1);
+			}
+			Entries.Sort(EndsSooner);
+			Entries.RemoveAt(0, FMath::Max(0, Entries.Num() + 1 - FMath::Max(1, Trait.MaxInstances)));
+			Entries.Add(New);
+			return;
+		}
+
+		// Several can be there only if the asset kept them separate before.
+		for (const FPersonalTrait& Entry : Entries)
+		{
+			if (Policy == ETraitGivenAgain::Refresh)
+			{
+				New.Strength = FMath::Max(New.Strength, Entry.Strength);
+			}
+			else if (Policy == ETraitGivenAgain::Strengthen)
+			{
+				const float Limit = Trait.MaxStrength > 0.f ? FMath::Max(Trait.MaxStrength, Entry.Strength) : MAX_flt;
+				New.Strength = FMath::Min(New.Strength + Entry.Strength, Limit);
+			}
+			else if (Policy == ETraitGivenAgain::Extend)
+			{
+				const int64 Added = static_cast<int64>(New.LastDay) - New.FirstDay + 1;
+				const int64 Left = static_cast<int64>(Entry.LastDay) - New.FirstDay + 1;
+				const int64 Limit = Trait.MaxDays > 0 ? FMath::Max<int64>(Trait.MaxDays, Left) : MAX_int32;
+				const bool bNoEnd = New.LastDay == 0 || Entry.LastDay == 0;
+				const int32 First = New.FirstDay;
+				New = Entry;
+				New.LastDay = bNoEnd ? 0 : GetLastDay(First, static_cast<int32>(FMath::Min(Left + Added, Limit)));
+			}
+		}
+		New.Instance = 0;
+		Entries = { New };
+	}
+
+	/**
+	 * Gives traits that have been checked, each at most once per actor and source. In one pass,
+	 * because a morning can bring thousands of them.
+	 */
+	static void GiveAll(
+		FTraitWorldState& State, const FTraitContext& Context, TConstArrayView<FPersonalTrait> Given, const bool bAfresh)
+	{
+		using FKey = TTuple<FTraitActor, FName, FName>;
+		auto KeyOf = [](const FPersonalTrait& Entry) { return FKey(Entry.Actor, Entry.TraitId, Entry.SourceId); };
+
+		TMap<FKey, int32> Slots;
+		TArray<TArray<FPersonalTrait>> Before;
+		Before.SetNum(Given.Num());
+		for (int32 Index = 0; Index < Given.Num(); ++Index)
+		{
+			Slots.Add(KeyOf(Given[Index]), Index);
+		}
+		State.PersonalTraits.RemoveAll([&](const FPersonalTrait& Entry)
+		{
+			const int32* Slot = Slots.Find(KeyOf(Entry));
+			if (Slot && !bAfresh)
+			{
+				Before[*Slot].Add(Entry);
+			}
+			return Slot != nullptr;
+		});
+		for (int32 Index = 0; Index < Given.Num(); ++Index)
+		{
+			Combine(Before[Index], Given[Index], *FindTrait(Context.Traits, Given[Index].TraitId));
+			State.PersonalTraits.Append(Before[Index]);
+		}
+	}
+
 	static FString DescribePackage(const FTraitActor& Issuer, const FName PackageId)
 	{
 		return FString::Printf(TEXT("package '%s' of %s"), *PackageId.ToString(), *Issuer.ToString());
@@ -145,6 +251,7 @@ namespace LivingWorldTraits
 				FTraitContribution Origin;
 				Origin.TraitId = Entry.TraitId;
 				Origin.SourceId = Entry.SourceId;
+				Origin.LastDay = Entry.LastDay;
 				Visit(Entry.TraitId, Entry.Strength, Origin);
 			}
 		}
@@ -168,6 +275,7 @@ namespace LivingWorldTraits
 				Origin.Issuer = Package->Issuer;
 				Origin.PackageId = Package->PackageId;
 				Origin.Revision = Package->Revision;
+				Origin.LastDay = Attachment.LastDay;
 				Visit(Grant.TraitId, Grant.Strength, Origin);
 			}
 		}
@@ -200,7 +308,7 @@ namespace LivingWorldTraits
 		{
 			return A.bActive;
 		}
-		return A.Amount < B.Amount;
+		return A.Amount == B.Amount ? A.LastDay < B.LastDay : A.Amount < B.Amount;
 	}
 }
 
@@ -368,7 +476,15 @@ bool FTraitModel::SetPersonalTrait(
 	FString& OutError
 )
 {
-	return GrantTrait(State, Context, Actor, TraitId, SourceId, Strength, 0, OutError);
+	using namespace LivingWorldTraits;
+	OutError.Reset();
+
+	if (!CheckActor(State, Context, Actor, OutError) || !CheckGrant(Context, TraitId, Strength, OutError))
+	{
+		return false;
+	}
+	GiveAll(State, Context, { MakeTrait(Context, Actor, TraitId, SourceId, Strength, 0) }, true);
+	return true;
 }
 
 bool FTraitModel::GrantTrait(
@@ -390,21 +506,7 @@ bool FTraitModel::GrantTrait(
 	{
 		return false;
 	}
-
-	FPersonalTrait* Entry = State.PersonalTraits.FindByPredicate(
-		[&](const FPersonalTrait& Candidate) { return IsSame(Candidate, Actor, TraitId, SourceId); });
-
-	if (!Entry)
-	{
-		Entry = &State.PersonalTraits.AddDefaulted_GetRef();
-		Entry->Actor = Actor;
-		Entry->TraitId = TraitId;
-		Entry->SourceId = SourceId;
-	}
-
-	Entry->Strength = Strength;
-	Entry->FirstDay = Context.Day;
-	Entry->LastDay = GetLastDay(Context.Day, Days > 0 ? Days : FindTrait(Context.Traits, TraitId)->DurationDays);
+	GiveAll(State, Context, { MakeTrait(Context, Actor, TraitId, SourceId, Strength, Days) }, false);
 	return true;
 }
 
@@ -583,14 +685,14 @@ bool FTraitModel::Validate(
 		{
 			return false;
 		}
-		if (Entry.FirstDay < 0 || Entry.LastDay < 0 || (Entry.LastDay != 0 && Entry.LastDay < Entry.FirstDay))
+		if (Entry.Instance < 0 || Entry.FirstDay < 0 || Entry.LastDay < 0 || (Entry.LastDay != 0 && Entry.LastDay < Entry.FirstDay))
 		{
 			return Refuse(OutError, FString::Printf(TEXT("Trait '%s' of %s cannot last from day %d to day %d."),
 				*Entry.TraitId.ToString(), *Entry.Actor.ToString(), Entry.FirstDay, Entry.LastDay));
 		}
 		if (State.PersonalTraits.IndexOfByPredicate([&Entry](const FPersonalTrait& Other)
 			{
-				return IsSame(Other, Entry.Actor, Entry.TraitId, Entry.SourceId);
+				return IsSame(Other, Entry);
 			}) != Index)
 		{
 			return Refuse(OutError, FString::Printf(TEXT("%s has trait '%s' twice from source '%s'."),
@@ -721,10 +823,40 @@ FTraitBreakdown FTraitModel::Explain(
 	// Who has what comes first. A trait counts as present even when its own effects do not
 	// apply, so conditions can never depend on each other in a circle.
 	TSet<FName> Present;
-	ForEachGrant(State, Actor, [&Present](const FName TraitId, float, const FTraitContribution&) { Present.Add(TraitId); });
+
+	// The strongest grant of each trait of which only one counts, by its place in the sequence.
+	struct FStrongest
+	{
+		int32 Index = INDEX_NONE;
+		float Strength = 0.f;
+		FTraitContribution Origin;
+	};
+	TMap<FName, FStrongest> Strongest;
+	int32 Index = 0;
 
 	ForEachGrant(State, Actor, [&](const FName TraitId, const float Strength, const FTraitContribution& Origin)
 	{
+		Present.Add(TraitId);
+		const UTraitDefinition* Trait = FindTrait(Traits, TraitId);
+		if (Trait && Trait->WithSeveralSources == ETraitSources::StrongestCounts)
+		{
+			FStrongest& Best = Strongest.FindOrAdd(TraitId);
+			if (Best.Index == INDEX_NONE || Strength > Best.Strength ||
+				(Strength == Best.Strength && ComesBefore(Origin, Best.Origin)))
+			{
+				Best = { Index, Strength, Origin };
+			}
+		}
+		++Index;
+	});
+
+	Index = 0;
+	ForEachGrant(State, Actor, [&](const FName TraitId, const float Strength, const FTraitContribution& Origin)
+	{
+		const FStrongest* Best = Strongest.Find(TraitId);
+		const bool bWaiting = Best && Best->Index != Index;
+		++Index;
+
 		const UTraitDefinition* Trait = FindTrait(Traits, TraitId);
 		if (!Trait)
 		{
@@ -740,6 +872,8 @@ FTraitBreakdown FTraitModel::Explain(
 
 			FTraitContribution& Entry = Result.Contributions.Add_GetRef(Origin);
 			Entry.Amount = static_cast<double>(Effect.Amount) * Strength;
+			Entry.bWaiting = bWaiting;
+			Entry.bActive = !bWaiting;
 
 			for (const FTraitCondition& Condition : Effect.Conditions)
 			{
@@ -808,7 +942,11 @@ TArray<FString> FTraitModel::Describe(const FTraitBreakdown& Breakdown)
 				*Entry.TraitId.ToString(), *Entry.Issuer.ToString(), Entry.Revision)
 			: FString::Printf(TEXT("Personal  %s  source %s"), *Entry.TraitId.ToString(), *Entry.SourceId.ToString());
 
-		if (!Entry.bActive)
+		if (Entry.bWaiting)
+		{
+			Text = FString::Printf(TEXT("Waiting   %s  a stronger one counts"), *Text);
+		}
+		else if (!Entry.bActive)
 		{
 			TArray<FString> Missing;
 			for (const FName& TraitId : Entry.MissingTraits)

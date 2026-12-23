@@ -1659,6 +1659,8 @@ bool FLivingWorldRegistryTraitTest::RunTest(const FString& Parameters)
 	const FCase Cases[] = {
 		{ TEXT("trait without an ID"), ECode::MissingSemanticId, [](FTraitGraph& G) { G.Bold->TraitId = NAME_None; } },
 		{ TEXT("trait for fewer than 0 days"), ECode::InvalidAuthoredValue, [](FTraitGraph& G) { G.Bold->DurationDays = -1; } },
+		{ TEXT("trait of which none is kept"), ECode::InvalidAuthoredValue, [](FTraitGraph& G) { G.Bold->MaxInstances = 0; } },
+		{ TEXT("trait with a negative limit"), ECode::InvalidAuthoredValue, [](FTraitGraph& G) { G.Bold->MaxStrength = -1.f; } },
 		{ TEXT("trait that fades by nothing"), ECode::InvalidAuthoredValue, [](FTraitGraph& G)
 			{
 				G.Bold->OwnChange.Mode = ETraitChangeMode::Steady;

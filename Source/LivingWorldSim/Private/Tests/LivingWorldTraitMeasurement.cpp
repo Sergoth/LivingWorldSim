@@ -99,6 +99,9 @@ bool FLivingWorldTraitMeasurement::RunTest(const FString& Parameters)
 			{
 				UTraitDefinition* Trait = NewDefinition<UTraitDefinition>();
 				FTraitedWorld::SetUp(*Trait, TraitName(Index), 0.01f);
+				// Every fifth one is stepped each morning, and stays at 1 however often that is timed.
+				Trait->OwnChange.Mode = Index % 5 == 0 ? ETraitChangeMode::Halves : ETraitChangeMode::None;
+				Trait->OwnChange.Goal = 1.f;
 				Keep.Emplace(Trait);
 				World.Traits.Add(Trait);
 			}
@@ -123,13 +126,14 @@ bool FLivingWorldTraitMeasurement::RunTest(const FString& Parameters)
 			FLivingWorldSimulationSave Save;
 			Prepare(false, Save);
 			const double Value = Time([&]() { World.Subsystem->GetEffectiveValue(Middle, Curiosity()); });
-			const double Morning = Time([&]() { World.Subsystem->RefreshBaseValues(All, Error); });
-			const double Planning = Time([&]() { World.Subsystem->GenerateHorizonActionPlan(World.Live()); });
-			TArray<TObjectPtr<UTraitDefinition>> Definitions;
-			for (UTraitDefinition* Trait : World.Traits)
+			const TArray<TObjectPtr<UTraitDefinition>> Definitions(World.Traits);
+			auto Morning = [&]()
 			{
-				Definitions.Add(Trait);
-			}
+				FActorTraits::BeginDay(Save.State, Definitions);
+				World.Subsystem->RefreshBaseValues(All, Error);
+			};
+			const double Plain = Time(Morning);
+			const double Planning = Time([&]() { World.Subsystem->GenerateHorizonActionPlan(World.Live()); });
 			const double Checking = Time([&]() { FActorTraits::Validate(Save.State, Definitions, {}, Error); });
 			TestTrue(*Error, Error.IsEmpty());
 			const TStrongObjectPtr<ULivingWorldTestSaveGame> Written(NewDefinition<ULivingWorldTestSaveGame>());
@@ -139,10 +143,10 @@ bool FLivingWorldTraitMeasurement::RunTest(const FString& Parameters)
 
 			FLivingWorldSimulationSave WithFormula;
 			Prepare(true, WithFormula);
-			const double Formula = Time([&]() { World.Subsystem->RefreshBaseValues(All, Error); });
+			const double Formula = Time(Morning);
 
 			Lines.Add(FString::Printf(TEXT("%d,%d,%.5f,%.4f,%.4f,%.4f,%.4f,%d"),
-				Actors, Each, Value, Morning, Formula, Planning, Checking, Bytes.Num()));
+				Actors, Each, Value, Plain, Formula, Planning, Checking, Bytes.Num()));
 			UE_LOG(LogTemp, Display, TEXT("Measure | %s"), *Lines.Last());
 		}
 	}

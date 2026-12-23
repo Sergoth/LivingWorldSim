@@ -75,7 +75,10 @@ public:
 		FString& OutError
 	);
 
-	/** The same for a number of days. 0 is as long as the trait itself says. */
+	/**
+	 * Gives the actor a trait for a number of days. 0 is as long as the trait itself says. If that
+	 * source gave it before, the trait's WhenGivenAgain decides what becomes of both.
+	 */
 	static bool GrantTrait(
 		FTraitWorldState& State,
 		const FTraitContext& Context,

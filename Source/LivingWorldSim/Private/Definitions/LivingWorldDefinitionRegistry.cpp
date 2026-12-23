@@ -542,6 +542,11 @@ namespace LivingWorldDefinitionRegistry
 				Invalid(Trait, Trait->TraitId, ECategory::Trait, TEXT("DurationDays"), INDEX_NONE,
 					TEXT("must be at least 0, which is without end"));
 			}
+			if (Trait->MaxDays < 0 || Trait->MaxInstances < 1 || !FMath::IsFinite(Trait->MaxStrength) || Trait->MaxStrength < 0.f)
+			{
+				Invalid(Trait, Trait->TraitId, ECategory::Trait, TEXT("WhenGivenAgain"), INDEX_NONE,
+					TEXT("has a limit that is negative or no number, or keeps fewer than 1"));
+			}
 			if (const FString Problem = FTraitModel::FindProblem(Trait->GetChange()); !Problem.IsEmpty())
 			{
 				Invalid(Trait, Trait->TraitId, ECategory::Trait,

@@ -373,8 +373,9 @@ public:
 	bool SetPersonalTrait(const FTraitActor& Actor, FName TraitId, FName SourceId, float Strength, FString& OutError);
 
 	/**
-	 * The same for a number of simulated days, starting with the next one. It is gone on the
-	 * morning after the last. 0 is as long as the trait's asset says.
+	 * Gives an actor a trait of its own for a number of simulated days, starting with the next
+	 * one. It is gone on the morning after the last. 0 is as long as the trait's asset says. If
+	 * SourceId gave it before, the asset's WhenGivenAgain decides what becomes of both.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
 	bool GrantTrait(
