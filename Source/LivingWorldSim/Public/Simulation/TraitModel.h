@@ -39,17 +39,19 @@ public:
 
 	/**
 	 * Removes the actor with everything it has and everything it issues. Whoever received one
-	 * of its packages loses that package. OutLostAttachments is how many others that concerned.
+	 * of its packages leaves it. OutLostAttachments is how many others that concerned.
 	 */
 	static bool RemoveActor(
 		FTraitWorldState& State,
+		const FTraitContext& Context,
 		const FTraitActor& Actor,
 		int32& OutLostAttachments,
 		FString& OutError
 	);
 
 	/**
-	 * A new day, Context.Day, begins: what ended on an earlier one is removed, then strengths
+	 * A new day, Context.Day, begins: what ended on an earlier one is removed, what packages
+	 * leave behind becomes the actor's own, and then strengths
 	 * fade or grow. The real morning, every forecast and the preview go through here, so that
 	 * they can never disagree.
 	 */
@@ -90,6 +92,7 @@ public:
 		FString& OutError
 	);
 
+	/** Takes back all that a source gave, or all that was kept from a package of that ID. */
 	static bool RemovePersonalTrait(
 		FTraitWorldState& State,
 		const FTraitActor& Actor,
@@ -115,7 +118,10 @@ public:
 	/** The contents of a package asset, by ID. */
 	static TArray<FTraitGrant> MakeGrants(const UTraitPackageDefinition& Package);
 
-	/** Lets the actor receive a live package without end. Doing it twice changes nothing. */
+	/**
+	 * Lets the actor receive a live package without end. Doing it twice changes nothing. Whatever
+	 * the actor kept from an earlier membership goes, so nobody gains by leaving and returning.
+	 */
 	static bool AttachPackage(
 		FTraitWorldState& State,
 		const FTraitContext& Context,
@@ -136,8 +142,10 @@ public:
 		FString& OutError
 	);
 
+	/** Ends that. What the package leaves behind becomes the actor's own. */
 	static bool DetachPackage(
 		FTraitWorldState& State,
+		const FTraitContext& Context,
 		const FTraitActor& Actor,
 		const FTraitActor& Issuer,
 		FName PackageId,

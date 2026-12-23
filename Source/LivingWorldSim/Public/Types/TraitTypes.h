@@ -46,20 +46,6 @@ struct FTraitActor
 	}
 };
 
-/** A trait by its ID, and how strongly it is granted. */
-USTRUCT(BlueprintType)
-struct FTraitGrant
-{
-	GENERATED_BODY()
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Trait")
-	FName TraitId = NAME_None;
-
-	/** Multiplies the trait's amounts. Must be above 0. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Trait")
-	float Strength = 1.f;
-};
-
 /** How a trait's strength moves from day to day. Append, never reorder. */
 UENUM(BlueprintType)
 enum class ETraitChangeMode : uint8
@@ -100,6 +86,63 @@ struct FTraitChange
 	float HalvingDays = 3.f;
 
 	bool IsSet() const { return Mode != ETraitChangeMode::None; }
+
+	bool operator==(const FTraitChange& Other) const
+	{
+		return Mode == Other.Mode && Goal == Other.Goal && PerDay == Other.PerDay && HalvingDays == Other.HalvingDays;
+	}
+};
+
+/** What a member keeps of a package's trait on leaving. Append, never reorder. */
+UENUM(BlueprintType)
+enum class ETraitOnLeaving : uint8
+{
+	Gone = 0,
+	/** Becomes the actor's own, for as long as the trait itself says. */
+	Stays = 1,
+	/** The same, and it fades as said below. */
+	Fades = 2
+};
+
+/** Where a trait of an actor's own comes from. Append, never reorder. */
+UENUM(BlueprintType)
+enum class ETraitOrigin : uint8
+{
+	/** The scenario or the game gave it. */
+	Given = 0,
+	/** Kept from a package the actor has left. */
+	KeptFromPackage = 1
+};
+
+/** A trait by its ID, and how strongly it is granted. */
+USTRUCT(BlueprintType)
+struct FTraitGrant
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Trait")
+	FName TraitId = NAME_None;
+
+	/** Multiplies the trait's amounts. Must be above 0. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Trait")
+	float Strength = 1.f;
+
+	/** What whoever leaves the package keeps of it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Trait")
+	ETraitOnLeaving OnLeaving = ETraitOnLeaving::Gone;
+
+	/** How it changes from then on, if it fades. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Trait")
+	FTraitChange ChangeOnLeaving;
+
+	FTraitGrant() = default;
+	FTraitGrant(const FName InTraitId, const float InStrength) : TraitId(InTraitId), Strength(InStrength) {}
+
+	bool operator==(const FTraitGrant& Other) const
+	{
+		return TraitId == Other.TraitId && Strength == Other.Strength && OnLeaving == Other.OnLeaving &&
+			ChangeOnLeaving == Other.ChangeOnLeaving;
+	}
 };
 
 /** An actor's starting number for one value, before any trait. */
@@ -129,7 +172,7 @@ struct FTraitActorRecord
 	TArray<FTraitBaseValue> BaseValues;
 };
 
-/** A trait an actor has of its own. Identified by actor, trait, source and instance. */
+/** A trait an actor has of its own. Identified by actor, trait, origin, source, issuer and instance. */
 USTRUCT(BlueprintType)
 struct FPersonalTrait
 {
@@ -141,9 +184,23 @@ struct FPersonalTrait
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
 	FName TraitId = NAME_None;
 
-	/** Where it comes from. Two sources can give the same trait, and each is removed alone. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	ETraitOrigin Origin = ETraitOrigin::Given;
+
+	/**
+	 * Where it comes from. Two sources can give the same trait, and each is removed alone. The
+	 * package's ID if it was kept from one.
+	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
 	FName SourceId = NAME_None;
+
+	/** Whose package it was. Only for what was kept. The issuer may be gone. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FTraitActor Issuer;
+
+	/** Used instead of the asset's when set: how the package said it fades. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
+	FTraitChange Change;
 
 	/** Tells apart what the same source gave several times. 0 unless the trait keeps them separate. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Traits")
@@ -261,9 +318,12 @@ struct FTraitContribution
 	UPROPERTY(BlueprintReadOnly, Category = "Traits")
 	FName TraitId = NAME_None;
 
-	/** From a package. Otherwise it is the actor's own, and SourceId says from where. */
+	/** From a package. Otherwise it is the actor's own, and Origin and SourceId say from where. */
 	UPROPERTY(BlueprintReadOnly, Category = "Traits")
 	bool bFromPackage = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	ETraitOrigin Origin = ETraitOrigin::Given;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Traits")
 	FName SourceId = NAME_None;

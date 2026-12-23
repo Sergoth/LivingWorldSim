@@ -9,6 +9,7 @@
 #include "Data/SimulationRuleDefinition.h"
 #include "Data/StatDefinition.h"
 #include "Data/TerritoryControlRulesDefinition.h"
+#include "Data/TraitChangePreset.h"
 #include "Data/TraitDefinition.h"
 #include "Data/TraitPackageDefinition.h"
 #include "Simulation/TraitModel.h"
@@ -600,6 +601,12 @@ namespace LivingWorldDefinitionRegistry
 				}
 				Seen.Add(Entry.Trait);
 
+				if (Entry.OnLeaving == ETraitOnLeaving::Fades && (!Entry.FadesBy || !Entry.FadesBy->Change.IsSet() ||
+					!FTraitModel::FindProblem(Entry.FadesBy->Change).IsEmpty()))
+				{
+					Invalid(Package, Package->PackageId, ECategory::TraitPackage, Path + TEXT(".FadesBy"), Index,
+						TEXT("needs a preset with a change that works"));
+				}
 				if (!FMath::IsFinite(Entry.Strength) || Entry.Strength <= 0.f)
 				{
 					Invalid(Package, Package->PackageId, ECategory::TraitPackage, Path + TEXT(".Strength"), Index,

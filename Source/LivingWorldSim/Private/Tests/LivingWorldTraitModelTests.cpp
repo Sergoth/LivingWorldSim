@@ -83,7 +83,7 @@ namespace LivingWorldTraitModelTests
 		}
 		bool Detach(const FTraitActor& Actor, const FTraitActor& Issuer, const FName Package)
 		{
-			return FTraitModel::DetachPackage(State, Actor, Issuer, Package, Error);
+			return FTraitModel::DetachPackage(State, Context, Actor, Issuer, Package, Error);
 		}
 		FTraitBreakdown Explain(const FTraitActor& Actor, const float Base = 0.2f) const
 		{
@@ -283,7 +283,7 @@ bool FLivingWorldTraitRefusalTest::RunTest(const FString& Parameters)
 				Base.Value = NotANumber;
 				return FTraitModel::AddActor(World.State, World.Context, Nobody, { Base }, World.Error);
 			} },
-		{ TEXT("removing a faction"), [&]() { return FTraitModel::RemoveActor(World.State, North, Lost, World.Error); } },
+		{ TEXT("removing a faction"), [&]() { return FTraitModel::RemoveActor(World.State, World.Context, North, Lost, World.Error); } },
 	};
 
 	for (const auto& Attempt : Attempts)
@@ -296,7 +296,7 @@ bool FLivingWorldTraitRefusalTest::RunTest(const FString& Parameters)
 
 	// Removing somebody takes along what it had and what it handed out.
 	World.Give(Guild, TEXT("Brave"), TEXT("Birth"));
-	TestTrue(TEXT("The guild can be removed"), FTraitModel::RemoveActor(World.State, Guild, Lost, World.Error));
+	TestTrue(TEXT("The guild can be removed"), FTraitModel::RemoveActor(World.State, World.Context, Guild, Lost, World.Error));
 	TestEqual(TEXT("...one member lost a package"), Lost, 1);
 	TestEqual(TEXT("...and keeps its own trait"), World.Value(North), 0.30f, 0.0001f);
 	TestFalse(TEXT("...nothing of the guild is left"), World.Text().Contains(TEXT("Guild")));
@@ -319,6 +319,14 @@ bool FLivingWorldTraitValidateTest::RunTest(const FString& Parameters)
 		{ TEXT("an end before the start"), [](FTraitWorldState& S) { S.PersonalTraits[0].FirstDay = 3; S.PersonalTraits[0].LastDay = 2; } },
 		{ TEXT("a negative first day"), [](FTraitWorldState& S) { S.PersonalTraits[0].FirstDay = -1; } },
 		{ TEXT("a membership until a negative day"), [](FTraitWorldState& S) { S.Attachments[0].LastDay = -1; } },
+		{ TEXT("a change that is no number"), [](FTraitWorldState& S)
+			{
+				S.PersonalTraits[0].Change.Mode = ETraitChangeMode::Halves;
+				S.PersonalTraits[0].Change.HalvingDays = std::numeric_limits<float>::quiet_NaN();
+			} },
+		{ TEXT("a package that says nothing about how it fades"),
+			[](FTraitWorldState& S) { S.Packages[0].Traits[0].OnLeaving = ETraitOnLeaving::Fades; } },
+		{ TEXT("a negative instance"), [](FTraitWorldState& S) { S.PersonalTraits[0].Instance = -1; } },
 		{ TEXT("no strength"), [](FTraitWorldState& S) { S.PersonalTraits[0].Strength = 0.f; } },
 		{ TEXT("a package twice"), [](FTraitWorldState& S) { S.Packages.Add(FLiveTraitPackage(S.Packages[0])); } },
 		{ TEXT("an unknown trait in a package"), [](FTraitWorldState& S) { S.Packages[0].Traits[0].TraitId = TEXT("Unknown"); } },
@@ -514,6 +522,105 @@ bool FLivingWorldTraitStrongestTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("The others are shown as waiting"), Waiting, 3);
 	TestTrue(TEXT("...also in the text"),
 		FString::Join(FTraitModel::Describe(Breakdown), TEXT("\n")).Contains(TEXT("Waiting   Personal  Mark  source Long")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLivingWorldTraitLeavingTest, "LivingWorldSim.Traits.Stacking.LeavingAPackage", LivingWorldTraitModelTests::Flags)
+bool FLivingWorldTraitLeavingTest::RunTest(const FString& Parameters)
+{
+	using namespace LivingWorldTraitModelTests;
+
+	// Of the package Learned is gone, Curious stays, and Travelled fades by 0.5 a day.
+	auto Make = [](const int32 Days)
+	{
+		TUniquePtr<FTraitWorld> World = MakeUnique<FTraitWorld>();
+		FTraitGrant Stays(TEXT("Curious"), 2.f);
+		Stays.OnLeaving = ETraitOnLeaving::Stays;
+		FTraitGrant Fades(TEXT("Travelled"), 1.f);
+		Fades.OnLeaving = ETraitOnLeaving::Fades;
+		Fades.ChangeOnLeaving.Mode = ETraitChangeMode::Steady;
+		Fades.ChangeOnLeaving.PerDay = 0.5f;
+		World->Publish(Guild, TEXT("Charter"), { Stays, FTraitGrant(TEXT("Learned"), 1.f), Fades });
+		FTraitModel::AttachPackageForDays(World->State, World->Context, North, Guild, TEXT("Charter"), Days, World->Error);
+		return World;
+	};
+	auto Live = [](FTraitWorld& World, const int32 Day)
+	{
+		World.Context.Day = Day;
+		FTraitModel::AdvanceDay(World.State, World.Context);
+	};
+	const float All = 0.2f + 0.15f + 0.25f;
+
+	// Leaves after day 3 in three ways. The clock of what is kept starts on day 4.
+	int32 Lost = 0;
+	TArray<FString> Kept;
+	for (const int32 Way : { 0, 1, 2 })
+	{
+		const TUniquePtr<FTraitWorld> World = Make(Way == 0 ? 3 : 0);
+		World->Find(TEXT("Curious"))->DurationDays = 3;
+		for (int32 Day = 1; Day <= 3; ++Day)
+		{
+			Live(*World, Day);
+			TestEqual(TEXT("A member has all of it, and nothing wears off"), World->Value(North, 0.f), All, 0.0001f);
+		}
+		World->Context.Day = 4;
+		if (Way == 1)
+		{
+			TestTrue(TEXT("Leaves"), World->Detach(North, Guild, TEXT("Charter")));
+		}
+		if (Way == 2)
+		{
+			TestTrue(TEXT("The guild is gone"), FTraitModel::RemoveActor(World->State, World->Context, Guild, Lost, World->Error));
+		}
+		FString Text;
+		const TArray<float> Expected = { 0.2f + 0.25f, 0.2f + 0.125f, 0.2f, 0.f };
+		for (int32 Index = 0; Index < Expected.Num(); ++Index)
+		{
+			Live(*World, 4 + Index);
+			const FTraitBreakdown Breakdown = World->Explain(North, 0.f);
+			TestEqual(*FString::Printf(TEXT("Way %d, day %d"), Way, 4 + Index), Breakdown.EffectiveValue, Expected[Index], 0.0001f);
+			Text += FString::Join(FTraitModel::Describe(Breakdown), TEXT("\n"));
+			TestTrue(TEXT("The state is sound"), World->IsValid());
+		}
+		TestTrue(TEXT("It says where it is from"), Text.Contains(TEXT("Personal  Curious  kept from package Charter of Organization Guild")));
+		Kept.Add(Text);
+	}
+	TestEqual(TEXT("Leaving is like running out"), Kept[1], Kept[0]);
+	TestEqual(TEXT("...and like losing the issuer"), Kept[2], Kept[0]);
+
+	// Leaving and joining again, over and over, gains nothing. Neither does another package take it.
+	const TUniquePtr<FTraitWorld> World = Make(0);
+	World->Publish(Scenario, TEXT("Charter"), { FTraitGrant(TEXT("Brave"), 1.f) });
+	for (int32 Repeat = 0; Repeat < 3; ++Repeat)
+	{
+		World->Detach(North, Guild, TEXT("Charter"));
+		TestEqual(TEXT("Outside"), World->Value(North, 0.f), 0.45f, 0.0001f);
+		World->Attach(North, Scenario, TEXT("Charter"));
+		TestEqual(TEXT("A package of the same name from somebody else takes nothing back"), World->Value(North, 0.f), 0.45f, 0.0001f);
+		World->Attach(North, Guild, TEXT("Charter"));
+		TestEqual(TEXT("A member again"), World->Value(North, 0.f), All, 0.0001f);
+		TestEqual(TEXT("...with nothing left from before"), World->State.PersonalTraits.Num(), 0);
+	}
+
+	// The game can end what was kept, and a source of the same name stays apart.
+	World->Detach(North, Guild, TEXT("Charter"));
+	World->Give(North, TEXT("Curious"), TEXT("Charter"), 1.f);
+	TestEqual(TEXT("Both count"), World->Value(North, 0.f), 0.55f, 0.0001f);
+	TestTrue(TEXT("Taken back"), FTraitModel::RemovePersonalTrait(World->State, North, TEXT("Curious"), TEXT("Charter"), World->Error));
+	TestEqual(TEXT("Only what fades is left"), World->Value(North, 0.f), 0.25f, 0.0001f);
+
+	// A revision that drops a trait is no leaving, and one that only changes what is kept is a revision.
+	const TUniquePtr<FTraitWorld> Revised = Make(0);
+	const int32 First = Revised->Revision(Guild, TEXT("Charter"));
+	FTraitGrant Stays(TEXT("Learned"), 1.f);
+	Revised->Publish(Guild, TEXT("Charter"), { Stays });
+	TestEqual(TEXT("Dropped traits just go"), Revised->Value(North, 0.f), 0.15f, 0.0001f);
+	Stays.OnLeaving = ETraitOnLeaving::Stays;
+	Revised->Publish(Guild, TEXT("Charter"), { Stays });
+	TestEqual(TEXT("Two revisions"), Revised->Revision(Guild, TEXT("Charter")), First + 2);
+	Revised->Detach(North, Guild, TEXT("Charter"));
+	TestEqual(TEXT("The revised package decides what is kept"), Revised->Value(North, 0.f), 0.15f, 0.0001f);
 	return true;
 }
 

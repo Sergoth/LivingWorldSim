@@ -2,8 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "Types/TraitTypes.h"
 #include "TraitPackageDefinition.generated.h"
 
+class UTraitChangePreset;
 class UTraitDefinition;
 
 /** One trait in a package, and how strongly the package grants it. */
@@ -18,6 +20,18 @@ struct FTraitPackageEntry
 	/** Multiplies the trait's amounts. Must be above 0: a trait lowers a value through a negative amount. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait", meta = (ClampMin = "0"))
 	float Strength = 1.f;
+
+	/**
+	 * What a member keeps when it leaves, when its membership runs out or when the issuer is
+	 * gone. Joining again takes it back. While somebody is a member, nothing wears off.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait")
+	ETraitOnLeaving OnLeaving = ETraitOnLeaving::Gone;
+
+	/** How it fades then. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trait",
+		meta = (EditCondition = "OnLeaving == ETraitOnLeaving::Fades", EditConditionHides))
+	TObjectPtr<UTraitChangePreset> FadesBy = nullptr;
 };
 
 /**

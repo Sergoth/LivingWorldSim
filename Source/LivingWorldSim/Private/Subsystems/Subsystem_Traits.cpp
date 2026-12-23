@@ -123,7 +123,8 @@ bool ULivingWorldSimSubsystem::DetachTraitPackage(
 {
 	return LivingWorldTraitFacade::Report(
 		CanChangeTraits(OutError) &&
-			FTraitModel::DetachPackage(SimulationState.Traits, Actor, Issuer, PackageId, OutError),
+			FTraitModel::DetachPackage(SimulationState.Traits,
+				FActorTraits::MakeContext(SimulationState, TraitDefinitions), Actor, Issuer, PackageId, OutError),
 		TEXT("DetachTraitPackage"), OutError);
 }
 
@@ -143,7 +144,8 @@ bool ULivingWorldSimSubsystem::RemoveTraitActor(const FTraitActor& Actor, FStrin
 {
 	int32 LostAttachments = 0;
 	const bool bDone = CanChangeTraits(OutError) &&
-		FTraitModel::RemoveActor(SimulationState.Traits, Actor, LostAttachments, OutError);
+		FTraitModel::RemoveActor(SimulationState.Traits,
+			FActorTraits::MakeContext(SimulationState, TraitDefinitions), Actor, LostAttachments, OutError);
 	if (LostAttachments > 0)
 	{
 		UE_LOG(LogTemp, Log, TEXT("RemoveTraitActor: the packages of %s are gone with it, and others received them %d times."),

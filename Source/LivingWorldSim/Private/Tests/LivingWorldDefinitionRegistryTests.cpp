@@ -1661,6 +1661,8 @@ bool FLivingWorldRegistryTraitTest::RunTest(const FString& Parameters)
 		{ TEXT("trait for fewer than 0 days"), ECode::InvalidAuthoredValue, [](FTraitGraph& G) { G.Bold->DurationDays = -1; } },
 		{ TEXT("trait of which none is kept"), ECode::InvalidAuthoredValue, [](FTraitGraph& G) { G.Bold->MaxInstances = 0; } },
 		{ TEXT("trait with a negative limit"), ECode::InvalidAuthoredValue, [](FTraitGraph& G) { G.Bold->MaxStrength = -1.f; } },
+		{ TEXT("package trait that fades without saying how"), ECode::InvalidAuthoredValue,
+			[](FTraitGraph& G) { G.Oath->Traits[0].OnLeaving = ETraitOnLeaving::Fades; } },
 		{ TEXT("trait that fades by nothing"), ECode::InvalidAuthoredValue, [](FTraitGraph& G)
 			{
 				G.Bold->OwnChange.Mode = ETraitChangeMode::Steady;

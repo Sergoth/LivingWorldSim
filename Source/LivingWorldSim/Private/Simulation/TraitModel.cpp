@@ -1,5 +1,6 @@
 #include "Simulation/TraitModel.h"
 
+#include "Data/TraitChangePreset.h"
 #include "Data/TraitDefinition.h"
 #include "Data/TraitPackageDefinition.h"
 
@@ -80,6 +81,17 @@ namespace LivingWorldTraits
 			{
 				return Refuse(OutError, FString::Printf(TEXT("Trait '%s' is in the package twice."), *Grant.TraitId.ToString()));
 			}
+			if (Grant.OnLeaving > ETraitOnLeaving::Fades ||
+				(Grant.OnLeaving == ETraitOnLeaving::Fades && !Grant.ChangeOnLeaving.IsSet()))
+			{
+				return Refuse(OutError, FString::Printf(
+					TEXT("Trait '%s' fades when somebody leaves the package, but nothing says how."), *Grant.TraitId.ToString()));
+			}
+			if (const FString Problem = FTraitModel::FindProblem(Grant.ChangeOnLeaving); !Problem.IsEmpty())
+			{
+				return Refuse(OutError, FString::Printf(TEXT("The change of trait '%s' on leaving %s."),
+					*Grant.TraitId.ToString(), *Problem));
+			}
 			Seen.Add(Grant.TraitId);
 		}
 		return true;
@@ -131,7 +143,8 @@ namespace LivingWorldTraits
 
 	static bool IsSame(const FPersonalTrait& A, const FPersonalTrait& B)
 	{
-		return IsSame(A, B.Actor, B.TraitId, B.SourceId) && A.Instance == B.Instance;
+		return IsSame(A, B.Actor, B.TraitId, B.SourceId) &&
+			A.Origin == B.Origin && A.Issuer == B.Issuer && A.Instance == B.Instance;
 	}
 
 	/** A new trait that begins on Context.Day. 0 days is as long as the trait itself says. */
@@ -209,8 +222,11 @@ namespace LivingWorldTraits
 	static void GiveAll(
 		FTraitWorldState& State, const FTraitContext& Context, TConstArrayView<FPersonalTrait> Given, const bool bAfresh)
 	{
-		using FKey = TTuple<FTraitActor, FName, FName>;
-		auto KeyOf = [](const FPersonalTrait& Entry) { return FKey(Entry.Actor, Entry.TraitId, Entry.SourceId); };
+		using FKey = TTuple<FTraitActor, FName, FName, ETraitOrigin>;
+		auto KeyOf = [](const FPersonalTrait& Entry)
+		{
+			return FKey(Entry.Actor, Entry.TraitId, Entry.SourceId, Entry.Origin);
+		};
 
 		TMap<FKey, int32> Slots;
 		TArray<TArray<FPersonalTrait>> Before;
@@ -235,6 +251,39 @@ namespace LivingWorldTraits
 		}
 	}
 
+	/** What an actor keeps of a package it no longer receives. The attachment is removed by the caller. */
+	static void Leave(FTraitWorldState& State, const FTraitContext& Context, const FTraitAttachment& Left)
+	{
+		const FLiveTraitPackage* Package = FTraitModel::FindPackage(State, Left.Issuer, Left.PackageId);
+		for (const FTraitGrant& Grant : Package ? Package->Traits : TArray<FTraitGrant>())
+		{
+			if (Grant.OnLeaving != ETraitOnLeaving::Gone && FindTrait(Context.Traits, Grant.TraitId))
+			{
+				FPersonalTrait Kept = MakeTrait(Context, Left.Actor, Grant.TraitId, Left.PackageId, Grant.Strength, 0);
+				Kept.Origin = ETraitOrigin::KeptFromPackage;
+				Kept.Issuer = Left.Issuer;
+				Kept.Change = Grant.OnLeaving == ETraitOnLeaving::Fades ? Grant.ChangeOnLeaving : FTraitChange();
+				State.PersonalTraits.Add(Kept);
+			}
+		}
+	}
+
+	/** Removes the attachments that match, and gives their actors what they keep. */
+	template <typename TMatch>
+	static int32 LeaveAll(FTraitWorldState& State, const FTraitContext& Context, TMatch Match)
+	{
+		const TArray<FTraitAttachment> Left = State.Attachments.FilterByPredicate(Match);
+		if (!Left.IsEmpty())
+		{
+			State.Attachments.RemoveAll(Match);
+		}
+		for (const FTraitAttachment& Attachment : Left)
+		{
+			Leave(State, Context, Attachment);
+		}
+		return Left.Num();
+	}
+
 	static FString DescribePackage(const FTraitActor& Issuer, const FName PackageId)
 	{
 		return FString::Printf(TEXT("package '%s' of %s"), *PackageId.ToString(), *Issuer.ToString());
@@ -250,7 +299,9 @@ namespace LivingWorldTraits
 			{
 				FTraitContribution Origin;
 				Origin.TraitId = Entry.TraitId;
+				Origin.Origin = Entry.Origin;
 				Origin.SourceId = Entry.SourceId;
+				Origin.Issuer = Entry.Issuer;
 				Origin.LastDay = Entry.LastDay;
 				Visit(Entry.TraitId, Entry.Strength, Origin);
 			}
@@ -287,6 +338,10 @@ namespace LivingWorldTraits
 		if (A.bFromPackage != B.bFromPackage)
 		{
 			return !A.bFromPackage;
+		}
+		if (A.Origin != B.Origin)
+		{
+			return A.Origin < B.Origin;
 		}
 		if (A.SourceId != B.SourceId)
 		{
@@ -340,6 +395,7 @@ bool FTraitModel::AddActor(
 
 bool FTraitModel::RemoveActor(
 	FTraitWorldState& State,
+	const FTraitContext& Context,
 	const FTraitActor& Actor,
 	int32& OutLostAttachments,
 	FString& OutError
@@ -358,10 +414,10 @@ bool FTraitModel::RemoveActor(
 	State.OtherActors.RemoveAll([&Actor](const FTraitActorRecord& Entry) { return Entry.Actor == Actor; });
 	State.PersonalTraits.RemoveAll([&Actor](const FPersonalTrait& Entry) { return Entry.Actor == Actor; });
 	State.RecordedBases.RemoveAll([&Actor](const FRecordedBaseValue& Entry) { return Entry.Actor == Actor; });
-	State.Packages.RemoveAll([&Actor](const FLiveTraitPackage& Entry) { return Entry.Issuer == Actor; });
 	State.Attachments.RemoveAll([&Actor](const FTraitAttachment& Entry) { return Entry.Actor == Actor; });
-	OutLostAttachments = State.Attachments.RemoveAll(
+	OutLostAttachments = LeaveAll(State, Context,
 		[&Actor](const FTraitAttachment& Entry) { return Entry.Issuer == Actor; });
+	State.Packages.RemoveAll([&Actor](const FLiveTraitPackage& Entry) { return Entry.Issuer == Actor; });
 	return true;
 }
 
@@ -371,7 +427,7 @@ void FTraitModel::AdvanceDay(FTraitWorldState& State, const FTraitContext& Conte
 
 	State.PersonalTraits.RemoveAll(
 		[&Context](const FPersonalTrait& Entry) { return HasEnded(Entry.LastDay, Context.Day); });
-	State.Attachments.RemoveAll(
+	LeaveAll(State, Context,
 		[&Context](const FTraitAttachment& Entry) { return HasEnded(Entry.LastDay, Context.Day); });
 
 	TMap<FName, const FTraitChange*> Changes;
@@ -382,18 +438,14 @@ void FTraitModel::AdvanceDay(FTraitWorldState& State, const FTraitContext& Conte
 			Changes.Add(Trait->TraitId, &Trait->GetChange());
 		}
 	}
-	if (Changes.IsEmpty())
-	{
-		return;
-	}
 
 	for (FPersonalTrait& Entry : State.PersonalTraits)
 	{
 		// Its first day has the strength it was given with.
-		const FTraitChange* const* Change = Entry.FirstDay < Context.Day ? Changes.Find(Entry.TraitId) : nullptr;
-		if (Change)
+		if (Entry.FirstDay < Context.Day)
 		{
-			Entry.Strength = Step(Entry.Strength, **Change);
+			const FTraitChange* Change = Entry.Change.IsSet() ? &Entry.Change : Changes.FindRef(Entry.TraitId);
+			Entry.Strength = Change ? Step(Entry.Strength, *Change) : Entry.Strength;
 		}
 	}
 	State.PersonalTraits.RemoveAll([](const FPersonalTrait& Entry) { return Entry.Strength <= 0.f; });
@@ -534,6 +586,11 @@ TArray<FTraitGrant> FTraitModel::MakeGrants(const UTraitPackageDefinition& Packa
 		FTraitGrant& Grant = Grants.AddDefaulted_GetRef();
 		Grant.TraitId = Entry.Trait ? Entry.Trait->TraitId : NAME_None;
 		Grant.Strength = Entry.Strength;
+		Grant.OnLeaving = Entry.OnLeaving;
+		if (Entry.OnLeaving == ETraitOnLeaving::Fades && Entry.FadesBy)
+		{
+			Grant.ChangeOnLeaving = Entry.FadesBy->Change;
+		}
 	}
 	return Grants;
 }
@@ -579,8 +636,7 @@ bool FTraitModel::PublishPackage(
 		bool bSame = Package->Traits.Num() == Contents.Num();
 		for (int32 Index = 0; bSame && Index < Contents.Num(); ++Index)
 		{
-			bSame = Package->Traits[Index].TraitId == Contents[Index].TraitId &&
-				Package->Traits[Index].Strength == Contents[Index].Strength;
+			bSame = Package->Traits[Index] == Contents[Index];
 		}
 		Package->Revision += bSame ? 0 : 1;
 	}
@@ -633,6 +689,11 @@ bool FTraitModel::AttachPackageForDays(
 		Attachment->Actor = Actor;
 		Attachment->Issuer = Issuer;
 		Attachment->PackageId = PackageId;
+		State.PersonalTraits.RemoveAll([&](const FPersonalTrait& Entry)
+		{
+			return Entry.Actor == Actor && Entry.Origin == ETraitOrigin::KeptFromPackage &&
+				Entry.Issuer == Issuer && Entry.SourceId == PackageId;
+		});
 	}
 	Attachment->LastDay = GetLastDay(Context.Day, Days);
 	return true;
@@ -640,6 +701,7 @@ bool FTraitModel::AttachPackageForDays(
 
 bool FTraitModel::DetachPackage(
 	FTraitWorldState& State,
+	const FTraitContext& Context,
 	const FTraitActor& Actor,
 	const FTraitActor& Issuer,
 	const FName PackageId,
@@ -648,7 +710,7 @@ bool FTraitModel::DetachPackage(
 {
 	using namespace LivingWorldTraits;
 	OutError.Reset();
-	const int32 Removed = State.Attachments.RemoveAll(
+	const int32 Removed = LeaveAll(State, Context,
 		[&](const FTraitAttachment& Entry) { return IsSame(Entry, Actor, Issuer, PackageId); });
 	return Removed > 0 || Refuse(OutError, FString::Printf(TEXT("%s does not receive %s."),
 		*Actor.ToString(), *DescribePackage(Issuer, PackageId)));
@@ -684,6 +746,12 @@ bool FTraitModel::Validate(
 		if (!CheckActor(State, Context, Entry.Actor, OutError) || !CheckGrant(Context, Entry.TraitId, Entry.Strength, OutError))
 		{
 			return false;
+		}
+		if (const FString Problem = FindProblem(Entry.Change);
+			!Problem.IsEmpty() || Entry.Origin > ETraitOrigin::KeptFromPackage)
+		{
+			return Refuse(OutError, FString::Printf(TEXT("Trait '%s' of %s comes from nowhere known, or its change %s."),
+				*Entry.TraitId.ToString(), *Entry.Actor.ToString(), *Problem));
 		}
 		if (Entry.Instance < 0 || Entry.FirstDay < 0 || Entry.LastDay < 0 || (Entry.LastDay != 0 && Entry.LastDay < Entry.FirstDay))
 		{
@@ -940,6 +1008,9 @@ TArray<FString> FTraitModel::Describe(const FTraitBreakdown& Breakdown)
 		FString Text = Entry.bFromPackage
 			? FString::Printf(TEXT("Package   %s  %s  issuer %s  revision %d"), *Entry.PackageId.ToString(),
 				*Entry.TraitId.ToString(), *Entry.Issuer.ToString(), Entry.Revision)
+			: Entry.Origin == ETraitOrigin::KeptFromPackage
+			? FString::Printf(TEXT("Personal  %s  kept from package %s of %s"),
+				*Entry.TraitId.ToString(), *Entry.SourceId.ToString(), *Entry.Issuer.ToString())
 			: FString::Printf(TEXT("Personal  %s  source %s"), *Entry.TraitId.ToString(), *Entry.SourceId.ToString());
 
 		if (Entry.bWaiting)

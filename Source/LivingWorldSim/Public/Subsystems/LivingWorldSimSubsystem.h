@@ -381,7 +381,7 @@ public:
 	bool GrantTrait(
 		const FTraitActor& Actor, FName TraitId, FName SourceId, float Strength, int32 Days, FString& OutError);
 
-	/** Takes back what one source gave. */
+	/** Takes back what one source gave, or what was kept from a package if SourceId is its ID. */
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
 	bool RemovePersonalTrait(const FTraitActor& Actor, FName TraitId, FName SourceId, FString& OutError);
 
@@ -412,7 +412,7 @@ public:
 	bool AttachTraitPackageForDays(
 		const FTraitActor& Actor, const FTraitActor& Issuer, FName PackageId, int32 Days, FString& OutError);
 
-	/** Ends that for this one actor. */
+	/** Ends that for this one actor. The package says what it keeps, until it joins again. */
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
 	bool DetachTraitPackage(const FTraitActor& Actor, const FTraitActor& Issuer, FName PackageId, FString& OutError);
 
@@ -420,7 +420,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
 	bool AddTraitActor(const FTraitActor& Actor, const TArray<FTraitBaseValue>& BaseValues, FString& OutError);
 
-	/** Removes an added actor and its traits. Others lose the packages it issued. */
+	/** Removes an added actor and its traits. Others leave the packages it issued. */
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
 	bool RemoveTraitActor(const FTraitActor& Actor, FString& OutError);
 
