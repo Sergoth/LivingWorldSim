@@ -419,7 +419,18 @@ void ULivingWorldSimSubsystem::EvaluateBeliefsForFaction(FFactionInstanceState& 
 	UpdateExplorationNeeds(Faction);
 }
 
-FExplorationView ULivingWorldSimSubsystem::MakeExplorationView(const FFactionInstanceState& Faction) const
+int32 ULivingWorldSimSubsystem::GetPlannedDaysAhead() const
+{
+	int32 LongestDuration = 1;
+	for (const UActionDefinition* Action : ActionDefinitions)
+	{
+		LongestDuration = FMath::Max(LongestDuration, Action ? Action->DurationDays : 0);
+	}
+	return FMath::Max(1, PlanningHorizonTicks) + LongestDuration;
+}
+
+FExplorationView ULivingWorldSimSubsystem::MakeExplorationView(
+	const FFactionInstanceState& Faction, const int32 DaysAhead) const
 {
 	const bool bExplores = SimulationState.Knowledge.bEnabled && NeedDefinitions.ContainsByPredicate(
 		[](const UNeedDefinition* Need) { return FKnowledgeExploration::IsKnowledgeNeed(Need); });
@@ -438,8 +449,8 @@ FExplorationView ULivingWorldSimSubsystem::MakeExplorationView(const FFactionIns
 	return FKnowledgeExploration::BuildView(
 		Faction,
 		// The only place that resolves it. Needs, planning and queries all read this view.
-		FActorTraits::Explain(SimulationState, TraitDefinitions, FActorTraits::MakeFaction(Faction.FactionId),
-			FKnowledgeExploration::GetCuriosityTarget()).EffectiveValue,
+		FActorTraits::Forecast(SimulationState, TraitDefinitions, FActorTraits::MakeFaction(Faction.FactionId),
+			FKnowledgeExploration::GetCuriosityTarget(), DaysAhead),
 		FKnowledgeExploration::FindPresences(SimulationState, Faction),
 		SimulationState.Knowledge.EffortByObserver.Find(Faction.FactionId),
 		SimulationState.Knowledge.Settings,

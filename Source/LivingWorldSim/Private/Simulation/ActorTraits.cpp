@@ -84,6 +84,18 @@ namespace LivingWorldActorTraits
 		return true;
 	}
 
+	/** The limits of whoever in this simulation reads the value. */
+	static void Limit(FTraitBreakdown& Breakdown)
+	{
+		if (Breakdown.Target == FKnowledgeExploration::GetCuriosityTarget())
+		{
+			Breakdown.bLimited = true;
+			Breakdown.Minimum = FKnowledgeExploration::MinCuriosity;
+			Breakdown.Maximum = FKnowledgeExploration::MaxCuriosity;
+			Breakdown.EffectiveValue = FMath::Clamp(Breakdown.EffectiveValue, Breakdown.Minimum, Breakdown.Maximum);
+		}
+	}
+
 	static bool CheckFormulas(TConstArrayView<FBaseValueRule> Rules, FString& OutError)
 	{
 		for (int32 Index = 0; Index < Rules.Num(); ++Index)
@@ -272,14 +284,39 @@ FTraitBreakdown FActorTraits::Explain(
 	FTraitBreakdown Result = FTraitModel::Explain(State.Traits, Traits, Actor, Target, BaseValue);
 	Result.BaseSource = Source;
 
-	if (Target == FKnowledgeExploration::GetCuriosityTarget())
-	{
-		Result.bLimited = true;
-		Result.Minimum = FKnowledgeExploration::MinCuriosity;
-		Result.Maximum = FKnowledgeExploration::MaxCuriosity;
-		Result.EffectiveValue = FMath::Clamp(Result.EffectiveValue, Result.Minimum, Result.Maximum);
-	}
+	LivingWorldActorTraits::Limit(Result);
 	return Result;
+}
+
+TArray<float> FActorTraits::Forecast(
+	const FLivingWorldSimulationState& State,
+	TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
+	const FTraitActor& Actor,
+	const FGameplayTag& Target,
+	const int32 DaysAhead
+)
+{
+	ETraitBaseSource Source;
+	const float Base = GetBase(State, Actor, Target, Source);
+	FTraitWorldState Imagined = FTraitModel::CopyActor(State.Traits, Actor);
+	FTraitContext Context;
+	Context.Traits = Traits;
+	Context.ExternalActors = { Actor };
+	Context.Day = State.SimulatedDayCount;
+
+	TArray<float> Values;
+	Values.Reserve(DaysAhead + 1);
+	for (int32 Day = 0; Day <= DaysAhead; ++Day, ++Context.Day)
+	{
+		if (Day > 0)
+		{
+			FTraitModel::AdvanceDay(Imagined, Context);
+		}
+		FTraitBreakdown Breakdown = FTraitModel::Explain(Imagined, Traits, Actor, Target, Base);
+		LivingWorldActorTraits::Limit(Breakdown);
+		Values.Add(Breakdown.EffectiveValue);
+	}
+	return Values;
 }
 
 const FBaseValueRule* FActorTraits::FindFormula(

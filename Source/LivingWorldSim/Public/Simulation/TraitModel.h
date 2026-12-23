@@ -55,6 +55,9 @@ public:
 	 */
 	static void AdvanceDay(FTraitWorldState& State, const FTraitContext& Context);
 
+	/** What concerns one actor, with the packages it receives. Forecasts run on such a copy. */
+	static FTraitWorldState CopyActor(const FTraitWorldState& State, const FTraitActor& Actor);
+
 	/** The strength on each day that somebody given Trait has it, up to Days of them. */
 	static TArray<float> PreviewStrengths(const UTraitDefinition& Trait, float Strength, int32 Days, FString& OutError);
 

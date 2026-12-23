@@ -318,7 +318,7 @@ namespace LivingWorldExploration
 	/**
 	 * How badly the faction wants to know more, over all its knowledge needs. Only for
 	 * comparing subjects with each other. Whether the work is worth its price is decided
-	 * by the planner, from the needs themselves.
+	 * by the planner, from the needs themselves. Curiosity counts as it will be on that day.
 	 */
 	static double GetPressure(
 		const FExplorationView& View,
@@ -336,7 +336,7 @@ namespace LivingWorldExploration
 
 			if (Reachable > 0.0)
 			{
-				Pressure += Need.ScoreScale *
+				Pressure += Need.GetScoreScale(ForecastDay) *
 					FMath::Clamp(1.0 - Known / (Reachable * Need.DesiredCoverage), 0.0, 1.0);
 			}
 		}
@@ -1049,7 +1049,7 @@ FEffortEstimate FKnowledgeExploration::EstimateEffort(
 
 FExplorationView FKnowledgeExploration::BuildView(
 	const FFactionInstanceState& Self,
-	const float Curiosity,
+	const TConstArrayView<float> CuriosityByDay,
 	const TSet<FName>& Presences,
 	const FDiscoveryLedger* Effort,
 	const FKnowledgeSettings& Settings,
@@ -1062,7 +1062,7 @@ FExplorationView FKnowledgeExploration::BuildView(
 	using namespace LivingWorldExploration;
 
 	FExplorationView View;
-	View.Curiosity = Curiosity;
+	View.Curiosity = CuriosityByDay.IsEmpty() ? 0.f : CuriosityByDay[0];
 
 	for (const UNeedDefinition* Need : Needs)
 	{
@@ -1076,8 +1076,12 @@ FExplorationView FKnowledgeExploration::BuildView(
 		Entry.KnownResourceId = Need->TrackedResource->ResourceId;
 		Entry.ReachableResourceId = Need->BaselineResource->ResourceId;
 		Entry.DesiredCoverage = Need->DesiredCoverageRatio;
-		Entry.ScoreScaleMultiplier = GetScoreScaleMultiplier(Need, Curiosity);
-		Entry.ScoreScale = Need->NeedScoreScale * Entry.ScoreScaleMultiplier;
+		Entry.BaseScoreScale = Need->NeedScoreScale;
+		Entry.ScoreScaleMultipliers = { GetScoreScaleMultiplier(Need, View.Curiosity) };
+		for (int32 Ahead = 1; Ahead < CuriosityByDay.Num(); ++Ahead)
+		{
+			Entry.ScoreScaleMultipliers.Add(GetScoreScaleMultiplier(Need, CuriosityByDay[Ahead]));
+		}
 
 		for (const FCoverageTerm& Term : Need->KnowledgeTerms)
 		{

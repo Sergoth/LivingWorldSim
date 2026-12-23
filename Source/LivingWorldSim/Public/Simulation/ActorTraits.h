@@ -82,6 +82,18 @@ public:
 		TOptional<float> Base = {}
 	);
 
+	/**
+	 * The value today, and what the actor expects it to be on each of the coming DaysAhead days if
+	 * nothing unexpected happens. Runs the real morning on a copy. The base stays as it is.
+	 */
+	static TArray<float> Forecast(
+		const FLivingWorldSimulationState& State,
+		TConstArrayView<TObjectPtr<UTraitDefinition>> Traits,
+		const FTraitActor& Actor,
+		const FGameplayTag& Target,
+		int32 DaysAhead
+	);
+
 	/** The formula for an actor's value: the row of its kind, otherwise the row for all. */
 	static const FBaseValueRule* FindFormula(
 		TConstArrayView<FBaseValueRule> Rules,

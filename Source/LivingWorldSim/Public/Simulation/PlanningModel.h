@@ -211,6 +211,9 @@ private:
 
 	void ApplySimulationRules(FFactionPlanningState& PlanningState) const;
 
+	/** Lets knowledge needs count as much as the faction's curiosity will make them on that day. */
+	void ApplyScoreScales(FFactionPlanningState& PlanningState) const;
+
 	void ApplyBeliefForecast(FFactionPlanningState& PlanningState) const;
 
 	void ApplyUnitOutputs(

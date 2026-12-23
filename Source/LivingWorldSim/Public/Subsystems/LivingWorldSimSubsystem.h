@@ -738,7 +738,10 @@ private:
 	) const;
 
 	/** What the faction could survey, from its own book and state. Empty when knowledge is off. */
-	FExplorationView MakeExplorationView(const FFactionInstanceState& Faction) const;
+	FExplorationView MakeExplorationView(const FFactionInstanceState& Faction, int32 DaysAhead = 0) const;
+
+	/** How many days ahead a plan can look: to the report of a job started on its last day. */
+	int32 GetPlannedDaysAhead() const;
 
 	/** Writes how much the faction knows, and how much it could, for its knowledge needs. */
 	void UpdateExplorationNeeds(FFactionInstanceState& Faction) const;

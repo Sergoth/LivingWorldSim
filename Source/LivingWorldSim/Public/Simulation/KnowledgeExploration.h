@@ -125,11 +125,20 @@ struct LIVINGWORLDSIM_API FExplorationNeed
 	/** Share of what there is to know that satisfies the need. */
 	double DesiredCoverage = 1.0;
 
-	/** What the whole need is worth to this faction, curiosity included. */
-	double ScoreScale = 1.0;
+	/** What the whole need is worth, before curiosity. */
+	float BaseScoreScale = 1.f;
 
-	/** The part of ScoreScale that comes from curiosity. */
-	float ScoreScaleMultiplier = 1.f;
+	/** The factor of the faction's curiosity, today first and then for each coming day. Never empty. */
+	TArray<float> ScoreScaleMultipliers = { 1.f };
+
+	/** Past the last day that was worked out, that one is the best guess. */
+	float GetScoreScaleMultiplier(int32 DaysAhead) const
+	{
+		return ScoreScaleMultipliers[FMath::Clamp(DaysAhead, 0, ScoreScaleMultipliers.Num() - 1)];
+	}
+
+	/** What the whole need is worth to this faction on that day. */
+	double GetScoreScale(int32 DaysAhead) const { return BaseScoreScale * GetScoreScaleMultiplier(DaysAhead); }
 };
 
 /**
@@ -149,7 +158,7 @@ struct LIVINGWORLDSIM_API FExplorationView
 	/** Knowledge needs of the faction, also when Sites is empty. */
 	TArray<FExplorationNeed> Needs;
 
-	/** The effective curiosity ScoreScale was worked out with. */
+	/** Today's effective curiosity. The coming days are only in the needs. */
 	float Curiosity = 0.f;
 
 	/** Sum of GetCredit(0) over Sites. */
@@ -252,11 +261,12 @@ public:
 	 * Of Effort only work on ways out, owners and on groups in the book is used. Work on hidden units is in the same ledger and must never influence a
 	 * decision.
 	 *
-	 * Curiosity is the effective value, with traits. Self only has the authored one.
+	 * CuriosityByDay is the effective value, with traits: today's, and as many expected ones of
+	 * the coming days as the caller needs. Self only has the authored one.
 	 */
 	static FExplorationView BuildView(
 		const FFactionInstanceState& Self,
-		float Curiosity,
+		TConstArrayView<float> CuriosityByDay,
 		const TSet<FName>& Presences,
 		const FDiscoveryLedger* Effort,
 		const FKnowledgeSettings& Settings,

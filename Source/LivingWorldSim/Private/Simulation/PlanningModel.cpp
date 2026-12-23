@@ -20,16 +20,7 @@ FFactionPlanningState FPlanningModel::CreateState(
 
 	// The view was made for this decision. The faction's own needs were last updated this
 	// morning, and its curiosity may have changed since.
-	for (const FExplorationNeed& Current : Data.Exploration.Needs)
-	{
-		for (FFactionNeedState& Need : PlanningState.Needs)
-		{
-			if (Need.NeedId == Current.NeedId)
-			{
-				Need.ScoreScaleMultiplier = Current.ScoreScaleMultiplier;
-			}
-		}
-	}
+	ApplyScoreScales(PlanningState);
 
 	PlanningState.ActiveActions = Faction.ActiveActions;
 
@@ -405,7 +396,22 @@ void FPlanningModel::AdvanceForecastOneTick(
 	FKnowledgeExploration::WriteCoverage(
 		Data.Exploration, PlanningState.KnowledgeProgress, PlanningState.ForecastDay, PlanningState.Resources);
 	UpdateIncomeHistory(PlanningState.Needs, PlanningState.Resources, Data.NeedDefinitions);
+	ApplyScoreScales(PlanningState);
 	EvaluateInputs(PlanningState);
+}
+
+void FPlanningModel::ApplyScoreScales(FFactionPlanningState& PlanningState) const
+{
+	for (const FExplorationNeed& Known : Data.Exploration.Needs)
+	{
+		for (FFactionNeedState& Need : PlanningState.Needs)
+		{
+			if (Need.NeedId == Known.NeedId)
+			{
+				Need.ScoreScaleMultiplier = Known.GetScoreScaleMultiplier(PlanningState.ForecastDay);
+			}
+		}
+	}
 }
 
 void FPlanningModel::ApplyBeliefForecast(

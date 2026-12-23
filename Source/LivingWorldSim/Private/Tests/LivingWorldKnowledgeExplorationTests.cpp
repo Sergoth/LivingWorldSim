@@ -563,7 +563,7 @@ bool FLivingWorldExplorationJobTest::RunTest(const FString& Parameters)
 		Self.FactionId = Explorer;
 		Self.ActiveActions = Active;
 		FKnowledgeModel::MergeReports(Self.Knowledge, Settings, Reports);
-		return FKnowledgeExploration::BuildView(Self, Self.Curiosity, { TEXT("Home") }, Ledger, Settings, 0, Needs, Actions, { &Survey });
+		return FKnowledgeExploration::BuildView(Self, { Self.Curiosity }, { TEXT("Home") }, Ledger, Settings, 0, Needs, Actions, { &Survey });
 	};
 	auto Describe = [](const FExplorationView& Result)
 	{

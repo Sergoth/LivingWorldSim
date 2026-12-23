@@ -72,7 +72,7 @@ FHorizonPlannerInput ULivingWorldSimSubsystem::MakeHorizonPlannerInput(
 		Faction,
 		FHorizonPlanner::CalculateEvaluationDays(Input.Settings, Input.PlanningData.ActionDefinitions)
 	);
-	Input.PlanningData.Exploration = MakeExplorationView(Faction);
+	Input.PlanningData.Exploration = MakeExplorationView(Faction, GetPlannedDaysAhead());
 
 	if (const TArray<FLivingWorldRecordedConversion>* Recorded = ConversionMemory.Find(Faction.FactionId))
 	{
@@ -229,7 +229,7 @@ FFactionActionPlan ULivingWorldSimSubsystem::GenerateGreedyActionPlan(
 		bLogResourceDetails
 	);
 	PlanningData.BeliefForecast = MakeBeliefForecast(Faction, PlanningHorizonTicks);
-	PlanningData.Exploration = MakeExplorationView(Faction);
+	PlanningData.Exploration = MakeExplorationView(Faction, GetPlannedDaysAhead());
 	const FPlanningModel Model(PlanningData);
 	FFactionPlanningState PlanningState =
 		Model.CreateState(Faction);

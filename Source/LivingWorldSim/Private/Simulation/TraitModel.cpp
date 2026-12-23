@@ -291,6 +291,24 @@ void FTraitModel::AdvanceDay(FTraitWorldState& State, const FTraitContext& Conte
 	State.PersonalTraits.RemoveAll([](const FPersonalTrait& Entry) { return Entry.Strength <= 0.f; });
 }
 
+FTraitWorldState FTraitModel::CopyActor(const FTraitWorldState& State, const FTraitActor& Actor)
+{
+	FTraitWorldState Copy;
+	auto IsTheirs = [&Actor](const auto& Entry) { return Entry.Actor == Actor; };
+	Copy.OtherActors = State.OtherActors.FilterByPredicate(IsTheirs);
+	Copy.PersonalTraits = State.PersonalTraits.FilterByPredicate(IsTheirs);
+	Copy.Attachments = State.Attachments.FilterByPredicate(IsTheirs);
+	Copy.RecordedBases = State.RecordedBases.FilterByPredicate(IsTheirs);
+	Copy.Packages = State.Packages.FilterByPredicate([&Copy](const FLiveTraitPackage& Package)
+	{
+		return Copy.Attachments.ContainsByPredicate([&Package](const FTraitAttachment& Entry)
+		{
+			return Entry.Issuer == Package.Issuer && Entry.PackageId == Package.PackageId;
+		});
+	});
+	return Copy;
+}
+
 TArray<float> FTraitModel::PreviewStrengths(
 	const UTraitDefinition& Trait, const float Strength, const int32 Days, FString& OutError)
 {
