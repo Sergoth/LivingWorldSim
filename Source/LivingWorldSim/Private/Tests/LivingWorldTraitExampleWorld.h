@@ -19,11 +19,12 @@ namespace LivingWorldTraitExample
 	{
 		TArray<UTraitDefinition*> Traits;
 		TArray<UTraitPackageDefinition*> TraitPackages;
+		TArray<UTraitRuleDefinition*> TraitRules;
 
-		bool LoadAssets()
+		bool LoadAssets(const TCHAR* Path =
+			TEXT("/Game/DataAssets/Scenarios/TraitExample/DA_Scenario_TraitExample.DA_Scenario_TraitExample"))
 		{
-			const UScenarioDefinition* Asset = LoadObject<UScenarioDefinition>(nullptr,
-				TEXT("/Game/DataAssets/Scenarios/TraitExample/DA_Scenario_TraitExample.DA_Scenario_TraitExample"));
+			const UScenarioDefinition* Asset = LoadObject<UScenarioDefinition>(nullptr, Path);
 			if (!Asset)
 			{
 				return false;
@@ -45,6 +46,7 @@ namespace LivingWorldTraitExample
 				LoadAll(Set->EvaluationRules, EvaluationRules);
 				LoadAll(Set->Traits, Traits);
 				LoadAll(Set->TraitPackages, TraitPackages);
+				LoadAll(Set->TraitRules, TraitRules);
 			}
 			Scenario.Reset(DuplicateObject<UScenarioDefinition>(Asset, GetTransientPackage()));
 			return true;
@@ -59,7 +61,7 @@ namespace LivingWorldTraitExample
 		bool Begin()
 		{
 			Subsystem->SetSimulationDefinitions(Resources, Needs, Goals, Actions, Units, Stats, SimulationRules,
-				nullptr, EvaluationRules, 3, Traits, TraitPackages);
+				nullptr, EvaluationRules, 3, Traits, TraitPackages, TraitRules);
 			Configure(*Subsystem);
 			return Subsystem->LoadScenarioDefinition(Scenario.Get());
 		}

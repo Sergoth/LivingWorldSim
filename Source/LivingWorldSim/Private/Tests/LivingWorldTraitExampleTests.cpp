@@ -56,4 +56,70 @@ bool FLivingWorldTraitExampleTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldHardTimesExampleTest,
+	"LivingWorldSim.Traits.Example.ABriefAndALongShortage", LivingWorldTraitExampleTests::Flags)
+bool FLivingWorldHardTimesExampleTest::RunTest(const FString& Parameters)
+{
+	using namespace LivingWorldTraitExample;
+
+	const FGameplayTag Curiosity = FKnowledgeExploration::GetCuriosityTarget();
+	const TCHAR* const Path =
+		TEXT("/Game/DataAssets/Scenarios/HardTimesExample/DA_Scenario_HardTimesExample.DA_Scenario_HardTimesExample");
+	FTraitExample With;
+	FTraitExample Without;
+	if (!TestTrue(TEXT("The example is there"), With.LoadAssets(Path) && Without.LoadAssets(Path)))
+	{
+		return false;
+	}
+	Without.Scenario->TraitRules.Reset();
+	if (!TestTrue(TEXT("It starts"), With.Begin() && Without.Begin()))
+	{
+		return false;
+	}
+	const ULivingWorldSimSubsystem& Sim = *With.Subsystem;
+	const FTraitActor ClanActor = FActorTraits::MakeFaction(Clan);
+	const FTraitActor LeagueActor = FActorTraits::MakeFaction(League);
+	TArray<float> GuildDays;
+	TArray<float> ClanDays;
+	TArray<FString> ClanDid;
+	bool bLeagueCalmsDown = true;
+	float League1 = 1.f;
+	for (int32 Day = 1; Day <= 20; ++Day)
+	{
+		const float Foreseen = Sim.GetTraitForecast(LeagueActor, Curiosity, 1)[0];
+		ClanDid.Append(With.Live(1, Clan));
+		GuildDays.Add(Sim.GetEffectiveValue(GuildActor(), Curiosity));
+		ClanDays.Add(Sim.GetEffectiveValue(ClanActor, Curiosity));
+		const float LeagueNow = Sim.GetEffectiveValue(LeagueActor, Curiosity);
+		bLeagueCalmsDown &= LeagueNow == Foreseen && LeagueNow <= League1 && (Day == 1 || LeagueNow < League1);
+		League1 = LeagueNow;
+		if (Day == 5)
+		{
+			Sim.LogTraits(ClanActor);
+		}
+	}
+
+	const auto Matches = [](const TArray<float>& Days, const int32 From, const int32 To, const float Value)
+	{
+		for (int32 Day = From; Day <= To; ++Day)
+		{
+			if (!FMath::IsNearlyEqual(Days[Day - 1], Value, 0.0001f))
+			{
+				return false;
+			}
+		}
+		return true;
+	};
+	TestTrue(TEXT("The guild is itself before it is short"), Matches(GuildDays, 1, 1, 0.6f));
+	TestTrue(TEXT("...desperate for three days"), Matches(GuildDays, 2, 4, 0.3f));
+	TestTrue(TEXT("...and itself again for good"), Matches(GuildDays, 5, 20, 0.6f));
+	TestTrue(TEXT("The clan starts the same way"), Matches(ClanDays, 1, 1, 0.6f) && Matches(ClanDays, 2, 4, 0.3f));
+	TestTrue(TEXT("...on the fourth hungry morning it becomes frugal as well"), Matches(ClanDays, 5, 19, 0.15f));
+	TestTrue(TEXT("...and stays that when the desperation is over"), Matches(ClanDays, 20, 20, 0.45f));
+	TestTrue(TEXT("The league calms down day by day, as foreseen"), bLeagueCalmsDown && League1 > 0.2f && League1 < 0.3f);
+	TestTrue(TEXT("The clan's scout goes out on another day than without the rules"),
+		FString::Join(ClanDid, TEXT(" | ")) != FString::Join(Without.Live(20, Clan), TEXT(" | ")));
+	return true;
+}
+
 #endif
