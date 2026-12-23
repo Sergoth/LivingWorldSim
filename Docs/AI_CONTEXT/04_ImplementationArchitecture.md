@@ -194,15 +194,19 @@ must not own those objects or rely on Unreal world lifecycle behavior.
 
 1. Regenerate site resources.
 2. Synchronize derived resources.
-3. Reset transient planning scores for each faction.
-4. Apply start-of-day rules.
-5. Refresh renewable non-derived capacity.
-6. Evaluate world rules, needs, goals, and actions.
-7. Generate a horizon plan.
-8. Execute the plan.
-9. Progress active multi-day actions.
-10. Apply end-of-day rules.
-11. Synchronize derived resources after each authoritative mutation boundary.
+3. Move traits on by one day: ends, fading and growth.
+4. Calculate base values with the scenario's formulas.
+5. Record circumstances, then let trait rules count and give traits.
+6. Let every faction observe.
+7. Reset transient planning scores for each faction.
+8. Apply start-of-day rules.
+9. Refresh renewable non-derived capacity.
+10. Evaluate world rules, needs, goals, and actions.
+11. Generate a horizon plan.
+12. Execute the plan.
+13. Progress active multi-day actions.
+14. Apply end-of-day rules.
+15. Synchronize derived resources after each authoritative mutation boundary.
 
 Changing this order is a behavioral change and requires an explicit test
 update.

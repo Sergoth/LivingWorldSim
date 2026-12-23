@@ -1,6 +1,6 @@
 # LivingWorldSim | Actor Trait System
 
-**Status** — T1–T11 record agreed design decisions as of 2026-12-22. The [implementation phases](#implementation-phases) and [first handoff to Claude](Handoff_ActorTraitSystem_AT1.md) are proposed delivery boundaries. Phase AT1 is built, see [how it works](ActorTraitSystem_Architecture.md). AT2 to AT6 are not.
+**Status** — T1–T11 record agreed design decisions as of 2026-12-22. The [implementation phases](#implementation-phases) and [first handoff to Claude](Handoff_ActorTraitSystem_AT1.md) are proposed delivery boundaries. Phases AT1 and AT2 are built, see [how they work](ActorTraitSystem_Architecture.md). AT3 to AT6 are not.
 
 [Project doctrine](AI_CONTEXT/00_ProjectDoctrine.md#progressive-complexity) · [Architectural pillars](AI_CONTEXT/02_CurrentArchitecture.md) · [Current Knowledge behavior](KnowledgeSystem_Architecture.md)
 
