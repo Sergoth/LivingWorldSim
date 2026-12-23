@@ -305,7 +305,53 @@ FTraitBreakdown ULivingWorldSimSubsystem::GetTraitBreakdown(const FTraitActor& A
 	{
 		UE_LOG(LogTemp, Warning, TEXT("Traits | %s Its values are 0."), *Error);
 	}
-	return FActorTraits::Explain(SimulationState, TraitDefinitions, Actor, Target);
+	FTraitBreakdown Breakdown = FActorTraits::Explain(SimulationState, TraitDefinitions, Actor, Target);
+	Breakdown.Day = SimulationState.SimulatedDayCount;
+	Breakdown.Rules = FActorTraits::GetRuleProgress(SimulationState.Traits, TraitRules, Actor, Target);
+	return Breakdown;
+}
+
+TArray<float> ULivingWorldSimSubsystem::GetTraitForecast(
+	const FTraitActor& Actor, const FGameplayTag Target, const int32 Days) const
+{
+	FString Error;
+	if (!CheckTraitActor(Actor, Error) || Days < 1)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("GetTraitForecast: %s"), Error.IsEmpty() ? TEXT("At least 1 day is needed.") : *Error);
+		return {};
+	}
+	constexpr int32 MostDays = 365;
+	TArray<float> Values = FActorTraits::Forecast(
+		SimulationState, TraitDefinitions, TraitRules, Actor, Target, FMath::Min(Days, MostDays));
+	Values.RemoveAt(0);
+	return Values;
+}
+
+void ULivingWorldSimSubsystem::LogTraitForecast(
+	const FTraitActor& Actor, const FGameplayTag Target, const int32 Days) const
+{
+	const TArray<float> Values = GetTraitForecast(Actor, Target, Days);
+	if (Values.IsEmpty())
+	{
+		return;
+	}
+	UE_LOG(LogTemp, Log, TEXT("Traits | %s | %s | expected after day %d, with %.2f today"), *Actor.ToString(),
+		*Target.ToString(), SimulationState.SimulatedDayCount, GetEffectiveValue(Actor, Target));
+	for (int32 Index = 0; Index < Values.Num(); ++Index)
+	{
+		UE_LOG(LogTemp, Log, TEXT("  Day %d  %.2f"), SimulationState.SimulatedDayCount + 1 + Index, Values[Index]);
+	}
+}
+
+TArray<FTraitRuleProgress> ULivingWorldSimSubsystem::GetTraitExposure(const FTraitActor& Actor) const
+{
+	FString Error;
+	if (!CheckTraitActor(Actor, Error))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("GetTraitExposure: %s"), *Error);
+		return {};
+	}
+	return FActorTraits::GetRuleProgress(SimulationState.Traits, TraitRules, Actor);
 }
 
 float ULivingWorldSimSubsystem::GetEffectiveValue(const FTraitActor& Actor, const FGameplayTag Target) const

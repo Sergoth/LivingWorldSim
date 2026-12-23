@@ -173,7 +173,9 @@ namespace LivingWorldTraitTestWorld
 		{
 			GLog->Flush();
 			FScopeLock Lock(&Guard);
-			return FString::Join(MoveTemp(Lines), TEXT("\n"));
+			const FString Text = FString::Join(Lines, TEXT("\n"));
+			Lines.Reset();
+			return Text;
 		}
 
 	private:

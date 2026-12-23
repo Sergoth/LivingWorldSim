@@ -464,6 +464,41 @@ enum class ETraitBaseSource : uint8
 	Caller = 3
 };
 
+/** Where an actor stands with one rule that applies to it, for designers. */
+USTRUCT(BlueprintType)
+struct FTraitRuleProgress
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	FName RuleId = NAME_None;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	int32 DaysCounted = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	int32 DaysNeeded = 1;
+
+	/** It has given its trait since the count last left 0. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	bool bHasGiven = false;
+
+	/** For example "Supply shortfall". */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	FString Watches;
+
+	/** For example "at least 0.80". */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	FString Needs;
+
+	/** Whether anything was measured this morning. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	bool bMeasured = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	float Measured = 0.f;
+};
+
 /** How a value came about, for designers. Never an input to an actor's decision. */
 USTRUCT(BlueprintType)
 struct FTraitBreakdown
@@ -503,4 +538,12 @@ struct FTraitBreakdown
 	/** What decisions use. */
 	UPROPERTY(BlueprintReadOnly, Category = "Traits")
 	float EffectiveValue = 0.f;
+
+	/** The day it was asked on. 0 is before the first one. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	int32 Day = 0;
+
+	/** The rules that apply to the actor and whose trait changes this value. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traits")
+	TArray<FTraitRuleProgress> Rules;
 };

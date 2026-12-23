@@ -107,10 +107,29 @@ fixed.value("GetEffectiveValue", PUPIL, "Target")
 fixed.change("SetPersonalTrait", NOBODY, '"Learned"', '"Blueprint"', "1.0", refused=True)
 fixed.change("RemoveTraitActor", PUPIL)
 
+# What came with traits that end: every function of it, and what a designer can ask about it.
+timed = Calls()
+timed.change("AddTraitActor", PUPIL, "(`|MakeArray` (make `TraitBaseValue` :`Target` Target :`Value` 0.3))")
+timed.change("PublishTraitPackage", ORDER, "Package")
+timed.change("AttachTraitPackageForDays", PUPIL, ORDER, '"Teachings"', "1")
+timed.change("GrantTrait", PUPIL, '"Inquisitive"', '"Blueprint"', "2.0", "2")
+timed.value("GetEffectiveValue", PUPIL, "Target")
+timed.lines.append("(bind _coming (`{}.GetTraitForecast` Sim {} Target 3 :!pure false))".format(SIM, PUPIL))
+for day in range(3):
+    timed.lines.append("(bind _coming{0} (`KismetArrayLibrary.Array_Get` _coming {0}))".format(day))
+    timed.values.append("_coming{}".format(day))
+timed.lines.append("(bind _rules (`{}.GetTraitExposure` Sim {} :!pure false))".format(SIM, PUPIL))
+timed.lines.append("(bind _count (`KismetArrayLibrary.Array_Length` _rules))")
+timed.values.append("(`KismetMathLibrary.Conv_IntToDouble` _count)")
+timed.lines.append("(`{}.LogTraitForecast` Sim {} Target 3)".format(SIM, PUPIL))
+timed.change("GrantTrait", PUPIL, '"Inquisitive"', '"Blueprint"', "2.0", "-1", refused=True)
+timed.change("RemoveTraitActor", PUPIL)
+
 blueprint("BP_CheckTraitFormula", unreal.BaseValueFormula, [("CalculateBaseValue", """(fn `CalculateBaseValue`
   (bind (_kind _id) (break `TraitActor` Actor))
   (return (select `bool` (`KismetMathLibrary.EqualEqual_NameName` _kind "Faction")
     :`false` AuthoredValue :`true` (+ AuthoredValue 0.25))))
 """)])
-blueprint("BP_CheckTraitCalls", unreal.Actor, [("FixedTraits", fixed.write("FixedTraits"))])
+blueprint("BP_CheckTraitCalls", unreal.Actor, [
+    ("FixedTraits", fixed.write("FixedTraits")), ("TimedTraits", timed.write("TimedTraits"))])
 unreal.log("TraitBlueprintChecks: done.")

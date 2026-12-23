@@ -82,7 +82,7 @@ bool FLivingWorldTraitMeasurement::RunTest(const FString& Parameters)
 		return true;
 	}
 
-	TArray<FString> Lines = { TEXT("actors,traits each,one value ms,morning ms,morning with a formula ms,planning ms,checking a save ms,save bytes") };
+	TArray<FString> Lines = { TEXT("actors,traits each,one value ms,morning ms,morning with a formula ms,morning with a rule for all as well ms,planning ms,checking a save ms,save bytes") };
 	for (const int32 Actors : { 10, 100, 1000, 10000 })
 	{
 		for (const int32 Each : { 5, 10, 20 })
@@ -145,8 +145,26 @@ bool FLivingWorldTraitMeasurement::RunTest(const FString& Parameters)
 			Prepare(true, WithFormula);
 			const double Formula = Time(Morning);
 
-			Lines.Add(FString::Printf(TEXT("%d,%d,%.5f,%.4f,%.4f,%.4f,%.4f,%d"),
-				Actors, Each, Value, Plain, Formula, Planning, Checking, Bytes.Num()));
+			// The worst case: one that gives everybody its trait anew every morning.
+			const TStrongObjectPtr<UTraitRuleDefinition> Rule(NewDefinition<UTraitRuleDefinition>());
+			Rule->RuleId = TEXT("Measured");
+			Rule->When.Watches = ETraitCircumstance::BaseValue;
+			Rule->When.BaseValue = Curiosity();
+			Rule->When.Threshold = -1.f;
+			Rule->Trait = World.Learned.Get();
+			Rule->Days = 2;
+			FTraitRuleRow Row;
+			Row.Rule = Rule.Get();
+			World.Subsystem->SaveSimulation(WithFormula);
+			const double Rules = Time([&]()
+			{
+				Morning();
+				FActorTraits::RunRules(WithFormula.State, Definitions, MakeArrayView(&Row, 1));
+			});
+			TestTrue(TEXT("The rule reached everybody"), WithFormula.State.Traits.Exposure.Num() >= Actors);
+
+			Lines.Add(FString::Printf(TEXT("%d,%d,%.5f,%.4f,%.4f,%.4f,%.4f,%.4f,%d"),
+				Actors, Each, Value, Plain, Formula, Rules, Planning, Checking, Bytes.Num()));
 			UE_LOG(LogTemp, Display, TEXT("Measure | %s"), *Lines.Last());
 		}
 	}

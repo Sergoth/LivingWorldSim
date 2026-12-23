@@ -445,6 +445,21 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
 	FTraitBreakdown GetTraitBreakdown(const FTraitActor& Actor, FGameplayTag Target) const;
 
+	/**
+	 * What the actor expects the value to be, starting with tomorrow, as its own planning sees
+	 * it: known endings and fading happen, and its circumstances stay as they were this morning.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	TArray<float> GetTraitForecast(const FTraitActor& Actor, FGameplayTag Target, int32 Days = 7) const;
+
+	/** Logs the same, one line a day. */
+	UFUNCTION(BlueprintCallable, BlueprintPure = false, Category = "Living World Sim|Traits")
+	void LogTraitForecast(const FTraitActor& Actor, FGameplayTag Target, int32 Days = 7) const;
+
+	/** How far each of the scenario's rules that apply to the actor has counted. For designers. */
+	UFUNCTION(BlueprintCallable, Category = "Living World Sim|Traits")
+	TArray<FTraitRuleProgress> GetTraitExposure(const FTraitActor& Actor) const;
+
 	/** Logs every value of one actor with its breakdown, or everybody's if it is empty. */
 	// Not pure: Actor is a reference, which counts as an output, so this const function would
 	// become a node without execution pins that nothing ever runs.

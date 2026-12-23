@@ -93,6 +93,14 @@ bool FLivingWorldTraitRealGraphsTest::RunTest(const FString& Parameters)
 	World.AddOrder();
 	World.Start().Curiosity = 0.2f;
 	World.AddFormula(NAME_None, Formula);
+	const TStrongObjectPtr<UTraitRuleDefinition> Rule(NewDefinition<UTraitRuleDefinition>());
+	Rule->RuleId = TEXT("NeverMet");
+	Rule->When.Watches = ETraitCircumstance::BaseValue;
+	Rule->When.BaseValue = Curiosity();
+	Rule->When.Threshold = 5.f;
+	Rule->Trait = World.Learned.Get();
+	World.TraitRules = { Rule.Get() };
+	World.Scenario->TraitRules.AddDefaulted_GetRef().Rule = Rule.Get();
 	if (!TestTrue(TEXT("The scenario loads"), World.Load()))
 	{
 		return false;
@@ -124,6 +132,20 @@ bool FLivingWorldTraitRealGraphsTest::RunTest(const FString& Parameters)
 		}
 	}
 	TestFalse(TEXT("The pupil is gone again"), World.DescribeTraits().Contains(TEXT("Pupil")));
+
+	// The same for what ends: a day of membership, two days of a trait, and one rule.
+	AddExpectedMessage(TEXT("-1 days is not possible"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+	const FAnswer Timed = Call(*Game.World, TEXT("TimedTraits"), World.Teachings.Get());
+	TestTrue(TEXT("The second graph runs, and every node did what it should"), Timed.bFound && Timed.bDone);
+	TestTrue(TEXT("The forecast is in the log"), Log.Take().Contains(TEXT("expected after day 1, with 0.75 today")));
+	const TArray<double> Coming = { 0.75, 0.75, 0.50, 0.30, 1.0 };
+	if (TestEqual(TEXT("It returns every value of the second graph"), Timed.Values.Num(), Coming.Num()))
+	{
+		for (int32 Index = 0; Index < Coming.Num(); ++Index)
+		{
+			TestEqual(*FString::Printf(TEXT("Second graph, value %d"), Index), Timed.Values[Index], Coming[Index], 0.0001);
+		}
+	}
 	return true;
 }
 

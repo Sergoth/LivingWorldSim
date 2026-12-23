@@ -463,6 +463,50 @@ TArray<float> FActorTraits::Forecast(
 	return Values;
 }
 
+TArray<FTraitRuleProgress> FActorTraits::GetRuleProgress(
+	const FTraitWorldState& Traits,
+	TConstArrayView<FTraitRuleRow> Rules,
+	const FTraitActor& Actor,
+	const FGameplayTag& Target
+)
+{
+	TArray<FTraitRuleProgress> Results;
+	for (const FTraitRuleRow& Row : Rules)
+	{
+		const UTraitRuleDefinition* Rule = Row.Rule;
+		if (!Rule || !Row.AppliesTo(Actor) ||
+			Results.ContainsByPredicate([Rule](const FTraitRuleProgress& Entry) { return Entry.RuleId == Rule->RuleId; }) ||
+			(Target.IsValid() && !(Rule->Trait && Rule->Trait->Effects.ContainsByPredicate(
+				[&Target](const FTraitEffect& Effect) { return Effect.Target == Target; }))))
+		{
+			continue;
+		}
+
+		FTraitRuleProgress& Result = Results.AddDefaulted_GetRef();
+		Result.RuleId = Rule->RuleId;
+		Result.DaysNeeded = Rule->DaysNeeded;
+		Result.Watches = Rule->When.DescribeWatched();
+		Result.Needs = Rule->When.DescribeNeeded();
+		if (const FTraitExposure* Counted = Traits.Exposure.FindByPredicate([&](const FTraitExposure& Entry)
+			{
+				return Entry.Actor == Actor && Entry.RuleId == Rule->RuleId;
+			}))
+		{
+			Result.DaysCounted = Counted->Days;
+			Result.bHasGiven = Counted->bHasGiven;
+		}
+		const FTraitCircumstanceKey Key = Rule->When.GetKey();
+		if (const FRecordedCircumstance* Recorded = Traits.Circumstances.FindByPredicate(
+			[&](const FRecordedCircumstance& Entry) { return Entry.Actor == Actor && Entry.Key == Key; }))
+		{
+			Result.bMeasured = true;
+			Result.Measured = Recorded->Value;
+		}
+	}
+	Results.Sort([](const FTraitRuleProgress& A, const FTraitRuleProgress& B) { return A.RuleId.LexicalLess(B.RuleId); });
+	return Results;
+}
+
 const FBaseValueRule* FActorTraits::FindFormula(
 	TConstArrayView<FBaseValueRule> Rules,
 	const FTraitActor& Actor,

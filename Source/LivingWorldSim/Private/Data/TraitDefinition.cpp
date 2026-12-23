@@ -60,9 +60,13 @@ bool FTraitCircumstanceTest::Holds(const float* Measured) const
 	return Measured && (Comparison == ETraitComparison::AtMost ? *Measured <= Threshold : *Measured >= Threshold);
 }
 
-FString FTraitCircumstanceTest::ToText() const
+FString FTraitCircumstanceTest::DescribeWatched() const
 {
-	return FString::Printf(TEXT("%s %s %s %.2f"), *GetKey().Id.ToString(),
-		Watches == ETraitCircumstance::BaseValue ? TEXT("base value") : TEXT("shortfall"),
+	return GetKey().Id.ToString() + (Watches == ETraitCircumstance::BaseValue ? TEXT(" base value") : TEXT(" shortfall"));
+}
+
+FString FTraitCircumstanceTest::DescribeNeeded() const
+{
+	return FString::Printf(TEXT("%s %.2f"),
 		Comparison == ETraitComparison::AtMost ? TEXT("at most") : TEXT("at least"), Threshold);
 }

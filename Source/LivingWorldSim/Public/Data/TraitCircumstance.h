@@ -39,6 +39,9 @@ struct LIVINGWORLDSIM_API FTraitCircumstanceTest
 	/** Null is not known, and then it does not hold. */
 	bool Holds(const float* Measured) const;
 
-	/** For example "Supply shortfall at least 0.80". */
-	FString ToText() const;
+	/** For example "Supply shortfall". */
+	FString DescribeWatched() const;
+
+	/** For example "at least 0.80". */
+	FString DescribeNeeded() const;
 };

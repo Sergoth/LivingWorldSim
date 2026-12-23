@@ -112,6 +112,14 @@ public:
 		int32 DaysAhead
 	);
 
+	/** Every rule that applies to the actor, by name. With a target, only those whose trait changes it. */
+	static TArray<FTraitRuleProgress> GetRuleProgress(
+		const FTraitWorldState& Traits,
+		TConstArrayView<FTraitRuleRow> Rules,
+		const FTraitActor& Actor,
+		const FGameplayTag& Target = FGameplayTag()
+	);
+
 	/** The formula for an actor's value: the row of its kind, otherwise the row for all. */
 	static const FBaseValueRule* FindFormula(
 		TConstArrayView<FBaseValueRule> Rules,

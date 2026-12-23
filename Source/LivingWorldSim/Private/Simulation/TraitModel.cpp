@@ -1115,7 +1115,8 @@ FTraitBreakdown FTraitModel::Explain(
 						[&](const FRecordedCircumstance& Candidate) { return Candidate.Actor == Actor && Candidate.Key == Key; });
 					if (!Condition.Circumstance.Holds(Recorded ? &Recorded->Value : nullptr))
 					{
-						Entry.MissingCircumstances.AddUnique(Condition.Circumstance.ToText());
+						Entry.MissingCircumstances.AddUnique(
+							Condition.Circumstance.DescribeWatched() + TEXT(" ") + Condition.Circumstance.DescribeNeeded());
 						Entry.bActive = false;
 					}
 					continue;
@@ -1176,6 +1177,8 @@ TArray<FString> FTraitModel::Describe(const FTraitBreakdown& Breakdown)
 		FString Amount;
 	};
 	TArray<FRow> Rows;
+	// Without anything that comes and goes, the day says nothing.
+	bool bHasDays = !Breakdown.Rules.IsEmpty();
 	Rows.Add({ FString::Printf(TEXT("Base (%s)"), Sources[static_cast<int32>(Breakdown.BaseSource)]),
 		FString::Printf(TEXT(" %.2f"), Breakdown.BaseValue) });
 
@@ -1190,6 +1193,17 @@ TArray<FString> FTraitModel::Describe(const FTraitBreakdown& Breakdown)
 			: Entry.Origin == ETraitOrigin::Rule
 			? FString::Printf(TEXT("Personal  %s  rule %s"), *Entry.TraitId.ToString(), *Entry.SourceId.ToString())
 			: FString::Printf(TEXT("Personal  %s  source %s"), *Entry.TraitId.ToString(), *Entry.SourceId.ToString());
+
+		if (Entry.LastDay > 0)
+		{
+			Text += FString::Printf(TEXT("  last day %d"), Entry.LastDay);
+			bHasDays = true;
+		}
+		else if (Entry.Origin == ETraitOrigin::Rule)
+		{
+			Text += TEXT("  no end");
+			bHasDays = true;
+		}
 
 		if (Entry.bWaiting)
 		{
@@ -1221,7 +1235,8 @@ TArray<FString> FTraitModel::Describe(const FTraitBreakdown& Breakdown)
 	}
 
 	TArray<FString> Lines;
-	Lines.Add(FString::Printf(TEXT("Traits | %s | %s"), *Breakdown.Actor.ToString(), *Breakdown.Target.ToString()));
+	Lines.Add(FString::Printf(TEXT("Traits | %s | %s%s"), *Breakdown.Actor.ToString(), *Breakdown.Target.ToString(),
+		bHasDays ? *FString::Printf(TEXT(" | day %d"), Breakdown.Day) : TEXT("")));
 	for (const FRow& Row : Rows)
 	{
 		Lines.Add(FString::Printf(TEXT("  %s  %s"), *Row.Text.RightPad(Width), *Row.Amount));
@@ -1231,5 +1246,11 @@ TArray<FString> FTraitModel::Describe(const FTraitBreakdown& Breakdown)
 		? FString::Printf(TEXT(" | allowed %g to %g"), Breakdown.Minimum, Breakdown.Maximum)
 		: FString();
 	Lines.Add(FString::Printf(TEXT("  Sum %.2f%s | effective %.2f"), Breakdown.Sum, *Limit, Breakdown.EffectiveValue));
+	for (const FTraitRuleProgress& Rule : Breakdown.Rules)
+	{
+		Lines.Add(FString::Printf(TEXT("  Rule %s: %d of %d days, %s %s, needs %s"), *Rule.RuleId.ToString(),
+			Rule.DaysCounted, Rule.DaysNeeded, *Rule.Watches,
+			Rule.bMeasured ? *FString::Printf(TEXT("%.2f"), Rule.Measured) : TEXT("not known"), *Rule.Needs));
+	}
 	return Lines;
 }

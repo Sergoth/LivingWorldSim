@@ -472,4 +472,62 @@ bool FLivingWorldTraitRuleRefusalTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLivingWorldTraitRuleWordsTest,
+	"LivingWorldSim.Traits.Rules.WhatADesignerSees", LivingWorldTraitRuleTests::Flags)
+bool FLivingWorldTraitRuleWordsTest::RunTest(const FString& Parameters)
+{
+	using namespace LivingWorldTraitRuleTests;
+
+	const FHungryWorld World;
+	World.Load();
+	const ULivingWorldSimSubsystem& Sim = *World.Subsystem;
+	TArray<FTraitRuleProgress> Rules = Sim.GetTraitExposure(FactionActor());
+	TestTrue(TEXT("Both rules are listed before anything has counted"), Rules.Num() == 2 &&
+		Rules[0].RuleId == TEXT("HardTimes") && Rules[1].DaysCounted == 0 && Rules[1].DaysNeeded == 4 && !Rules[1].bMeasured);
+	for (int32 Day = 0; Day < 4; ++Day)
+	{
+		World.TickWith(0.9f);
+	}
+	const TArray<float> Tomorrow = Sim.GetTraitForecast(FactionActor(), Curiosity(), 3);
+	World.TickWith(0.2f);
+	Rules = Sim.GetTraitExposure(FactionActor());
+	TestTrue(TEXT("Counted, measured and given"), Rules[1].DaysCounted == 4 && Rules[1].bHasGiven && Rules[1].bMeasured &&
+		FMath::IsNearlyEqual(Rules[1].Measured, 0.9f, 0.0001f));
+	if (TestEqual(TEXT("A forecast begins with tomorrow"), Tomorrow.Num(), 3))
+	{
+		TestEqual(TEXT("...which came true"), Tomorrow[0], World.Value(), 0.f);
+	}
+	TestTrue(TEXT("It is the planner's"), World.Expect(3)[1] == Sim.GetTraitForecast(FactionActor(), Curiosity(), 3)[0]);
+
+	const FTraitBreakdown Breakdown = Sim.GetTraitBreakdown(FactionActor(), Curiosity());
+	double Sum = Breakdown.BaseValue;
+	for (const FTraitContribution& Entry : Breakdown.Contributions)
+	{
+		Sum += Entry.bActive ? Entry.Amount : 0.0;
+	}
+	TestEqual(TEXT("It adds up to what the need used"), static_cast<float>(Sum), World.DecidedWith(), 0.0001f);
+
+	FTraitLines Log;
+	Sim.LogTraits(FactionActor());
+	const FString Expected =
+		TEXT("Traits | Faction Explorers | LivingWorld.Modifier.Curiosity | day 5\n")
+		TEXT("  Base (authored)                                   0.60\n")
+		TEXT("  Personal  Desperate  rule HardTimes  last day 6  -0.30\n")
+		TEXT("  Personal  Frugal  rule LongHunger  no end        -0.15\n")
+		TEXT("  Sum 0.15 | allowed 0 to 1 | effective 0.15\n")
+		TEXT("  Rule HardTimes: 1 of 1 days, Supply shortfall 0.90, needs at least 0.50\n")
+		TEXT("  Rule LongHunger: 4 of 4 days, Supply shortfall 0.90, needs at least 0.80");
+	TestEqual(TEXT("The log tells time and reason"), Log.Take(), Expected);
+	Sim.LogTraitForecast(FactionActor(), Curiosity(), 2);
+	TestEqual(TEXT("The log of what is expected"), Log.Take(),
+		TEXT("Traits | Faction Explorers | LivingWorld.Modifier.Curiosity | expected after day 5, with 0.15 today\n  Day 6  0.15\n  Day 7  0.15"));
+
+	AddExpectedMessage(TEXT("There is no actor"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 2);
+	AddExpectedMessage(TEXT("At least 1 day"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+	TestTrue(TEXT("Nobody expects nothing"), Sim.GetTraitForecast(Mira(), Curiosity(), 3).IsEmpty());
+	TestTrue(TEXT("...and has no rules"), Sim.GetTraitExposure(Mira()).IsEmpty());
+	TestTrue(TEXT("No days, no forecast"), Sim.GetTraitForecast(FactionActor(), Curiosity(), 0).IsEmpty());
+	return true;
+}
+
 #endif
